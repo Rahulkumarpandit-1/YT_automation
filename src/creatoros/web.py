@@ -487,6 +487,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "visual_critique": vis_data,
             "production_review": prod_data,
             "published": pub_rec.model_dump(mode="json") if pub_rec else None,
+            "in_publish_queue": PublishStore(cfg.db_path).is_queued(job.job_id),
         }
 
     @app.post("/api/jobs")
@@ -1255,6 +1256,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not removed:
             raise HTTPException(status_code=404, detail="Queue item not found")
         return _build_publish_queue_payload()
+
+    @app.delete("/api/publish/queue")
+    def clear_publish_queue_all() -> dict:
+        cleared = PublishStore(cfg.db_path).clear_queue()
+        payload = _build_publish_queue_payload()
+        payload["cleared"] = cleared
+        return payload
+
+    @app.post("/api/jobs/{job_id}/upgrade-description")
+    def upgrade_job_youtube_description(job_id: str) -> dict:
+        try:
+            new_desc = YouTubePublisher(cfg).update_video_metadata(job_id)
+            return {"updated": True, "description": new_desc}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/analytics/sync")
     def sync_analytics() -> dict:
@@ -2088,6 +2104,7 @@ STUDIO_HTML = """<!DOCTYPE html>
               <h2>Smart Publish Queue &amp; Generated Videos</h2>
               <div id="smart-queue-summary" style="font-size:11.5px;color:var(--muted);margin-top:2px;">Spaces scheduled uploads automatically around any manual YouTube uploads.</div>
             </div>
+            <button type="button" class="danger-sm" onclick="clearPublishQueue()">Clear Queue</button>
           </div>
           <div style="font-size:11.5px;font-weight:700;color:var(--blue);margin-bottom:6px;">SCHEDULED FOR AUTOPILOT UPLOAD (IN ORDER)</div>
           <div id="smart-publish-queue" style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px;"></div>
@@ -2541,7 +2558,10 @@ async function loadJobDetail(id) {
   const pub = data.published;
   const uploadBtn = j.status === 'QA_PASSED' && !isBusy
     ? (pub
-        ? `<a class="btn primary" href="https://youtu.be/${esc(pub.youtube_video_id)}" target="_blank" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px;">&#127916; YouTube (${esc(pub.privacy_status)})</a>`
+        ? `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+             <a class="btn primary" href="https://youtu.be/${esc(pub.youtube_video_id)}" target="_blank" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px;">${pub.scheduled_publish_at ? '&#128197; Scheduled: ' + esc(new Date(pub.scheduled_publish_at).toLocaleString()) : '&#127916; YouTube (' + esc(pub.privacy_status) + ')'}</a>
+             <button type="button" class="btn secondary" onclick="upgradeLiveYtDescription('${esc(j.job_id)}')" title="Push rich expanded story description &amp; hashtags to YouTube">&#10024; Upgrade YT Desc</button>
+           </div>`
         : `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
              <select id="job-upload-mode" onchange="onJobUploadModeChange()" style="width:auto;margin:0;padding:8px 10px;font-size:12px;">
                <option value="smart_slot">Smart Auto-Slot (+Gap)</option>
@@ -2552,7 +2572,9 @@ async function loadJobDetail(id) {
              </select>
              <input id="job-schedule-dt" type="datetime-local" class="hidden" style="width:auto;margin:0;padding:6px 8px;font-size:12px;" />
              <button class="btn primary" onclick="uploadJobWithMode('${esc(j.job_id)}')">Publish / Schedule</button>
-             <button type="button" class="btn secondary" onclick="queueJobForAutopilot('${esc(j.job_id)}')" title="Add this generated video to the Smart Publish Queue">+ Smart Queue</button>
+             ${data.in_publish_queue
+               ? `<button type="button" class="danger-sm" onclick="removeFromPublishQueue('${esc(j.job_id)}')">&#10005; Remove from Queue</button>`
+               : `<button type="button" class="btn secondary" onclick="queueJobForAutopilot('${esc(j.job_id)}')" title="Add this generated video to the Smart Publish Queue">+ Smart Queue</button>`}
            </div>`)
     : '';
   const retryBtnLabel = isBusy
@@ -3195,7 +3217,17 @@ async function queueJobForAutopilot(jobId, explicitIso=null) {
   });
   const d = await res.json().catch(() => ({}));
   showToast(res.ok ? 'Added generated video to Smart Publish Queue!' : (d.detail || 'Could not queue video'));
+  if (res.ok && selectedJobId === jobId) { lastJobSignature = null; loadJobDetail(jobId); }
   loadPublishAndAutomation();
+}
+
+async function upgradeLiveYtDescription(jobId) {
+  const msg = document.getElementById('detail-msg');
+  if (msg) msg.textContent = 'Generating rich story description & updating YouTube...';
+  const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/upgrade-description`, { method: 'POST' });
+  const d = await res.json().catch(() => ({}));
+  showToast(res.ok ? 'Updated YouTube video with rich story description!' : (d.detail || 'Could not update description'));
+  if (msg) msg.textContent = res.ok ? 'Live YouTube description upgraded cleanly!' : (d.detail || '');
 }
 
 function updateLocalRunTimeHint() {
@@ -3612,7 +3644,7 @@ function renderSmartPublishQueue(a) {
             </div>
             <div style="display:flex;gap:5px;flex-shrink:0;">
               ${v.in_queue
-                ? '<span class="pill QA_PASSED">IN QUEUE</span>'
+                ? `<span class="pill QA_PASSED">IN QUEUE</span><button type="button" class="danger-sm" onclick="removeFromPublishQueue('${esc(v.job_id)}')">Remove</button>`
                 : `<button type="button" class="btn secondary" style="padding:4px 8px;font-size:11px;" onclick="queueJobForAutopilot('${esc(v.job_id)}')">+ Auto Queue</button>`}
               <button type="button" class="btn primary" style="padding:4px 8px;font-size:11px;" onclick="uploadJobWithMode('${esc(v.job_id)}','smart_slot')">Smart Schedule</button>
             </div>
@@ -3630,7 +3662,16 @@ async function movePublishQueue(jobId, direction) {
 }
 
 async function removeFromPublishQueue(jobId) {
-  await fetch(`/api/publish/queue/${encodeURIComponent(jobId)}`, { method: 'DELETE' });
+  const res = await fetch(`/api/publish/queue/${encodeURIComponent(jobId)}`, { method: 'DELETE' });
+  showToast(res.ok ? 'Removed video from Smart Publish Queue.' : 'Could not remove from queue.');
+  if (selectedJobId === jobId) { lastJobSignature = null; loadJobDetail(jobId); }
+  loadPublishAndAutomation();
+}
+
+async function clearPublishQueue() {
+  const res = await fetch('/api/publish/queue', { method: 'DELETE' });
+  showToast(res.ok ? 'Cleared Smart Publish Queue.' : 'Could not clear queue.');
+  if (selectedJobId) { lastJobSignature = null; loadJobDetail(selectedJobId); }
   loadPublishAndAutomation();
 }
 

@@ -1241,7 +1241,7 @@ def generate_grounded_script(
     elif lang_norm == "hinglish":
         lang_voice_rule = (
             "- `narration` MUST be spoken in natural everyday Indian Hindi (Devanagari + casual words like ऑफिस, बॉस, लैपटॉप). "
-            "`caption`, `title_candidates`, and `description` MUST be punchy viral ENGLISH!\n"
+            "`caption`, `title_candidates`, and `description` (write 2-3 compelling sentences summarizing the stakes without spoiling the ending!) MUST be punchy viral ENGLISH!\n"
         )
         example_block = (
             "QUALITY EXAMPLE (HINGLISH = ENGLISH TITLE/CAPTION + SPOKEN HINDI AUDIO):\n"
@@ -1398,7 +1398,7 @@ def generate_grounded_script(
             "Return strict JSON matching:\n"
             "{\n"
             '  "title_candidates": ["...", "...", "..."],\n'
-            '  "description": "...",\n'
+            '  "description": "Write 2-3 vivid, curiosity-driven sentences about this story (40-70 words) without spoiling the ending twist.",\n'
             '  "hashtags": ["#storytime", "#history", "#comedy", "#shorts"],\n'
             '  "hook_summary": "...",\n'
             '  "loop_bridge": "...",\n'
@@ -1461,7 +1461,7 @@ def generate_grounded_script(
             "Return strict JSON matching:\n"
             "{\n"
             '  "title_candidates": ["...", "...", "..."],\n'
-            '  "description": "...",\n'
+            '  "description": "Write 2-3 vivid, curiosity-driven sentences about this story (40-70 words) without spoiling the ending twist.",\n'
             '  "hashtags": ["#engineering", "#shorts"],\n'
             '  "hook_summary": "...",\n'
             '  "loop_bridge": "...",\n'

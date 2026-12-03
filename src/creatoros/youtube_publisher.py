@@ -276,6 +276,83 @@ def get_connected_channel_info(settings: Settings, youtube_service: Any | None =
         return None
 
 
+def build_rich_youtube_description(
+    script: VideoScript,
+    job: Any,
+    *,
+    meta: dict[str, Any] | None = None,
+) -> str:
+    """Build a multi-section, story-grounded YouTube description with hook, summary, highlights, CTA & SEO tags."""
+    meta = meta or {}
+    title = (script.title_candidates[0] if script.title_candidates else job.topic).strip()
+    base_desc = (script.description or "").strip()
+    hook_line = (script.hook_summary or "").strip()
+
+    # Extract readable story teaser beats (prefer English caption in Hinglish mode) without spoiling the finale
+    beats = list(script.beats or [])
+    teaser_lines: list[str] = []
+    for idx, b in enumerate(beats[:-1] if len(beats) > 2 else beats):
+        cap = (getattr(b, "caption", "") or "").strip()
+        nar = (b.narration or "").strip()
+        txt = cap if cap else nar
+        if txt and txt.lower() not in (title.lower(), base_desc.lower()) and not txt.startswith("["):
+            teaser_lines.append(txt)
+        if len(teaser_lines) >= 3:
+            break
+
+    char_names = list(
+        dict.fromkeys(
+            c.name.strip()
+            for b in beats
+            for c in (getattr(b, "cast", None) or [])
+            if getattr(c, "name", "") and c.name.strip().lower() not in ("narrator", "crowd")
+        )
+    )
+    settings_used = list(
+        dict.fromkeys(
+            str(getattr(b, "setting", "") or "").replace("_", " ").title()
+            for b in beats
+            if getattr(b, "setting", "")
+        )
+    )
+
+    sections: list[str] = []
+    if base_desc and len(base_desc) >= 24:
+        sections.append(base_desc)
+    elif hook_line:
+        sections.append(hook_line)
+    else:
+        sections.append(title)
+
+    if hook_line and hook_line.lower() not in sections[0].lower() and len(hook_line) > 12:
+        sections.append(f"Hook: {hook_line}")
+
+    if teaser_lines:
+        story_bullets = "\n".join(f"• {line}" for line in teaser_lines)
+        sections.append(f"Inside This Story:\n{story_bullets}")
+
+    details_parts: list[str] = []
+    if char_names:
+        details_parts.append(f"Characters: {', '.join(char_names[:4])}")
+    if settings_used:
+        details_parts.append(f"Scenes: {', '.join(settings_used[:3])}")
+    if details_parts:
+        sections.append(" | ".join(details_parts))
+
+    sections.append(
+        "What did you think of this twist? Would you react the same way? Drop your thoughts in the comments & subscribe for daily animated stories!"
+    )
+
+    clean_tags: list[str] = []
+    for h in (script.hashtags or []) + ["#shorts", "#animation", "#storytime", "#3danimation"]:
+        tag = h if h.startswith("#") else f"#{h}"
+        if tag.lower() not in {t.lower() for t in clean_tags}:
+            clean_tags.append(tag)
+    sections.append(" ".join(clean_tags[:14]))
+
+    return "\n\n".join(s for s in sections if s.strip())[:5000]
+
+
 class YouTubePublisher:
     """Uploads QA-passed videos via YouTube Data API v3 and applies thumbnails safely."""
 
@@ -330,7 +407,7 @@ class YouTubePublisher:
             script = VideoScript.model_validate_json(script_path.read_text(encoding="utf-8"))
             title = script.title_candidates[0][:100]
             tags = [h.lstrip("#") for h in script.hashtags]
-            desc = f"{script.description}\n\n{' '.join(script.hashtags)}".strip()[:5000]
+            desc = build_rich_youtube_description(script, job, meta=meta)
         else:
             title = job.topic[:100]
             tags = ["animation", "storytime", "shorts"]
@@ -409,6 +486,36 @@ class YouTubePublisher:
             scheduled_publish_at=scheduled_publish_at,
         )
         return self.publish_store.save_published_video(rec)
+
+    def update_video_metadata(self, job_id: str) -> str:
+        """Regenerate and push a rich SEO video description onto an already-uploaded YouTube video."""
+        job = self.job_store.get_job(job_id)
+        if job is None:
+            raise KeyError(f"Unknown job_id: {job_id}")
+        pub = self.publish_store.get_by_job(job_id)
+        if pub is None:
+            raise ValueError(f"Job {job_id} has not been uploaded to YouTube yet.")
+        work_dir = Path(job.work_dir)
+        script_path = work_dir / "script.json"
+        if not script_path.exists():
+            raise FileNotFoundError(f"Missing script.json for {job_id}")
+        meta: dict[str, Any] = {}
+        if (work_dir / "job_meta.json").exists():
+            try:
+                meta = json.loads((work_dir / "job_meta.json").read_text(encoding="utf-8"))
+            except Exception:
+                meta = {}
+        script = VideoScript.model_validate_json(script_path.read_text(encoding="utf-8"))
+        rich_desc = build_rich_youtube_description(script, job, meta=meta)
+        youtube = self._get_service()
+        cur = youtube.videos().list(part="snippet", id=pub.youtube_video_id).execute()
+        items = cur.get("items") or []
+        if not items:
+            raise RuntimeError(f"YouTube video {pub.youtube_video_id} not found on connected channel.")
+        snip = dict(items[0].get("snippet") or {})
+        snip["description"] = rich_desc
+        youtube.videos().update(part="snippet", body={"id": pub.youtube_video_id, "snippet": snip}).execute()
+        return rich_desc
 
     @staticmethod
     def _wait_for_processing(

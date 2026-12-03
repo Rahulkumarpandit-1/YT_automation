@@ -851,6 +851,16 @@ class PublishStore:
                 conn.execute("UPDATE publish_queue SET position = ? WHERE job_id = ?", (pos, it.job_id))
         return self.list_queue()
 
+    def is_queued(self, job_id: str) -> bool:
+        with self._connect() as conn:
+            row = conn.execute("SELECT 1 FROM publish_queue WHERE job_id = ?", (job_id,)).fetchone()
+        return row is not None
+
+    def clear_queue(self) -> int:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM publish_queue")
+        return int(cur.rowcount or 0)
+
 
 class SchedulerStore:
     """SQLite persistence for daily automation config and execution history."""

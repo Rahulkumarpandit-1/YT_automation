@@ -900,6 +900,48 @@ def test_smart_collision_free_scheduling_manual_and_publish_queue_routes(monkeyp
     assert s_gen1 >= s_gen2 + timedelta(hours=6) - timedelta(seconds=2)
     assert client.get("/api/publish/queue").json()["queue"] == []
 
+    # Queue clear + job detail `in_publish_queue` + rich description builder
+    from creatoros.models import CharacterSpec
+    from creatoros.youtube_publisher import build_rich_youtube_description
+
+    (settings.output_dir / "gen-1" / "script.json").write_text(
+        VideoScript(
+            topic="Mystery Door",
+            title_candidates=["Why Nobody Opened Door #3"],
+            description="A weird lock appeared at midnight.",
+            hook_summary="Someone knocked from inside!",
+            hashtags=["#mystery"],
+            beats=[
+                StoryboardBeat(beat_id="b1", narration="Hindi audio line.", caption="He heard knocking inside the vault!", setting="vault_bank", scene_type=SceneType.HOOK_CARD, cast=[CharacterSpec(name="Alex")]),
+                StoryboardBeat(beat_id="b2", narration="Hindi audio two.", caption="Then the keypad turned green.", setting="hallway_catwalk", scene_type=SceneType.STAT_CALLOUT),
+                StoryboardBeat(beat_id="b3", narration="Hindi audio three.", caption="And the door swung open.", setting="apartment_room", scene_type=SceneType.OUTRO_LOOP),
+            ],
+        ).model_dump_json(),
+        encoding="utf-8",
+    )
+    rich_desc = build_rich_youtube_description(
+        VideoScript.model_validate_json((settings.output_dir / "gen-1" / "script.json").read_text(encoding="utf-8")),
+        js.get_job("gen-1"),
+    )
+    assert "Inside This Story:" in rich_desc
+    assert "He heard knocking inside the vault!" in rich_desc
+    assert "Characters: Alex" in rich_desc
+    assert "Drop your thoughts in the comments" in rich_desc
+    assert "#shorts" in rich_desc.lower()
+
+    # Re-create an un-uploaded ready job to test queue add -> in_publish_queue -> delete/clear
+    j_clr = settings.output_dir / "gen-clr"
+    j_clr.mkdir(parents=True, exist_ok=True)
+    js.create_job("gen-clr", "Clearable Video", j_clr, AspectRatio.SHORTS)
+    js.update_status("gen-clr", JobStatus.QA_PASSED)
+    assert client.post("/api/jobs/gen-clr/queue-schedule", json={"privacy_status": "scheduled"}).status_code == 200
+    assert client.get("/api/jobs/gen-clr").json()["in_publish_queue"] is True
+    assert client.delete("/api/publish/queue/gen-clr").status_code == 200
+    assert client.get("/api/jobs/gen-clr").json()["in_publish_queue"] is False
+    assert client.post("/api/jobs/gen-clr/queue-schedule", json={"privacy_status": "scheduled"}).status_code == 200
+    assert client.delete("/api/publish/queue").json()["cleared"] == 1
+
+
 
 
 
