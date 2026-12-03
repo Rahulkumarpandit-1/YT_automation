@@ -83,7 +83,7 @@ class Settings(BaseSettings):
     # Voice & audio settings
     gemini_tts_model: str = Field(default="gemini-3.1-flash-tts-preview", alias="GEMINI_TTS_MODEL")
     gemini_tts_voice: str = Field(default="Puck", alias="GEMINI_TTS_VOICE")
-    default_language: Literal["hi", "hinglish", "en"] = Field(default="en", alias="CREATOROS_LANGUAGE")
+    default_language: Literal["hi", "hinglish", "en"] = Field(default="hinglish", alias="CREATOROS_LANGUAGE")
     kokoro_voice: str = "am_michael"
     kokoro_speed: float = 1.06
     target_lufs: float = -14.0

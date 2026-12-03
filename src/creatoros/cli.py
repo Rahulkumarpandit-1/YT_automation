@@ -85,7 +85,7 @@ def create(
         "--story-mode",
         help="Story mode: auto (viral mix), comedy_skit, horror, movie_series, twist_story, mystery, whatif, true_story, custom.",
     ),
-    lang: Language = typer.Option(Language.ENGLISH, "--lang", help="Generation & narration language: en (English default), hi, or hinglish."),
+    lang: Language = typer.Option(Language.HINGLISH, "--lang", help="Generation & narration language: hinglish (default), hi, or en."),
     voice: str = typer.Option("Puck", "--voice", help="Gemini voice actor: Puck, Fenrir, Orus, Charon, Aoede, Kore."),
     script_text: str | None = typer.Option(None, "--script", help="Provide your own custom script text directly."),
     script_file: str | None = typer.Option(None, "--script-file", help="Path to a .txt file containing your custom script."),

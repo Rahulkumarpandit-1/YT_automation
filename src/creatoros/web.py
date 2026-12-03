@@ -63,7 +63,7 @@ class CreateJobRequest(BaseModel):
     aspect_ratio: AspectRatio = AspectRatio.SHORTS
     visual_style: VisualStyle = VisualStyle.CARTOON
     story_mode: StoryMode = StoryMode.AUTO
-    language: Language = Language.ENGLISH
+    language: Language = Language.HINGLISH
     voice: str | None = Field(default=None, max_length=32)
     custom_script: str | None = Field(default=None, max_length=6000)
     preserve_exact_script: bool = True
@@ -74,7 +74,7 @@ class CreateJobRequest(BaseModel):
 
 class RewriteJobRequest(BaseModel):
     instruction: str = Field(min_length=2, max_length=2000)
-    language: Language = Language.ENGLISH
+    language: Language = Language.HINGLISH
     voice: str = Field(default="Puck", max_length=32)
     rerender: bool = True
 
@@ -92,7 +92,7 @@ class UpdateBeatPatch(BaseModel):
 
 class UpdateScriptRequest(BaseModel):
     beats: list[UpdateBeatPatch]
-    language: Language = Language.ENGLISH
+    language: Language = Language.HINGLISH
     voice: str = Field(default="Puck", max_length=32)
     rerender: bool = True
 
@@ -119,7 +119,7 @@ class AnalyzeIntelRequest(BaseModel):
 
 class AnalyzeNicheRequest(BaseModel):
     niche: str = Field(min_length=2, max_length=140)
-    language: Language = Language.ENGLISH
+    language: Language = Language.HINGLISH
     story_mode: StoryMode = StoryMode.AUTO
 
 
@@ -131,7 +131,7 @@ class AudienceCritiqueRequest(BaseModel):
     use_llm: bool = True
     auto_fix: bool = False
     rerender: bool = False
-    language: Language = Language.ENGLISH
+    language: Language = Language.HINGLISH
 
 
 class UploadJobRequest(BaseModel):
@@ -169,7 +169,7 @@ class ProductionReviewRequest(BaseModel):
     auto_upgrade: bool = False
     rerender: bool = False
     min_publish_score: int = Field(default=76, ge=0, le=100)
-    language: Language = Language.ENGLISH
+    language: Language = Language.HINGLISH
 
 
 def _slugify(text: str) -> str:
@@ -690,9 +690,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except ValueError:
             saved_mode = StoryMode.AUTO
         try:
-            saved_lang = Language(saved_meta.get("language", Language.ENGLISH.value))
+            saved_lang = Language(saved_meta.get("language", Language.HINGLISH.value))
         except ValueError:
-            saved_lang = Language.ENGLISH
+            saved_lang = Language.HINGLISH
         try:
             saved_style = VisualStyle(saved_meta.get("visual_style", VisualStyle.CARTOON.value))
         except ValueError:
@@ -737,9 +737,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except ValueError:
             saved_mode = StoryMode.AUTO
         try:
-            saved_lang = Language(saved_meta.get("language", Language.ENGLISH.value))
+            saved_lang = Language(saved_meta.get("language", Language.HINGLISH.value))
         except ValueError:
-            saved_lang = Language.ENGLISH
+            saved_lang = Language.HINGLISH
         try:
             saved_style = VisualStyle(saved_meta.get("visual_style", VisualStyle.CARTOON.value))
         except ValueError:
@@ -818,7 +818,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 try:
                     saved_lang = Language(lang_str)
                 except ValueError:
-                    saved_lang = Language.ENGLISH
+                    saved_lang = Language.HINGLISH
                 try:
                     saved_mode = StoryMode(mode_str)
                 except ValueError:
@@ -930,7 +930,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 try:
                     saved_lang = Language(lang_str)
                 except ValueError:
-                    saved_lang = Language.ENGLISH
+                    saved_lang = Language.HINGLISH
                 try:
                     saved_mode = StoryMode(mode_str)
                 except ValueError:
@@ -998,7 +998,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return FileResponse(path=str(thumb), media_type="image/png", filename=f"{job_id}_thumb.png")
 
     @app.get("/api/voices/preview")
-    def preview_voice(voice: str = "Puck", language: str = "en", story_mode: str = "auto") -> FileResponse:
+    def preview_voice(voice: str = "Puck", language: str = "hinglish", story_mode: str = "auto") -> FileResponse:
         try:
             wav_path, engine_used = ExpressiveVoiceEngine(cfg).synthesize_voice_preview(
                 voice=voice,
@@ -1589,9 +1589,9 @@ STUDIO_HTML = """<!DOCTYPE html>
           <div>
             <label>Language</label>
             <select id="lang-input" onchange="resetVoicePreview()">
-              <option value="en">English (Default)</option>
+              <option value="hinglish" selected>Hinglish (Default)</option>
+              <option value="en">English</option>
               <option value="hi">Hindi (हिंदी)</option>
-              <option value="hinglish">Hinglish</option>
             </select>
           </div>
           <div style="min-width:0;">
@@ -1881,9 +1881,9 @@ STUDIO_HTML = """<!DOCTYPE html>
             <div>
               <label>Language</label>
               <select id="auto-lang">
+                <option value="hinglish" selected>Hinglish (Default)</option>
                 <option value="en">English</option>
                 <option value="hi">Hindi</option>
-                <option value="hinglish">Hinglish</option>
               </select>
             </div>
             <div>
@@ -2054,7 +2054,7 @@ async function toggleVoicePreview() {
     return;
   }
   const voice = document.getElementById('voice-input')?.value || 'Puck';
-  const language = document.getElementById('lang-input')?.value || 'en';
+  const language = document.getElementById('lang-input')?.value || 'hinglish';
   const story_mode = document.getElementById('story-mode-input')?.value || 'auto';
   btn.disabled = true;
   btn.textContent = 'Loading...';
@@ -2595,7 +2595,7 @@ async function rewriteJob(id, rerender) {
   if (!txt) { showToast('Enter an AI edit prompt first.'); return; }
   const b1 = document.getElementById('btn-rewrite-render'), b2 = document.getElementById('btn-rewrite-preview');
   if (b1) b1.disabled = true; if (b2) b2.disabled = true;
-  const language = document.getElementById('lang-input') ? document.getElementById('lang-input').value : 'en';
+  const language = document.getElementById('lang-input') ? document.getElementById('lang-input').value : 'hinglish';
   const voice = document.getElementById('voice-input') ? document.getElementById('voice-input').value : 'Puck';
   try {
     const res = await fetch(`/api/jobs/${id}/rewrite`, {
@@ -2636,7 +2636,7 @@ async function saveScriptEdits(id, rerender=true) {
     action: acts[el.dataset.beat],
     weather: weaths[el.dataset.beat],
   }));
-  const language = document.getElementById('lang-input') ? document.getElementById('lang-input').value : 'en';
+  const language = document.getElementById('lang-input') ? document.getElementById('lang-input').value : 'hinglish';
   const voice = document.getElementById('voice-input') ? document.getElementById('voice-input').value : 'Puck';
   const res = await fetch(`/api/jobs/${id}/script`, {
     method: 'PUT', headers: {'Content-Type': 'application/json'},
@@ -2678,7 +2678,7 @@ async function submitJob(topicOverride=null, topicId=null) {
     const preserve_exact_script = exactEl ? (exactEl.value === 'true') : false;
     const story_mode = (custom_script && preserve_exact_script) ? 'custom' : selected_mode;
     const langEl = document.getElementById('lang-input');
-    const language = langEl ? langEl.value : 'en';
+    const language = langEl ? langEl.value : 'hinglish';
     const voiceEl = document.getElementById('voice-input');
     const voice = voiceEl ? voiceEl.value : 'Puck';
     const aiDirEl = document.getElementById('ai-director-input');
@@ -2731,7 +2731,7 @@ async function retryJob(id, fresh=false) {
 
 function previewJobVoice() {
   const voice = document.getElementById('job-voice-select')?.value || 'Puck';
-  const lang = document.getElementById('lang-input')?.value || 'en';
+  const lang = document.getElementById('lang-input')?.value || 'hinglish';
   const audioEl = document.getElementById('job-voice-audio');
   if (!audioEl) return;
   audioEl.classList.remove('hidden');
@@ -2801,7 +2801,7 @@ async function runJobCritique(id, autoFix=false) {
       use_llm: true,
       auto_fix: Boolean(autoFix),
       rerender: Boolean(autoFix),
-      language: document.getElementById('lang-input')?.value || 'en'
+      language: document.getElementById('lang-input')?.value || 'hinglish'
     })
   });
   const d = await res.json().catch(() => ({}));
@@ -2831,7 +2831,7 @@ async function runProductionReview(id, autoUpgrade=false) {
       auto_upgrade: Boolean(autoUpgrade),
       rerender: Boolean(autoUpgrade),
       min_publish_score: 76,
-      language: document.getElementById('lang-input')?.value || 'en'
+      language: document.getElementById('lang-input')?.value || 'hinglish'
     })
   });
   const d = await res.json().catch(() => ({}));
@@ -2859,7 +2859,7 @@ async function analyzeNiche() {
     method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({
       niche,
-      language: document.getElementById('lang-input')?.value || 'en',
+      language: document.getElementById('lang-input')?.value || 'hinglish',
       story_mode: mode
     })
   });
@@ -3364,7 +3364,7 @@ function populateCycleForm(s, autoData) {
   document.getElementById('auto-delay-hours').value = String(s.schedule_delay_hours || 2);
   document.getElementById('auto-story-mode').value = String(s.story_mode || 'auto');
   document.getElementById('auto-voice').value = String(s.voice || 'Puck');
-  document.getElementById('auto-lang').value = String(s.language || 'en');
+  document.getElementById('auto-lang').value = String(s.language || 'hinglish');
   document.getElementById('auto-style').value = String(s.visual_style || 'cartoon');
   document.getElementById('auto-aspect').value = String(s.aspect_ratio || '9:16');
   document.getElementById('auto-niche').value = String(s.niche || '');
@@ -3528,7 +3528,7 @@ async function saveAutomation(asNew=false) {
     schedule_delay_hours: parseInt(document.getElementById('auto-delay-hours').value || '2', 10),
     story_mode: document.getElementById('auto-story-mode').value || 'auto',
     voice: document.getElementById('auto-voice').value || 'Puck',
-    language: document.getElementById('auto-lang').value || 'en',
+    language: document.getElementById('auto-lang').value || 'hinglish',
     visual_style: document.getElementById('auto-style').value || 'cartoon',
     aspect_ratio: document.getElementById('auto-aspect').value || '9:16',
     niche: document.getElementById('auto-niche').value.trim() || 'What-If Stories & Mind-Blowing Concepts',

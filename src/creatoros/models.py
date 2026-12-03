@@ -425,7 +425,7 @@ class SchedulerSettings(BaseModel):
     aspect_ratio: AspectRatio = AspectRatio.SHORTS
     visual_style: VisualStyle = VisualStyle.CARTOON
     story_mode: StoryMode = StoryMode.AUTO
-    language: Language = Language.ENGLISH
+    language: Language = Language.HINGLISH
     voice: str = Field(default="Puck", max_length=32)
     niche: str = "What-If Stories & Mind-Blowing Concepts"
     auto_upload_existing_ready: bool = False
