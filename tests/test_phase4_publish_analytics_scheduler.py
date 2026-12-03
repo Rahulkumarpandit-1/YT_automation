@@ -456,3 +456,58 @@ def test_full_analytics_sync_with_data_v3_and_graceful_403_analytics_fallback(tm
     assert pub_json["analytics"]["channel_summary"]["subscriber_count"] == 1420
     assert len(pub_json["analytics"]["videos"]) == 2
 
+
+def test_youtube_upload_routes_shorts_category_language_and_tags(tmp_path: Path) -> None:
+    captured_bodies: list[dict] = []
+
+    class _CapturingYT:
+        def videos(self):
+            class _V:
+                def insert(self, **kwargs):
+                    captured_bodies.append(kwargs["body"])
+                    return _FakeChunkReq({"id": "yt_cat_1", "status": {"privacyStatus": "public"}})
+
+                def list(self, **kwargs):
+                    return _FakeExec({"items": [{"processingDetails": {"processingStatus": "succeeded"}}]})
+
+            return _V()
+
+        def thumbnails(self):
+            class _T:
+                def set(self, **kwargs):
+                    return _FakeExec({"items": [{}]})
+
+            return _T()
+
+    settings = Settings(db_path=tmp_path / "cat.db", output_dir=tmp_path / "out", cache_dir=tmp_path / "c")
+    js = JobStore(settings.db_path)
+    jdir = tmp_path / "out" / "hi-comedy"
+    jdir.mkdir(parents=True)
+    (jdir / "final_video.mp4").write_bytes(b"mp4")
+    (jdir / "job_meta.json").write_text(json.dumps({"visual_style": "cartoon", "story_mode": "comedy_skit", "language": "hi"}), encoding="utf-8")
+    (jdir / "script.json").write_text(
+        VideoScript(
+            topic="Roommate WiFi",
+            title_candidates=["My Roommate Set WiFi Password to Truth!"],
+            description="Funny Hindi Short",
+            hook_summary="Hook",
+            hashtags=["#comedy", "#storytime"],
+            beats=[
+                StoryboardBeat(beat_id="b1", narration="One.", scene_type=SceneType.HOOK_CARD, sfx=SFXType.POP),
+                StoryboardBeat(beat_id="b2", narration="Two.", scene_type=SceneType.STAT_CALLOUT, sfx=SFXType.POP),
+                StoryboardBeat(beat_id="b3", narration="Three.", scene_type=SceneType.OUTRO_LOOP, sfx=SFXType.POP),
+            ],
+        ).model_dump_json(),
+        encoding="utf-8",
+    )
+    js.create_job("hi-comedy", "Roommate WiFi", jdir, aspect_ratio=AspectRatio.SHORTS)
+    js.update_status("hi-comedy", JobStatus.QA_PASSED, output_video_path=str(jdir / "final_video.mp4"))
+
+    YouTubePublisher(settings, youtube_service=_CapturingYT()).upload_job("hi-comedy", privacy_status=PublishStatus.PUBLIC)
+    snip = captured_bodies[0]["snippet"]
+    assert snip["categoryId"] == "23"
+    assert snip["defaultAudioLanguage"] == "hi"
+    assert "shorts" in snip["tags"]
+    assert "#shorts" in snip["description"].lower()
+
+

@@ -1277,15 +1277,16 @@ def generate_grounded_script(
         )
 
     if is_creative and visual_style == "cartoon" and aspect_ratio == AspectRatio.SHORTS:
-        target_words = "75 to 105 words total STRICTLY (26-38 seconds spoken)"
-        beat_count = "7 to 10 fast punchy scenes (2.5-4.0 seconds per scene!)"
+        target_words = "60 to 85 words total STRICTLY (20-30 seconds spoken — peak Shorts 100%+ loop retention window!)"
+        beat_count = "6 to 8 fast punchy scenes (2.5-3.8 seconds per scene!)"
         genre_guide = _STORY_STYLE_GUIDES.get(resolved_genre, _STORY_STYLE_GUIDES["twist_story"])
         draft_system = (
             "You are a master viral YouTube Shorts 3D animation storyteller whose videos get millions of views because "
             "EVERYONE understands the story on the first listen and stays hooked to the very last second.\n"
-            "Write ONE crystal-clear, relatable, easy-to-follow 30-42 second story strictly matching the requested GENRE and LANGUAGE.\n"
+            "Write ONE crystal-clear, relatable, easy-to-follow 20-30 second story strictly matching the requested GENRE and LANGUAGE.\n"
             "STORYTELLING CLARITY & HOOK RULES (MOST IMPORTANT PART!):\n"
             "- BEAT 1 MUST STOP THE SCROLL IN 3 SECONDS: Start mid-conflict, mid-mistake, or with a shocking curiosity gap in <= 14 simple words! NEVER open with slow intros.\n"
+            "- VIRAL TITLE & LOOP RULE: Make `title_candidates[0]` a 5-9 word concrete curiosity-gap hook (never vague literary titles like 'The 12-Foot Truth'). Make the final beat (`OUTRO_LOOP`) end so it seamlessly connects right back into Beat 1 for 100%+ loop replays!\n"
             f"{lang_voice_rule}"
             "- NEVER repeat the same idea or sentence across beats! Tell ONE escalating step-by-step story: Instant Hook -> Rising Mistake/Clue -> Comedic or Terrifying Twist -> Sharp Payoff Punchline.\n"
             "- Every beat MUST flow cleanly from the previous beat using natural conversational story connectors.\n"

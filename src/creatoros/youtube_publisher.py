@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.server
+import json
 import threading
 import time
 from pathlib import Path
@@ -11,7 +12,7 @@ from urllib.parse import parse_qs, urlparse
 
 from creatoros.config import Settings
 from creatoros.db import JobStore, PublishStore
-from creatoros.models import JobStatus, PublishedVideoRecord, PublishStatus, VideoScript
+from creatoros.models import AspectRatio, JobStatus, PublishedVideoRecord, PublishStatus, VideoScript
 
 YOUTUBE_SCOPES = [
     "https://www.googleapis.com/auth/youtube.upload",
@@ -317,6 +318,14 @@ class YouTubePublisher:
         if not video_path.is_file():
             raise FileNotFoundError(f"Missing final video: {video_path}")
 
+        meta_path = work_dir / "job_meta.json"
+        meta: dict[str, Any] = {}
+        if meta_path.exists():
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            except Exception:
+                meta = {}
+
         if script_path.exists():
             script = VideoScript.model_validate_json(script_path.read_text(encoding="utf-8"))
             title = script.title_candidates[0][:100]
@@ -324,8 +333,26 @@ class YouTubePublisher:
             desc = f"{script.description}\n\n{' '.join(script.hashtags)}".strip()[:5000]
         else:
             title = job.topic[:100]
-            tags = ["engineering", "science", "shorts"]
+            tags = ["animation", "storytime", "shorts"]
             desc = job.topic
+
+        is_shorts = job.aspect_ratio == AspectRatio.SHORTS
+        if is_shorts:
+            if not any(t.lower() == "shorts" for t in tags):
+                tags.insert(0, "shorts")
+            if "#shorts" not in desc.lower():
+                desc = f"{desc} #shorts".strip()[:5000]
+
+        vis_style = str(meta.get("visual_style") or "").lower()
+        story_m = str(meta.get("story_mode") or "").lower()
+        lang_m = str(meta.get("language") or "en").lower()
+        audio_lang = "hi" if lang_m in ("hi", "hinglish") else "en"
+        cat_id = self.settings.youtube_category_id
+        if cat_id == "28":
+            if story_m == "comedy_skit":
+                cat_id = "23"
+            elif vis_style == "cartoon" or is_shorts:
+                cat_id = "1"
 
         status_body: dict[str, Any] = {
             "privacyStatus": privacy_status.value,
@@ -339,7 +366,8 @@ class YouTubePublisher:
                 "title": title,
                 "description": desc,
                 "tags": tags[:15],
-                "categoryId": self.settings.youtube_category_id,
+                "categoryId": cat_id,
+                "defaultAudioLanguage": audio_lang,
             },
             "status": status_body,
         }
