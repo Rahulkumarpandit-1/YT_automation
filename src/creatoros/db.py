@@ -17,6 +17,7 @@ from creatoros.models import (
     JobStatus,
     PatternRule,
     PublishedVideoRecord,
+    PublishQueueItem,
     PublishStatus,
     RetentionPoint,
     ScheduleRunRecord,
@@ -197,6 +198,17 @@ class JobStore:
                     last_run_date TEXT,
                     config_json TEXT NOT NULL DEFAULT '{}',
                     updated_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS publish_queue (
+                    job_id TEXT PRIMARY KEY,
+                    position INTEGER NOT NULL DEFAULT 0,
+                    desired_publish_at TEXT,
+                    privacy_status TEXT NOT NULL DEFAULT 'scheduled',
+                    added_at TEXT NOT NULL
                 )
                 """
             )
@@ -763,6 +775,81 @@ class PublishStore:
                 )
             )
         return out
+
+    def list_queue(self) -> list[PublishQueueItem]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT q.*, j.topic AS job_topic
+                FROM publish_queue q
+                LEFT JOIN jobs j ON j.job_id = q.job_id
+                ORDER BY q.position ASC, q.added_at ASC
+                """
+            ).fetchall()
+        return [
+            PublishQueueItem(
+                job_id=r["job_id"],
+                title=str(r["job_topic"] or r["job_id"]),
+                position=int(r["position"] or 0),
+                desired_publish_at=r["desired_publish_at"],
+                privacy_status=r["privacy_status"] or "scheduled",
+                added_at=datetime.fromisoformat(r["added_at"]),
+            )
+            for r in rows
+        ]
+
+    def enqueue_publish(
+        self,
+        job_id: str,
+        *,
+        desired_publish_at: str | None = None,
+        privacy_status: str = "scheduled",
+    ) -> PublishQueueItem:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            existing = conn.execute("SELECT position FROM publish_queue WHERE job_id = ?", (job_id,)).fetchone()
+            if existing:
+                pos = int(existing["position"])
+                conn.execute(
+                    "UPDATE publish_queue SET desired_publish_at = ?, privacy_status = ? WHERE job_id = ?",
+                    (desired_publish_at, privacy_status, job_id),
+                )
+            else:
+                max_row = conn.execute("SELECT COALESCE(MAX(position), -1) FROM publish_queue").fetchone()
+                pos = int(max_row[0]) + 1
+                conn.execute(
+                    """
+                    INSERT INTO publish_queue (job_id, position, desired_publish_at, privacy_status, added_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (job_id, pos, desired_publish_at, privacy_status, now),
+                )
+        items = {it.job_id: it for it in self.list_queue()}
+        return items[job_id]
+
+    def remove_from_queue(self, job_id: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM publish_queue WHERE job_id = ?", (job_id,))
+            deleted = cur.rowcount > 0
+            if deleted:
+                rows = conn.execute("SELECT job_id FROM publish_queue ORDER BY position ASC, added_at ASC").fetchall()
+                for idx, row in enumerate(rows):
+                    conn.execute("UPDATE publish_queue SET position = ? WHERE job_id = ?", (idx, row["job_id"]))
+        return deleted
+
+    def reorder_queue(self, job_id: str, direction: str) -> list[PublishQueueItem]:
+        items = self.list_queue()
+        idx = next((i for i, it in enumerate(items) if it.job_id == job_id), None)
+        if idx is None:
+            return items
+        if direction == "up" and idx > 0:
+            items[idx - 1], items[idx] = items[idx], items[idx - 1]
+        elif direction == "down" and idx < len(items) - 1:
+            items[idx + 1], items[idx] = items[idx], items[idx + 1]
+        with self._connect() as conn:
+            for pos, it in enumerate(items):
+                conn.execute("UPDATE publish_queue SET position = ? WHERE job_id = ?", (pos, it.job_id))
+        return self.list_queue()
 
 
 class SchedulerStore:

@@ -787,5 +787,120 @@ def test_channel_switch_clears_stale_snapshot_and_isolates_foreign_uploads(monke
     assert YouTubeAnalyticsSync(settings).get_cached_snapshot() == {}
 
 
+def test_smart_collision_free_scheduling_manual_and_publish_queue_routes(monkeypatch, tmp_path: Path) -> None:
+    from datetime import datetime, timedelta, timezone
+    from creatoros.models import ProductionReviewReport, SchedulerSettings
+    from creatoros.scheduler import compute_smart_publish_slot
+
+    settings = Settings(db_path=tmp_path / "smart_sched.db", cache_dir=tmp_path / ".c", output_dir=tmp_path / "out")
+    settings.youtube_token_file.parent.mkdir(parents=True, exist_ok=True)
+    settings.youtube_token_file.write_text('{"token":"fake"}', encoding="utf-8")
+
+    js = JobStore(settings.db_path)
+    ps = PublishStore(settings.db_path)
+    SchedulerStore(settings.db_path).save_settings(
+        SchedulerSettings(enabled=True, upload_mode="scheduled", schedule_delay_hours=2, publish_gap_hours=6)
+    )
+
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+
+    # Create 2 ready QA_PASSED generated videos + 1 manual earlier upload
+    for idx, jid in enumerate(["manual-done", "gen-1", "gen-2"]):
+        jdir = settings.output_dir / jid
+        jdir.mkdir(parents=True, exist_ok=True)
+        (jdir / "final_video.mp4").write_bytes(b"mp4")
+        review = ProductionReviewReport(
+            overall_score=88,
+            approved_for_publish=True,
+            verdict="PUBLISH_APPROVED",
+            scroll_stop_hook_score=90,
+            story_loop_score=87,
+            character_acting_score=88,
+            visual_production_score=87,
+            director_summary="Ready",
+            audience_reaction="Great",
+        )
+        (jdir / "production_review.json").write_text(review.model_dump_json(), encoding="utf-8")
+        js.create_job(jid, f"Story {jid}", jdir, AspectRatio.SHORTS)
+        js.update_status(jid, JobStatus.QA_PASSED, output_video_path=str(jdir / "final_video.mp4"))
+
+    # Simulate user already uploaded "manual-done" manually 30 minutes ago!
+    manual_ts = now - timedelta(minutes=30)
+    ps.save_published_video(
+        PublishedVideoRecord(
+            youtube_video_id="yt_manual_1",
+            job_id="manual-done",
+            title="Manual Video",
+            privacy_status=PublishStatus.PUBLIC,
+            uploaded_at=manual_ts,
+        )
+    )
+
+    # Smart slot MUST push at least 6h after manual_ts (so ~now+5.5h, NOT now+2h!)
+    slot_dt, reason = compute_smart_publish_slot(settings, min_delay_hours=2, gap_hours=6, now=now)
+    assert slot_dt >= manual_ts + timedelta(hours=6) - timedelta(seconds=2)
+    assert "6h" in reason
+
+    client = TestClient(create_app(settings))
+    # Queue gen-1 then gen-2, reorder gen-2 above gen-1
+    q1 = client.post("/api/jobs/gen-1/queue-schedule", json={"privacy_status": "scheduled"})
+    assert q1.status_code == 200
+    q2 = client.post("/api/jobs/gen-2/queue-schedule", json={"privacy_status": "scheduled"})
+    assert q2.status_code == 200
+    moved = client.post("/api/publish/queue/gen-2/move", json={"direction": "up"}).json()
+    assert [x["job_id"] for x in moved["queue"]] == ["gen-2", "gen-1"]
+
+    t_first = datetime.fromisoformat(moved["queue"][0]["projected_publish_at"].replace("Z", "+00:00"))
+    t_second = datetime.fromisoformat(moved["queue"][1]["projected_publish_at"].replace("Z", "+00:00"))
+    assert t_second >= t_first + timedelta(hours=6) - timedelta(seconds=2)
+
+    next_slot_res = client.get("/api/publish/next-slot").json()
+    assert "next_publish_at" in next_slot_res
+
+    # Manual smart upload of gen-2 directly from Video Studio -> schedules & removes gen-2 from queue
+    uploaded_slots: list[tuple[str, str | None]] = []
+
+    def fake_upload(self, job_id: str, *, privacy_status=PublishStatus.PRIVATE, scheduled_publish_at=None, **kwargs):
+        uploaded_slots.append((job_id, scheduled_publish_at))
+        rec = PublishedVideoRecord(
+            youtube_video_id=f"yt_{job_id}",
+            job_id=job_id,
+            title=job_id,
+            privacy_status=privacy_status,
+            scheduled_publish_at=scheduled_publish_at,
+        )
+        self.publish_store.save_published_video(rec)
+        return rec
+
+    monkeypatch.setattr("creatoros.web.YouTubePublisher.upload_job", fake_upload)
+    monkeypatch.setattr("creatoros.scheduler.YouTubePublisher.upload_job", fake_upload)
+
+    up_res = client.post("/api/jobs/gen-2/upload", json={"privacy_status": "private", "use_smart_slot": True})
+    assert up_res.status_code == 200
+    assert [x["job_id"] for x in client.get("/api/publish/queue").json()["queue"]] == ["gen-1"]
+
+    # Automation cycle runs with 0 new videos rendered (focus on uploading remaining queued gen-1 cleanly +6h after gen-2!)
+    monkeypatch.setattr(
+        "creatoros.scheduler.VideoFactoryPipeline.run",
+        lambda self, topic, **kwargs: (
+            self.store.get_job("gen-1"),
+            None,
+            QAReport(passed=True, video_path="x.mp4", duration_sec=20.0, width=1080, height=1920, checks=[]),
+        ),
+    )
+    IntelStore(settings.db_path).add_topic_ideas(
+        [TopicIdea(topic_id="noop1", topic="Noop Topic", angle="A", hook_concept="H", score=0.9, status=TopicStatus.PENDING)]
+    )
+    run = DailyAutomationRunner(settings).run_once()
+    assert run.status == "SUCCEEDED"
+    assert uploaded_slots[0][0] == "gen-2"
+    assert uploaded_slots[1][0] == "gen-1"
+    s_gen2 = datetime.fromisoformat(uploaded_slots[0][1].replace("Z", "+00:00"))
+    s_gen1 = datetime.fromisoformat(uploaded_slots[1][1].replace("Z", "+00:00"))
+    assert s_gen1 >= s_gen2 + timedelta(hours=6) - timedelta(seconds=2)
+    assert client.get("/api/publish/queue").json()["queue"] == []
+
+
+
 
 

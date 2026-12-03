@@ -70,6 +70,95 @@ def auto_fill_topic_queue(
     return ideas
 
 
+def _parse_utc_dt(raw: str | datetime | None) -> datetime | None:
+    if raw is None:
+        return None
+    if isinstance(raw, datetime):
+        return raw.astimezone(timezone.utc) if raw.tzinfo else raw.replace(tzinfo=timezone.utc)
+    txt = str(raw).strip()
+    if not txt:
+        return None
+    try:
+        dt = datetime.fromisoformat(txt.replace("Z", "+00:00"))
+        return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+
+def collect_occupied_publish_times(
+    settings: Settings | None = None,
+    *,
+    include_queue: bool = True,
+    now: datetime | None = None,
+) -> list[datetime]:
+    """Collect manual + automated upload & scheduled timestamps so new slots never collide."""
+    cfg = settings or Settings()
+    now_utc = now or datetime.now(timezone.utc)
+    min_bound = now_utc - timedelta(hours=72)
+    pub_store = PublishStore(cfg.db_path)
+    out: list[datetime] = []
+
+    for rec in pub_store.list_published_videos(limit=50):
+        dt = _parse_utc_dt(rec.scheduled_publish_at) or _parse_utc_dt(rec.uploaded_at)
+        if dt and dt >= min_bound:
+            out.append(dt)
+
+    snap = YouTubeAnalyticsSync(cfg).get_cached_snapshot()
+    for v in (snap.get("videos") or []):
+        dt = _parse_utc_dt(v.get("scheduled_publish_at")) or _parse_utc_dt(v.get("published_at"))
+        if dt and dt >= min_bound:
+            out.append(dt)
+
+    if include_queue:
+        for q in pub_store.list_queue():
+            dt = _parse_utc_dt(q.desired_publish_at)
+            if dt and dt >= now_utc:
+                out.append(dt)
+
+    return sorted(out)
+
+
+def compute_smart_publish_slot(
+    settings: Settings | None = None,
+    *,
+    min_delay_hours: int = 2,
+    gap_hours: int = 6,
+    requested_iso: str | None = None,
+    occupied: list[datetime] | None = None,
+    now: datetime | None = None,
+) -> tuple[datetime, str]:
+    """Return the next UTC publish time spaced at least `gap_hours` away from existing/manual uploads."""
+    cfg = settings or Settings()
+    now_utc = now or datetime.now(timezone.utc)
+    gap = timedelta(hours=max(1, int(gap_hours or 6)))
+    occ_list = sorted(occupied if occupied is not None else collect_occupied_publish_times(cfg, now=now_utc))
+
+    pinned = _parse_utc_dt(requested_iso)
+    if pinned and pinned > now_utc + timedelta(minutes=2):
+        conflict = next((o for o in occ_list if abs((pinned - o).total_seconds()) < gap.total_seconds()), None)
+        reason = (
+            f"Custom slot ({conflict.isoformat().replace('+00:00', 'Z')} is within {gap_hours}h)"
+            if conflict
+            else "Custom user-selected publish time"
+        )
+        return pinned.replace(microsecond=0), reason
+
+    cand = (now_utc + timedelta(hours=max(1, int(min_delay_hours or 2)))).replace(microsecond=0)
+    shifted_from: datetime | None = None
+    for o in occ_list:
+        if abs((cand - o).total_seconds()) < gap.total_seconds():
+            next_cand = (o + gap).replace(microsecond=0)
+            if next_cand > cand:
+                cand = next_cand
+                shifted_from = o
+
+    if shifted_from is not None:
+        reason = f"Smart-spaced +{gap_hours}h after recent/scheduled upload ({shifted_from.strftime('%Y-%m-%d %H:%M UTC')})"
+    else:
+        reason = f"Next clear slot (+{min_delay_hours}h delay, {gap_hours}h gap)"
+    return cand, reason
+
+
 class DailyAutomationRunner:
     """Executes a full daily CreatorOS cycle: sync -> ideate -> batch produce -> QA upload -> analytics."""
 
@@ -86,20 +175,33 @@ class DailyAutomationRunner:
         mode: str,
         schedule_delay_hours: int,
         batch_index: int,
+        gap_hours: int = 6,
+        desired_publish_at: str | None = None,
+        batch_occupied: list[datetime] | None = None,
     ) -> str | None:
         if mode == "none":
             return None
         if self.pub_store.get_by_job(job_id) is not None:
+            self.pub_store.remove_from_queue(job_id)
             return None
         if mode == "scheduled":
-            # RFC3339 UTC timestamp for YouTube scheduled publish (requires private status)
-            publish_dt = datetime.now(timezone.utc) + timedelta(hours=max(1, schedule_delay_hours) + batch_index * 6)
-            publish_iso = publish_dt.replace(microsecond=0).isoformat().replace("+00:00", "Z")
+            # Smart UTC slot avoiding collisions with manual uploads & earlier scheduled slots
+            slot_dt, _ = compute_smart_publish_slot(
+                self.settings,
+                min_delay_hours=max(1, schedule_delay_hours) + (0 if batch_occupied is not None else batch_index * max(1, gap_hours)),
+                gap_hours=gap_hours,
+                requested_iso=desired_publish_at,
+                occupied=batch_occupied,
+            )
+            publish_iso = slot_dt.replace(microsecond=0).isoformat().replace("+00:00", "Z")
             pub = YouTubePublisher(self.settings).upload_job(
                 job_id,
                 privacy_status=PublishStatus.PRIVATE,
                 scheduled_publish_at=publish_iso,
             )
+            if batch_occupied is not None:
+                batch_occupied.append(slot_dt)
+            self.pub_store.remove_from_queue(job_id)
             return f"scheduled:{pub.youtube_video_id}@{publish_iso}"
         priv_map = {
             "private": PublishStatus.PRIVATE,
@@ -108,6 +210,9 @@ class DailyAutomationRunner:
         }
         privacy = priv_map.get(mode, PublishStatus.PRIVATE)
         pub = YouTubePublisher(self.settings).upload_job(job_id, privacy_status=privacy)
+        if batch_occupied is not None:
+            batch_occupied.append(datetime.now(timezone.utc))
+        self.pub_store.remove_from_queue(job_id)
         return f"uploaded_{privacy.value}:{pub.youtube_video_id}"
 
     def _passes_human_director_gate(
@@ -260,9 +365,28 @@ class DailyAutomationRunner:
             else:
                 notes.append("no_pending_topics")
 
-            # 3. Upload newly produced QA_PASSED + Critic-Approved videos (and optional ready backlog)
+            # 3. Upload/schedule user-queued ready videos first, then newly produced videos, then optional ready backlog
             oauth = oauth_status(self.settings)
-            upload_candidates = list(produced_jobs)
+            gap_hours = int(getattr(cfg, "publish_gap_hours", 6) or 6)
+            queued_items = {q.job_id: q for q in self.pub_store.list_queue()}
+            upload_candidates: list[str] = []
+            for qid in queued_items:
+                q_job = JobStore(self.settings.db_path).get_job(qid)
+                if q_job and q_job.status == JobStatus.QA_PASSED and self.pub_store.get_by_job(qid) is None:
+                    if enforce_critic_gate:
+                        ok_gate, _, g_reason = self._passes_human_director_gate(
+                            qid,
+                            min_score=min_pub_score,
+                            niche=cfg.niche,
+                            language=cfg.language.value,
+                        )
+                        if not ok_gate:
+                            notes.append(f"held_queue:{qid}({g_reason})")
+                            continue
+                    upload_candidates.append(qid)
+            for pid in produced_jobs:
+                if pid not in upload_candidates:
+                    upload_candidates.append(pid)
             if cfg.auto_upload_existing_ready:
                 for ready_job in [j for j in JobStore(self.settings.db_path).list_jobs(limit=50) if j.status == JobStatus.QA_PASSED][:10]:
                     if ready_job.job_id not in upload_candidates and self.pub_store.get_by_job(ready_job.job_id) is None:
@@ -281,13 +405,19 @@ class DailyAutomationRunner:
             if eff_upload_mode != "none" and upload_candidates:
                 if oauth["token_present"]:
                     _emit(82, f"Step 4/4: Uploading {len(upload_candidates)} video(s) to YouTube ({eff_upload_mode})...")
+                    batch_occupied = collect_occupied_publish_times(self.settings, include_queue=False)
                     for u_idx, jid in enumerate(upload_candidates):
                         try:
+                            q_item = queued_items.get(jid)
+                            item_mode = q_item.privacy_status if q_item else eff_upload_mode
                             tag = self._upload_for_cfg(
                                 jid,
-                                mode=eff_upload_mode,
+                                mode=item_mode,
                                 schedule_delay_hours=cfg.schedule_delay_hours,
                                 batch_index=u_idx,
+                                gap_hours=gap_hours,
+                                desired_publish_at=q_item.desired_publish_at if q_item else None,
+                                batch_occupied=batch_occupied,
                             )
                             if tag:
                                 notes.append(tag)

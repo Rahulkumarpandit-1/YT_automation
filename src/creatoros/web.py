@@ -12,6 +12,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse
@@ -42,6 +43,8 @@ from creatoros.scheduler import (
     BackgroundSchedulerThread,
     DailyAutomationRunner,
     auto_fill_topic_queue,
+    collect_occupied_publish_times,
+    compute_smart_publish_slot,
     get_background_service_status,
     install_windows_background_autopilot,
     uninstall_windows_background_autopilot,
@@ -138,6 +141,16 @@ class AudienceCritiqueRequest(BaseModel):
 class UploadJobRequest(BaseModel):
     privacy_status: PublishStatus = PublishStatus.PRIVATE
     scheduled_publish_at: str | None = None
+    use_smart_slot: bool = False
+
+
+class QueuePublishRequest(BaseModel):
+    desired_publish_at: str | None = None
+    privacy_status: Literal["private", "unlisted", "public", "scheduled"] = "scheduled"
+
+
+class MoveQueueRequest(BaseModel):
+    direction: Literal["up", "down"]
 
 
 class SaveClientSecretRequest(BaseModel):
@@ -1129,14 +1142,119 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/jobs/{job_id}/upload")
     def upload_job(job_id: str, req: UploadJobRequest) -> dict:
         try:
+            sched_cfg = SchedulerStore(cfg.db_path).get_settings()
+            pub_at = req.scheduled_publish_at
+            slot_reason: str | None = None
+            privacy = req.privacy_status
+            if req.use_smart_slot or (pub_at == "auto"):
+                privacy = PublishStatus.PRIVATE
+                slot_dt, slot_reason = compute_smart_publish_slot(
+                    cfg,
+                    min_delay_hours=sched_cfg.schedule_delay_hours,
+                    gap_hours=sched_cfg.publish_gap_hours,
+                    requested_iso=None if pub_at in (None, "", "auto") else pub_at,
+                )
+                pub_at = slot_dt.replace(microsecond=0).isoformat().replace("+00:00", "Z")
             rec = YouTubePublisher(cfg).upload_job(
                 job_id,
-                privacy_status=req.privacy_status,
-                scheduled_publish_at=req.scheduled_publish_at,
+                privacy_status=privacy,
+                scheduled_publish_at=pub_at,
             )
-            return {"published": rec.model_dump(mode="json")}
+            PublishStore(cfg.db_path).remove_from_queue(job_id)
+            return {"published": rec.model_dump(mode="json"), "slot_reason": slot_reason}
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/publish/next-slot")
+    def get_next_smart_slot(requested_iso: str | None = None) -> dict:
+        sched_cfg = SchedulerStore(cfg.db_path).get_settings()
+        occ = collect_occupied_publish_times(cfg)
+        slot_dt, reason = compute_smart_publish_slot(
+            cfg,
+            min_delay_hours=sched_cfg.schedule_delay_hours,
+            gap_hours=sched_cfg.publish_gap_hours,
+            requested_iso=requested_iso,
+            occupied=occ,
+        )
+        return {
+            "next_publish_at": slot_dt.replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+            "slot_reason": reason,
+            "gap_hours": sched_cfg.publish_gap_hours,
+            "occupied_count": len(occ),
+        }
+
+    def _build_publish_queue_payload() -> dict:
+        pub_store = PublishStore(cfg.db_path)
+        sched_cfg = SchedulerStore(cfg.db_path).get_settings()
+        q_items = pub_store.list_queue()
+        sim_occ = collect_occupied_publish_times(cfg, include_queue=False)
+        projected: list[dict] = []
+        queued_ids: set[str] = set()
+        for it in q_items:
+            queued_ids.add(it.job_id)
+            slot_dt, reason = compute_smart_publish_slot(
+                cfg,
+                min_delay_hours=sched_cfg.schedule_delay_hours,
+                gap_hours=sched_cfg.publish_gap_hours,
+                requested_iso=it.desired_publish_at,
+                occupied=sim_occ,
+            )
+            sim_occ.append(slot_dt)
+            sim_occ.sort()
+            row = it.model_dump(mode="json")
+            row["projected_publish_at"] = slot_dt.replace(microsecond=0).isoformat().replace("+00:00", "Z")
+            row["slot_reason"] = reason
+            projected.append(row)
+
+        ready_jobs = [j for j in JobStore(cfg.db_path).list_jobs(limit=60) if j.status == JobStatus.QA_PASSED]
+        ready_videos = [
+            {
+                "job_id": j.job_id,
+                "title": j.topic,
+                "aspect_ratio": j.aspect_ratio.value,
+                "created_at": j.created_at.isoformat(),
+                "in_queue": j.job_id in queued_ids,
+            }
+            for j in ready_jobs
+            if pub_store.get_by_job(j.job_id) is None
+        ]
+        return {
+            "queue": projected,
+            "ready_videos": ready_videos,
+            "gap_hours": sched_cfg.publish_gap_hours,
+        }
+
+    @app.get("/api/publish/queue")
+    def get_publish_queue() -> dict:
+        return _build_publish_queue_payload()
+
+    @app.post("/api/jobs/{job_id}/queue-schedule")
+    def queue_job_for_publish(job_id: str, req: QueuePublishRequest) -> dict:
+        job = JobStore(cfg.db_path).get_job(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found")
+        if job.status != JobStatus.QA_PASSED:
+            raise HTTPException(status_code=400, detail=f"Job status is {job.status.value}; QA_PASSED required to schedule.")
+        if PublishStore(cfg.db_path).get_by_job(job_id) is not None:
+            raise HTTPException(status_code=400, detail="This video was already uploaded to YouTube.")
+        PublishStore(cfg.db_path).enqueue_publish(
+            job_id,
+            desired_publish_at=req.desired_publish_at,
+            privacy_status=req.privacy_status,
+        )
+        return _build_publish_queue_payload()
+
+    @app.post("/api/publish/queue/{job_id}/move")
+    def move_publish_queue(job_id: str, req: MoveQueueRequest) -> dict:
+        PublishStore(cfg.db_path).reorder_queue(job_id, req.direction)
+        return _build_publish_queue_payload()
+
+    @app.delete("/api/publish/queue/{job_id}")
+    def remove_publish_queue(job_id: str) -> dict:
+        removed = PublishStore(cfg.db_path).remove_from_queue(job_id)
+        if not removed:
+            raise HTTPException(status_code=404, detail="Queue item not found")
+        return _build_publish_queue_payload()
 
     @app.post("/api/analytics/sync")
     def sync_analytics() -> dict:
@@ -1167,6 +1285,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         unuploaded = [j for j in ready_jobs if pub_store.get_by_job(j.job_id) is None]
         with active_lock:
             live = dict(automation_state)
+        q_payload = _build_publish_queue_payload()
         return {
             "settings": s.model_dump(mode="json"),
             "cycles": [c.model_dump(mode="json") for c in cycles],
@@ -1174,6 +1293,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "runs": [r.model_dump(mode="json") for r in store.list_runs(limit=20)],
             "pending_topics": [t.model_dump(mode="json") for t in intel.list_topics(status=TopicStatus.PENDING, limit=25)],
             "ready_to_upload_count": len(unuploaded),
+            "publish_queue": q_payload["queue"],
+            "ready_videos": q_payload["ready_videos"],
             "live_state": live,
             "next_run_utc": candidate.isoformat(),
         }
@@ -1845,7 +1966,7 @@ STUDIO_HTML = """<!DOCTYPE html>
           </div>
           <div id="auto-local-hint" style="font-size:11px;color:var(--blue);margin:-4px 0 10px 0;"></div>
 
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
             <div>
               <label>YouTube Upload Mode</label>
               <select id="auto-upload-mode">
@@ -1859,6 +1980,10 @@ STUDIO_HTML = """<!DOCTYPE html>
             <div>
               <label>Schedule Delay (Hours)</label>
               <input id="auto-delay-hours" type="number" min="1" max="168" value="2" />
+            </div>
+            <div>
+              <label>Smart Gap (Hours)</label>
+              <input id="auto-gap-hours" type="number" min="1" max="72" value="6" title="Minimum hours kept after manual or automated uploads" />
             </div>
           </div>
 
@@ -1955,6 +2080,19 @@ STUDIO_HTML = """<!DOCTYPE html>
             <button type="button" class="btn info" onclick="addQueueTopic()">+ Add</button>
           </div>
           <div id="auto-queue-list" style="max-height:260px;overflow-y:auto;"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Smart Publish Queue &amp; Generated Videos</h2>
+              <div id="smart-queue-summary" style="font-size:11.5px;color:var(--muted);margin-top:2px;">Spaces scheduled uploads automatically around any manual YouTube uploads.</div>
+            </div>
+          </div>
+          <div style="font-size:11.5px;font-weight:700;color:var(--blue);margin-bottom:6px;">SCHEDULED FOR AUTOPILOT UPLOAD (IN ORDER)</div>
+          <div id="smart-publish-queue" style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px;"></div>
+          <div style="font-size:11.5px;font-weight:700;color:var(--text);margin-bottom:6px;">READY GENERATED VIDEOS (CLICK TO ADD TO SCHEDULE OR PUBLISH NOW)</div>
+          <div id="ready-videos-pool" style="max-height:230px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;"></div>
         </div>
 
         <div class="card">
@@ -2404,14 +2542,17 @@ async function loadJobDetail(id) {
   const uploadBtn = j.status === 'QA_PASSED' && !isBusy
     ? (pub
         ? `<a class="btn primary" href="https://youtu.be/${esc(pub.youtube_video_id)}" target="_blank" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px;">&#127916; YouTube (${esc(pub.privacy_status)})</a>`
-        : `<div style="display:flex;gap:6px;align-items:center;">
-             <select id="job-upload-mode" style="width:auto;margin:0;padding:8px 10px;font-size:12px;">
-               <option value="private">Private</option>
-               <option value="unlisted">Unlisted</option>
-               <option value="public">Public Live</option>
-               <option value="scheduled">Schedule (+2h)</option>
+        : `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+             <select id="job-upload-mode" onchange="onJobUploadModeChange()" style="width:auto;margin:0;padding:8px 10px;font-size:12px;">
+               <option value="smart_slot">Smart Auto-Slot (+Gap)</option>
+               <option value="scheduled_custom">Custom Date &amp; Time</option>
+               <option value="private">Private Now</option>
+               <option value="unlisted">Unlisted Now</option>
+               <option value="public">Public Live Now</option>
              </select>
-             <button class="btn primary" onclick="uploadJobWithMode('${esc(j.job_id)}')">Publish to YouTube</button>
+             <input id="job-schedule-dt" type="datetime-local" class="hidden" style="width:auto;margin:0;padding:6px 8px;font-size:12px;" />
+             <button class="btn primary" onclick="uploadJobWithMode('${esc(j.job_id)}')">Publish / Schedule</button>
+             <button type="button" class="btn secondary" onclick="queueJobForAutopilot('${esc(j.job_id)}')" title="Add this generated video to the Smart Publish Queue">+ Smart Queue</button>
            </div>`)
     : '';
   const retryBtnLabel = isBusy
@@ -2976,8 +3117,28 @@ function produceTopic(topic, topicId) {
   submitJob(topic, topicId);
 }
 
-async function uploadJobWithMode(jobId) {
-  const mode = document.getElementById('job-upload-mode')?.value || 'private';
+async function onJobUploadModeChange() {
+  const mode = document.getElementById('job-upload-mode')?.value || 'smart_slot';
+  const dtEl = document.getElementById('job-schedule-dt');
+  if (!dtEl) return;
+  if (mode === 'scheduled_custom') {
+    dtEl.classList.remove('hidden');
+    if (!dtEl.value) {
+      try {
+        const d = await (await fetch('/api/publish/next-slot')).json();
+        const iso = d.next_publish_at || new Date(Date.now() + 2 * 3600 * 1000).toISOString();
+        const local = new Date(iso);
+        const pad = n => String(n).padStart(2, '0');
+        dtEl.value = `${local.getFullYear()}-${pad(local.getMonth()+1)}-${pad(local.getDate())}T${pad(local.getHours())}:${pad(local.getMinutes())}`;
+      } catch (e) {}
+    }
+  } else {
+    dtEl.classList.add('hidden');
+  }
+}
+
+async function uploadJobWithMode(jobId, explicitMode=null, explicitIso=null) {
+  const mode = explicitMode || document.getElementById('job-upload-mode')?.value || 'private';
   const msg = document.getElementById('detail-msg');
   if (latestHealth && !latestHealth.youtube_connected) {
     if (msg) {
@@ -2987,22 +3148,54 @@ async function uploadJobWithMode(jobId) {
     return;
   }
   if (msg) msg.textContent = `Uploading (${mode}) to YouTube...`;
-  const payload = { privacy_status: mode === 'scheduled' ? 'private' : mode };
-  if (mode === 'scheduled') {
-    const dt = new Date(Date.now() + 2 * 3600 * 1000);
-    payload.scheduled_publish_at = dt.toISOString().replace(/\\.\\d{3}Z$/, 'Z');
+  const payload = { privacy_status: (mode === 'smart_slot' || mode === 'scheduled_custom' || mode === 'scheduled') ? 'private' : mode };
+  if (mode === 'smart_slot' || mode === 'scheduled') {
+    payload.use_smart_slot = true;
+  } else if (mode === 'scheduled_custom') {
+    const rawLocal = explicitIso || document.getElementById('job-schedule-dt')?.value;
+    if (!rawLocal) {
+      showToast('Pick a date & time first.');
+      return;
+    }
+    const dt = new Date(rawLocal);
+    if (isNaN(dt.getTime())) { showToast('Invalid date/time.'); return; }
+    payload.scheduled_publish_at = dt.toISOString().split('.')[0] + 'Z';
   }
   const res = await fetch(`/api/jobs/${jobId}/upload`, {
     method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify(payload)
   });
   const data = await res.json();
+  const slotInfo = data.slot_reason ? ` (${data.slot_reason})` : '';
   const txt = res.ok
-    ? `Uploaded (${data.published.privacy_status}): https://youtu.be/${data.published.youtube_video_id}`
+    ? `Uploaded (${data.published.scheduled_publish_at ? 'scheduled ' + new Date(data.published.scheduled_publish_at).toLocaleString() : data.published.privacy_status})${slotInfo}: https://youtu.be/${data.published.youtube_video_id}`
     : `Upload blocked: ${data.detail}`;
   if (msg) msg.textContent = txt;
   showToast(txt);
-  if (res.ok) { lastJobSignature = null; loadJobDetail(jobId); }
+  if (res.ok) {
+    lastJobSignature = null;
+    if (selectedJobId === jobId) loadJobDetail(jobId);
+    loadPublishAndAutomation();
+  }
+}
+
+async function queueJobForAutopilot(jobId, explicitIso=null) {
+  const mode = document.getElementById('job-upload-mode')?.value || 'smart_slot';
+  let desiredIso = explicitIso;
+  if (!desiredIso && mode === 'scheduled_custom') {
+    const rawLocal = document.getElementById('job-schedule-dt')?.value;
+    if (rawLocal) {
+      const dt = new Date(rawLocal);
+      if (!isNaN(dt.getTime())) desiredIso = dt.toISOString().split('.')[0] + 'Z';
+    }
+  }
+  const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/queue-schedule`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ desired_publish_at: desiredIso || null, privacy_status: 'scheduled' })
+  });
+  const d = await res.json().catch(() => ({}));
+  showToast(res.ok ? 'Added generated video to Smart Publish Queue!' : (d.detail || 'Could not queue video'));
+  loadPublishAndAutomation();
 }
 
 function updateLocalRunTimeHint() {
@@ -3375,6 +3568,83 @@ async function loadPublishAndAutomation() {
     ? `<table><thead><tr><th>Run ID</th><th>Status</th><th>When</th><th>Summary</th><th></th></tr></thead><tbody>` +
       a.runs.map(r => `<tr><td class="mono">${esc(r.run_id)}</td><td><span class="pill ${r.status === 'SUCCEEDED' ? 'QA_PASSED' : 'QA_FAILED'}">${esc(r.status)}</span></td><td>${new Date(r.started_at).toLocaleString()}</td><td>${esc(r.summary || r.error_message || '')}</td><td><button type="button" class="danger-sm" onclick="deleteRunHistory('${esc(r.run_id)}')">&#10005;</button></td></tr>`).join('') + '</tbody></table>'
     : '<p style="color:var(--muted)">No scheduled runs yet.</p>';
+
+  renderSmartPublishQueue(a);
+}
+
+function renderSmartPublishQueue(a) {
+  const qEl = document.getElementById('smart-publish-queue');
+  const rEl = document.getElementById('ready-videos-pool');
+  const sumEl = document.getElementById('smart-queue-summary');
+  const queue = a.publish_queue || [];
+  const ready = a.ready_videos || [];
+  const gapH = (a.settings && a.settings.publish_gap_hours) ? a.settings.publish_gap_hours : 6;
+  if (sumEl) {
+    sumEl.textContent = `Smart spacing: minimum ${gapH}h gap after any manual or automated YouTube upload (${queue.length} queued, ${ready.length} ready generated).`;
+  }
+  if (qEl) {
+    qEl.innerHTML = queue.length
+      ? queue.map((q, idx) => `
+          <div class="beat-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 11px;">
+            <div style="min-width:0;">
+              <strong style="font-size:12.5px;">#${idx + 1} ${esc(q.title || q.job_id)}</strong>
+              <div style="font-size:11px;color:var(--blue);margin-top:2px;">
+                Smart Slot: ${new Date(q.projected_publish_at).toLocaleString()} &bull; ${esc(q.slot_reason || '')}
+              </div>
+            </div>
+            <div style="display:flex;gap:4px;flex-shrink:0;flex-wrap:wrap;">
+              <button type="button" class="btn secondary" style="padding:3px 7px;font-size:11px;" onclick="movePublishQueue('${esc(q.job_id)}','up')">&#9650;</button>
+              <button type="button" class="btn secondary" style="padding:3px 7px;font-size:11px;" onclick="movePublishQueue('${esc(q.job_id)}','down')">&#9660;</button>
+              <button type="button" class="btn secondary" style="padding:3px 8px;font-size:11px;" onclick="pinPublishQueueTime('${esc(q.job_id)}')">Set Time</button>
+              <button type="button" class="btn primary" style="padding:3px 8px;font-size:11px;" onclick="uploadJobWithMode('${esc(q.job_id)}','smart_slot')">Schedule Now</button>
+              <button type="button" class="danger-sm" onclick="removeFromPublishQueue('${esc(q.job_id)}')">&#10005;</button>
+            </div>
+          </div>`).join('')
+      : '<p style="color:var(--muted);font-size:12px;">No videos explicitly queued yet — click "+ Add to Auto Schedule" on any ready video below or from Video Studio.</p>';
+  }
+  if (rEl) {
+    rEl.innerHTML = ready.length
+      ? ready.map(v => `
+          <div class="beat-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;">
+            <div style="min-width:0;">
+              <strong style="font-size:12px;">${esc(v.title)}</strong>
+              <div style="font-size:11px;color:var(--muted);">${esc(v.job_id)} &bull; ${esc(v.aspect_ratio)}</div>
+            </div>
+            <div style="display:flex;gap:5px;flex-shrink:0;">
+              ${v.in_queue
+                ? '<span class="pill QA_PASSED">IN QUEUE</span>'
+                : `<button type="button" class="btn secondary" style="padding:4px 8px;font-size:11px;" onclick="queueJobForAutopilot('${esc(v.job_id)}')">+ Auto Queue</button>`}
+              <button type="button" class="btn primary" style="padding:4px 8px;font-size:11px;" onclick="uploadJobWithMode('${esc(v.job_id)}','smart_slot')">Smart Schedule</button>
+            </div>
+          </div>`).join('')
+      : '<p style="color:var(--muted);font-size:12px;">All ready QA-passed videos have already been uploaded!</p>';
+  }
+}
+
+async function movePublishQueue(jobId, direction) {
+  await fetch(`/api/publish/queue/${encodeURIComponent(jobId)}/move`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ direction })
+  });
+  loadPublishAndAutomation();
+}
+
+async function removeFromPublishQueue(jobId) {
+  await fetch(`/api/publish/queue/${encodeURIComponent(jobId)}`, { method: 'DELETE' });
+  loadPublishAndAutomation();
+}
+
+async function pinPublishQueueTime(jobId) {
+  const hint = new Date(Date.now() + 3 * 3600 * 1000).toISOString().split('.')[0] + 'Z';
+  const raw = window.prompt('Enter publish time (e.g. 2026-12-04 18:30 local, or ISO UTC, blank = Auto Smart Slot):', '');
+  if (raw === null) return;
+  let iso = null;
+  if (raw.trim()) {
+    const d = new Date(raw.trim());
+    if (isNaN(d.getTime())) { showToast('Invalid date format.'); return; }
+    iso = d.toISOString().split('.')[0] + 'Z';
+  }
+  await queueJobForAutopilot(jobId, iso);
 }
 
 function populateCycleForm(s, autoData) {
@@ -3386,6 +3656,8 @@ function populateCycleForm(s, autoData) {
   document.getElementById('auto-minute').value = String(s.daily_minute_utc || 0);
   document.getElementById('auto-upload-mode').value = String(s.upload_mode || (s.auto_upload_private ? 'private' : 'none'));
   document.getElementById('auto-delay-hours').value = String(s.schedule_delay_hours || 2);
+  const gapEl = document.getElementById('auto-gap-hours');
+  if (gapEl) gapEl.value = String(s.publish_gap_hours || 6);
   document.getElementById('auto-story-mode').value = String(s.story_mode || 'auto');
   document.getElementById('auto-voice').value = String(s.voice || 'Puck');
   document.getElementById('auto-lang').value = String(s.language || 'hinglish');
@@ -3550,6 +3822,7 @@ async function saveAutomation(asNew=false) {
     upload_mode,
     auto_upload_private: upload_mode !== 'none',
     schedule_delay_hours: parseInt(document.getElementById('auto-delay-hours').value || '2', 10),
+    publish_gap_hours: parseInt(document.getElementById('auto-gap-hours')?.value || '6', 10),
     story_mode: document.getElementById('auto-story-mode').value || 'auto',
     voice: document.getElementById('auto-voice').value || 'Puck',
     language: document.getElementById('auto-lang').value || 'hinglish',

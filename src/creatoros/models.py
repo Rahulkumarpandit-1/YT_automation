@@ -422,6 +422,7 @@ class SchedulerSettings(BaseModel):
     auto_upload_private: bool = False
     upload_mode: Literal["none", "private", "unlisted", "public", "scheduled"] = "private"
     schedule_delay_hours: int = Field(default=2, ge=1, le=168)
+    publish_gap_hours: int = Field(default=6, ge=1, le=72)
     videos_per_run: int = Field(default=1, ge=1, le=5)
     aspect_ratio: AspectRatio = AspectRatio.SHORTS
     visual_style: VisualStyle = VisualStyle.CARTOON
@@ -469,6 +470,17 @@ class ScheduleRunRecord(BaseModel):
     status: Literal["RUNNING", "SUCCEEDED", "FAILED"] = "RUNNING"
     summary: str = ""
     error_message: str | None = None
+
+
+class PublishQueueItem(BaseModel):
+    """User-managed generated video queued for smart collision-free YouTube scheduling."""
+
+    job_id: str
+    title: str = ""
+    position: int = 0
+    desired_publish_at: str | None = None
+    privacy_status: Literal["private", "unlisted", "public", "scheduled"] = "scheduled"
+    added_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class AudienceCritiqueReport(BaseModel):
