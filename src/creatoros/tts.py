@@ -89,7 +89,7 @@ def resolve_story_voice(
     profiles = {
         "horror": {
             "gemini_voice": "Fenrir",
-            "edge_voice": "hi-IN-MadhurNeural" if lang == "hi" else ("en-IN-PrabhatNeural" if lang == "hinglish" else "en-US-ChristopherNeural"),
+            "edge_voice": "hi-IN-MadhurNeural" if lang in ("hi", "hinglish") else "en-US-ChristopherNeural",
             "edge_rate": "-4%",
             "edge_pitch": "-12Hz" if lang == "en" else "-6Hz",
             "kokoro_voice": "am_fenrir",
@@ -101,7 +101,7 @@ def resolve_story_voice(
         },
         "suspense": {
             "gemini_voice": "Charon",
-            "edge_voice": "hi-IN-MadhurNeural" if lang == "hi" else ("en-IN-PrabhatNeural" if lang == "hinglish" else "en-US-SteffanNeural"),
+            "edge_voice": "hi-IN-MadhurNeural" if lang in ("hi", "hinglish") else "en-US-SteffanNeural",
             "edge_rate": "+4%",
             "edge_pitch": "-2Hz",
             "kokoro_voice": "bm_fable",
@@ -113,7 +113,7 @@ def resolve_story_voice(
         },
         "documentary": {
             "gemini_voice": "Orus",
-            "edge_voice": "hi-IN-MadhurNeural" if lang == "hi" else ("en-IN-PrabhatNeural" if lang == "hinglish" else "en-US-AndrewMultilingualNeural"),
+            "edge_voice": "hi-IN-MadhurNeural" if lang in ("hi", "hinglish") else "en-US-AndrewMultilingualNeural",
             "edge_rate": "+5%",
             "edge_pitch": "+0Hz",
             "kokoro_voice": "bm_fable",
@@ -125,9 +125,9 @@ def resolve_story_voice(
         },
         "lively_story": {
             "gemini_voice": "Puck",
-            "edge_voice": "hi-IN-MadhurNeural" if lang == "hi" else ("en-US-AndrewMultilingualNeural" if lang == "hinglish" else "en-US-RogerNeural"),
-            "edge_rate": "+8%" if lang == "hi" else "+6%",
-            "edge_pitch": "+3Hz" if lang == "hi" else "+2Hz",
+            "edge_voice": "hi-IN-MadhurNeural" if lang in ("hi", "hinglish") else "en-US-RogerNeural",
+            "edge_rate": "+8%" if lang in ("hi", "hinglish") else "+6%",
+            "edge_pitch": "+3Hz" if lang in ("hi", "hinglish") else "+2Hz",
             "kokoro_voice": "am_puck",
             "kokoro_speed": 1.09,
             "cue": (
@@ -165,14 +165,12 @@ def resolve_story_voice(
     female = gem_v.lower() in ("aoede", "kore", "leda", "zephyr") or req.lower() in ("ava", "swara")
     if req.lower() in ("andrew", "swara", "madhur"):
         edge_v = en_edge
-    elif lang == "hi":
+    elif lang in ("hi", "hinglish"):
         edge_v = "hi-IN-SwaraNeural" if female else "hi-IN-MadhurNeural"
-    elif lang == "hinglish":
-        edge_v = "en-US-AvaMultilingualNeural" if female else "en-US-AndrewMultilingualNeural"
     else:
         edge_v = en_edge
-    if lang == "hi":
-        # Never route Devanagari Hindi to English-only Kokoro; give Hindi Edge neural voices lively expressive pacing
+    if lang in ("hi", "hinglish"):
+        # Never route Hindi/Hinglish spoken Hindi to English-only Kokoro; give Hindi Edge neural voices lively expressive pacing
         if gem_v.startswith("kokoro:"):
             gem_v = "Puck" if gem_v == "kokoro:am_puck" else "Orus"
         if mood_profile == "horror":
@@ -396,8 +394,8 @@ def _split_narrator_and_quotes(text: str, speak_mode: str) -> list[tuple[bool, s
     if speak_mode == "dialogue":
         return [(True, text)]
     parts: list[tuple[bool, str]] = []
-    # Match balanced ASCII or curly quotes with at least 2 words inside
-    pattern = re.compile(r'(["“])([^"”\n]{4,}?)["”]')
+    # Match double or single-quoted dialogue containing at least 4 chars & 2 words
+    pattern = re.compile(r'(["“\'])([^"”\'\n]{4,}?)\1')
     last = 0
     for m in pattern.finditer(text):
         pre = text[last:m.start()].strip(" ,—:-")
@@ -603,20 +601,20 @@ class ExpressiveVoiceEngine:
             "kore": "हर सुबह कैफ़े में एक गरम कॉफ़ी अपने आप टेबल पर इंतज़ार करती मिलती थी।",
         }
         samples_hinglish = {
-            "puck": "Bhai suno—is duniya mein har insaan ke thoughts uske sar ke upar float karte hain, par is bande ka dimaag bilkul blank tha!",
-            "zephyr": "Ek second ruko—tumne sach mein chup rehne ke ek lakh rupaye le liye?! Isliye woh hans raha tha!",
-            "swara": "Arre suno! Counter ke peeche rakhe glowing jar pe kisi ne dhyan nahi diya jab tak maine lid khola!",
-            "madhur": "Boss ne meeting room mein AI lie detector laga diya—aur needle seedhe meri taraf ghoom gayi!",
+            "puck": "अरे सुनो—इस दुनिया में हर किसी के दिमाग की बात सिर के ऊपर दिखती है, लेकिन ये आदमी बिल्कुल खामोश था!",
+            "zephyr": "एक सेकंड रुको—तुमने सच में चुप रहने के एक लाख रुपये ले लिए?! तभी वो हँस रहा था!",
+            "swara": "अरे सुनो! काउंटर के पीछे रखे चमकते जार पर किसी ने ध्यान नहीं दिया जब तक मैंने ढक्कन नहीं खोला!",
+            "madhur": "बॉस ने मीटिंग रूम में AI झूठ पकड़ने वाली मशीन लगा दी—और सुई सीधे मेरी तरफ़ घूम गई!",
             "andrew": "Wait—tumne sach mein production database delete karke coffee machine pe ilzaam daal diya?!",
-            "roger": "Ek minute! Kisi ne desk ke neeche chhupa button nahi dekha jab tak poori office ki light band nahi ho gayi!",
-            "fable": "Unnis sau pachis mein ek shaant aawaz ne paanch bade dealers ko poora Eiffel Tower bech diya.",
-            "kpuck": "Socho agar office ki coffee machine sabko sach bata de ki server kisne crash kiya tha!",
-            "ava": "Jaise hi usne barahvein dabbe ka parda hataya, poori train mein ek dum sannata chhaa gaya.",
-            "fenrir": "Raat ke teen baj kar chaudah minute par corridor ka mirror achanak hila, aur andar se kisi ne mera naam liya.",
-            "orus": "Unnis sau pachis mein ek shaant aawaz ne paanch bade dealers ko asli Eiffel Tower bech diya.",
-            "charon": "Bank ke har insaan ke upar subtitles chal rahe the, bas vault ke paas khade us aadmi ke paas kuch nahi tha.",
-            "aoede": "Jaise hi usne barahvein dabbe ka parda hataya, poori train mein ek dum sannata chhaa gaya.",
-            "kore": "Har subah cafe ka malik kone wali table par ek garma-garam cup chhod deta tha.",
+            "roger": "एक मिनट रुको! किसी ने डेस्क के नीचे छिपा लाल बटन नहीं देखा जब तक पूरी लाइट गुल नहीं हो गई!",
+            "fable": "साल उन्नीस सौ पच्चीस में एक शांत आवाज़ ने पाँच बड़े डीलरों को असली एफिल टावर बेच डाला।",
+            "kpuck": "सोचो अगर ऑफिस की कॉफ़ी मशीन सबको सच बता दे कि सर्वर किसने क्रैश किया था!",
+            "ava": "जैसे ही उसने बारहवें डिब्बे का पर्दा हटाया, पूरी ट्रेन में एकदम सन्नाटा छा गया।",
+            "fenrir": "रात के ठीक तीन बजकर चौदह मिनट पर, सामने वाले आईने ने पहले पलक झपकी और मेरा नाम पुकारा।",
+            "orus": "साल उन्नीस सौ पच्चीस में एक शांत आवाज़ ने पूरे पेरिस के सामने असली एफिल टावर बेच डाला।",
+            "charon": "बैंक में हर इंसान के ऊपर चमकता सबटाइटल चल रहा था—बस तिजोरी के पास खड़े उस आदमी को छोड़कर।",
+            "aoede": "जैसे ही उसने बारहवें डिब्बे का पर्दा हटाया, पूरी ट्रेन में एकदम सन्नाटा छा गया।",
+            "kore": "हर सुबह कैफ़े का मालिक कोने वाली टेबल पर एक गरमा-गरम कप अपने आप छोड़ देता था।",
         }
 
         pool = samples_hi_dev if lang == "hi" else (samples_hinglish if lang == "hinglish" else samples_en)

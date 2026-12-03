@@ -205,15 +205,39 @@ class VideoFactoryPipeline:
                     language=effective_lang,
                     use_llm=False,
                 )
+                pre_director = evaluate_production_readiness(
+                    script,
+                    None,
+                    work_dir / "visuals",
+                    settings=self.settings,
+                    niche=job.topic,
+                    language=effective_lang,
+                    min_publish_score=min_publish_score,
+                    use_vision=False,
+                )
+                needs_pre_polish = (not critique.passed) or (not pre_director.approved_for_publish)
                 if (
-                    not critique.passed
+                    needs_pre_polish
                     and not use_exact_custom_lines
                     and (self.settings.gemini_api_key or self.settings.groq_api_key or self.settings.openrouter_api_key)
                 ):
-                    _emit("script", 22, f"Audience critic ({critique.overall_score}/100) auto-polishing weak hook/animation...")
+                    _emit(
+                        "script",
+                        22,
+                        f"Pre-production director ({pre_director.overall_score}/100) upgrading hook, acting & pacing before render...",
+                    )
                     try:
-                        fix_prompt = "Fix every issue to maximize audience retention and animation variety: " + "; ".join(
-                            (critique.issues + critique.suggested_fixes)[:4]
+                        combined_fixes = list(
+                            dict.fromkeys(
+                                pre_director.blockers
+                                + critique.issues
+                                + critique.suggested_fixes
+                            )
+                        )
+                        fix_prompt = (
+                            "Upgrade this storyboard BEFORE 3D production: make Beat 1 under 13 words (<4s hook), "
+                            "switch spoken quotes to speak_mode='dialogue', vary scenes/cameras, and fix all blockers: "
+                            + "; ".join(combined_fixes[:5])
                         )
                         script = rewrite_existing_script(script, fix_prompt, self.settings, language=effective_lang)
                         script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")

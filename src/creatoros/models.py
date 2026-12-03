@@ -196,6 +196,7 @@ class StoryboardBeat(BaseModel):
 
     beat_id: str
     narration: str = Field(min_length=3)
+    caption: str = Field(default="")
     scene_type: SceneType
     headline: str = Field(default="", max_length=70)
     subtext: str = Field(default="", max_length=140)

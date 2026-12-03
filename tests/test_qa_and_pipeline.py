@@ -326,11 +326,11 @@ def test_human_production_director_gate_and_vision_scoring(tmp_path: Path) -> No
         hook_summary="3 locks inside",
         hashtags=["#shorts"],
         beats=[
-            StoryboardBeat(beat_id="b1", narration="Why did my new apartment have three heavy steel locks on the closet?", scene_type=SceneType.HOOK_CARD, camera="hook_zoom", action="think", mood="curious", speak_mode="narrator", story_objects=["steel_door"], prop="key", cast=cast),
-            StoryboardBeat(beat_id="b2", narration="Alex whispered, 'Do not open that door at midnight!'", scene_type=SceneType.STAT_CALLOUT, camera="wide_shot", action="point", mood="worried", speak_mode="dialogue", story_objects=["lock"], prop="flashlight", cast=cast),
-            StoryboardBeat(beat_id="b3", narration="The hinges groaned as cold air rushed across the hallway.", scene_type=SceneType.TIMELINE_CARD, camera="over_shoulder", action="recoil", mood="shocked", speak_mode="narrator", story_objects=["hallway"], cast=cast),
-            StoryboardBeat(beat_id="b4", narration="'Wait—it's just my landlord's secret snack vault?!' laughed Alex.", scene_type=SceneType.STAT_CALLOUT, camera="reaction_cut", action="nod", mood="surprised", speak_mode="dialogue", story_objects=["snack_vault"], prop="cookie_jar", cast=cast),
-            StoryboardBeat(beat_id="b5", narration="Until he noticed the fourth lock clicking shut from behind...", scene_type=SceneType.OUTRO_LOOP, camera="dramatic_zoom", action="recoil", mood="wide_eyed", speak_mode="narrator", cast=cast),
+            StoryboardBeat(beat_id="b1", narration="Why did my new apartment have three heavy steel locks on the closet?", setting="apartment_room", scene_type=SceneType.HOOK_CARD, camera="hook_zoom", action="think", mood="curious", speak_mode="narrator", story_objects=["steel_door"], prop="key", cast=cast),
+            StoryboardBeat(beat_id="b2", narration="Alex whispered, 'Do not open that door at midnight!'", setting="apartment_room", scene_type=SceneType.STAT_CALLOUT, camera="wide_shot", action="point", mood="worried", speak_mode="dialogue", story_objects=["lock"], prop="flashlight", cast=cast),
+            StoryboardBeat(beat_id="b3", narration="The hinges groaned as cold air rushed across the hallway.", setting="hallway_catwalk", scene_type=SceneType.TIMELINE_CARD, camera="over_shoulder", action="recoil", mood="shocked", speak_mode="narrator", story_objects=["hallway"], cast=cast),
+            StoryboardBeat(beat_id="b4", narration="'Wait—it's just my landlord's secret snack vault?!' laughed Alex.", setting="vault_bank", scene_type=SceneType.STAT_CALLOUT, camera="reaction_cut", action="nod", mood="surprised", speak_mode="dialogue", story_objects=["snack_vault"], prop="cookie_jar", cast=cast),
+            StoryboardBeat(beat_id="b5", narration="Until he noticed the fourth lock clicking shut from behind...", setting="apartment_room", scene_type=SceneType.OUTRO_LOOP, camera="dramatic_zoom", action="recoil", mood="wide_eyed", speak_mode="narrator", cast=cast),
         ],
     )
     good_aligned = [
@@ -366,6 +366,73 @@ def test_human_production_director_gate_and_vision_scoring(tmp_path: Path) -> No
     assert good_rep.verdict == "PUBLISH_APPROVED"
     assert good_rep.overall_score >= 80
     assert good_rep.blockers == []
+
+
+def test_hinglish_english_title_captions_with_hindi_audio_and_pre_render_critic(tmp_path: Path) -> None:
+    import re
+    import numpy as np
+    import soundfile as sf
+    from creatoros.aligner import AudioAligner
+    from creatoros.llm import _build_creative_fallback_script, suggest_original_topics
+    from creatoros.models import ResearchDossier
+    from creatoros.qa import evaluate_production_readiness
+
+    cfg = Settings(
+        db_path=tmp_path / "hl.db",
+        cache_dir=tmp_path / ".c",
+        output_dir=tmp_path / "out",
+        GEMINI_API_KEY="",
+        GROQ_API_KEY="",
+        OPENROUTER_API_KEY="",
+        OLLAMA_BASE_URL="http://127.0.0.1:9",
+    )
+    assert cfg.default_language == "hinglish"
+
+    # 1. Hinglish topic suggestions must be English (zero Devanagari!)
+    topics = suggest_original_topics(cfg, count=3, language="hinglish")
+    assert len(topics) == 3
+    assert all(not re.search(r"[\u0900-\u097f]", t) for t in topics)
+
+    # 2. Hinglish creative storyboard has English titles/description/captions + spoken Hindi narration
+    sc = _build_creative_fallback_script(
+        ResearchDossier(topic="My Boss Put an AI Lie Detector in Office", canonical_title="My Boss Put an AI Lie Detector in Office", summary="Office twist"),
+        language="hinglish",
+    )
+    assert not re.search(r"[\u0900-\u097f]", sc.title_candidates[0])
+    assert not re.search(r"[\u0900-\u097f]", sc.description)
+    assert all((b.caption or "").strip() and not re.search(r"[\u0900-\u097f]", b.caption) for b in sc.beats)
+    assert any(re.search(r"[\u0900-\u097f]", b.narration) for b in sc.beats)
+
+    # 3. AudioAligner keeps English captions synced to spoken Hindi WAV timing
+    wav = tmp_path / "hi.wav"
+    sf.write(str(wav), np.zeros(24000 * 12, dtype=np.float32), 24000, subtype="PCM_16")
+    aligned = AudioAligner().align_continuous_narration(sc.beats, wav, use_whisper=False, language="hinglish")
+    assert len(aligned) == len(sc.beats)
+    assert aligned[0].words
+    joined_words = " ".join(w.word for w in aligned[0].words).replace(" — ", "—")
+    assert joined_words == sc.beats[0].caption
+    assert all(not re.search(r"[\u0900-\u097f]", w.word) for ab in aligned for w in ab.words)
+
+    # 4. Critic blocks Devanagari title in Hinglish and catches quoted dialogue in narrator mode
+    bad_hinglish = VideoScript(
+        topic="Test",
+        title_candidates=["बॉस ने सच बोला"],
+        description="desc",
+        hashtags=["#shorts"],
+        hook_summary="hook",
+        beats=[
+            StoryboardBeat(beat_id="b1", narration="बॉस ने कहा, 'अभी बाहर निकल जाओ!'", caption="Boss yelled get out!", scene_type=SceneType.HOOK_CARD, camera="hook_zoom", speak_mode="narrator"),
+            StoryboardBeat(beat_id="b2", narration="सब डर गए।", caption="Everyone froze.", scene_type=SceneType.STAT_CALLOUT, camera="wide_shot"),
+            StoryboardBeat(beat_id="b3", narration="यही सच था।", caption="That was the twist.", scene_type=SceneType.OUTRO_LOOP, camera="dramatic_zoom"),
+        ],
+    )
+    bad_dir = tmp_path / "v"
+    bad_dir.mkdir()
+    rep = evaluate_production_readiness(bad_hinglish, None, bad_dir, language="hinglish", use_vision=False)
+    assert rep.approved_for_publish is False
+    assert any("Hinglish format" in b for b in rep.blockers)
+    assert any("dialogue" in b.lower() for b in rep.blockers)
+
 
 
 

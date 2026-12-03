@@ -67,6 +67,12 @@ def evaluate_script_and_animation(
             hook_score -= 28
             issues.append("Beat 1 starts with a slow generic intro phrase instead of an instant hook.")
             fixes.append("Cut 'In this video / Today we...' and drop viewers straight into the twist.")
+        topic_toks = _norm_tokens(script.topic)
+        b1_toks = _norm_tokens(hook_text)
+        if topic_toks and b1_toks and (len(topic_toks & b1_toks) / max(1, len(topic_toks))) >= 0.72 and len(topic_toks) >= 6:
+            hook_score -= 24
+            issues.append("Beat 1 repeats the topic title verbatim instead of opening mid-action.")
+            fixes.append("Open Beat 1 directly with a visual reaction or confrontation instead of reading the title.")
         if any(p in hook_text for p in ("?", "!", "—")) or any(
             kw in low_hook for kw in ("never", "until", "every", "nobody", "what if", "secret", "3 am", "suddenly", "why", "million")
         ):
@@ -104,15 +110,25 @@ def evaluate_script_and_animation(
         story_score += 8
     elif len(beats) >= 4:
         fixes.append("Connect middle beats with clear cause-and-effect bridges (But / So / Then / Turns out).")
+    if (script.llm_provider_used or "") == "creative_fallback":
+        story_score -= 16
+        issues.append("Script used fallback template instead of bespoke story generation.")
+        fixes.append("Upgrade story twist and character banter with LLM director pass.")
 
     # 3. 3D Animation & Visual Variety
     anim_score = 45
     cameras = {b.camera for b in beats if getattr(b, "camera", None)}
+    settings_used = {getattr(b, "setting", "office_desk") for b in beats if getattr(b, "setting", None)}
     actions = {b.action for b in beats if getattr(b, "action", None)}
     moods = {b.mood for b in beats if getattr(b, "mood", None)}
     has_cast = any(bool(b.cast) for b in beats)
     total_cues = sum(len(b.cues) for b in beats)
     obj_count = sum(1 for b in beats if b.story_objects or (b.prop and b.prop != "none"))
+
+    if len(beats) >= 4 and len(settings_used) <= 1 and not any(getattr(b, "split_view", None) for b in beats) and (len(cameras) < 4 or "office_desk" in settings_used):
+        anim_score -= 10
+        issues.append(f"All {len(beats)} beats stay locked inside '{next(iter(settings_used), 'same')}' with no location or split-view transition.")
+        fixes.append("Transition characters between rooms/settings or add cutaway/split-view shots.")
 
     if len(cameras) >= 3:
         anim_score += 18
@@ -434,18 +450,30 @@ def evaluate_production_readiness(
 
     # 1. First 3s Scroll-Stop Hook & Curiosity Title
     hook_sc = int(base_aud.hook_score)
-    if aligned_beats:
-        b1_dur = float(aligned_beats[0].duration_sec)
-        if b1_dur > 4.8:
-            hook_sc -= min(18, int(round((b1_dur - 4.5) * 5)))
-            blockers.append(f"Opening beat takes {b1_dur:.1f}s (>4.5s risk of thumb swipe-away).")
+    b1_words = len((beats[0].narration if beats else "").split())
+    b1_dur = float(aligned_beats[0].duration_sec) if aligned_beats else (b1_words / 2.6 if b1_words else 0.0)
+    b1_fast = True
+    if b1_dur > 4.8 or b1_words > 15:
+        b1_fast = False
+        hook_sc -= min(24, max(14, int(round((max(b1_dur - 4.4, 0.5)) * 8))))
+        blockers.append(f"Opening beat is too slow ({b1_dur:.1f}s / {b1_words} words — cut under 4.2s & 13 words to stop scrolling).")
     lead_title = (script.title_candidates[0] if script.title_candidates else script.topic).strip()
     title_wc = len(lead_title.split())
     if title_wc < 4:
         hook_sc -= 8
         blockers.append(f"Title '{lead_title}' is too vague/short — use a concrete 5-9 word curiosity hook.")
     elif any(k in lead_title for k in ("?", "!", "1 ", "12", "Why", "Never", "Secret", "Truth", "जब", "क्यों", "राज़")):
-        hook_sc += 5
+        hook_sc += 4
+
+    lang_norm = (language or "en").strip().lower()
+    lang_ok = True
+    if lang_norm == "hinglish":
+        has_dev_title = bool(re.search(r"[\u0900-\u097f]", lead_title))
+        has_dev_cap = any(re.search(r"[\u0900-\u097f]", getattr(b, "caption", "") or "") for b in beats)
+        if has_dev_title or has_dev_cap:
+            lang_ok = False
+            hook_sc -= 14
+            blockers.append("Hinglish format check: Title and on-screen captions must be in English (no Devanagari script in title/caption).")
 
     # 2. Story Craft & >100% Loop Retention
     story_sc = int(base_aud.story_flow_score)
@@ -480,7 +508,7 @@ def evaluate_production_readiness(
         prev_cam = cur_cam
 
         note_issues: list[str] = []
-        if re.search(r'["“][^"”]{4,}["”]', b.narration or "") and cur_spk != "dialogue":
+        if re.search(r'(["“\'])([^"”\'\n]{4,}?)\1', b.narration or "") and cur_spk != "dialogue":
             missed_dialogue += 1
             note_issues.append("Contains quoted dialogue while speak_mode='narrator'")
         if cur_act == "celebrate" and not re.search(r"\b(win|wins|won|winner|jackpot|victory|party|cheer\w*|celebrat\w*)\b|जीत|जश्न|पार्टी", nar_low):
@@ -505,8 +533,8 @@ def evaluate_production_readiness(
         act_sc -= unearned_actions * 12
         blockers.append(f"{unearned_actions} beat(s) have random/mismatched character movement unrelated to narration.")
     if missed_dialogue > 0:
-        act_sc -= missed_dialogue * 6
-        blockers.append("Spoken dialogue quotes are using narrator mouth/voice instead of character voice switch.")
+        act_sc -= missed_dialogue * 10
+        blockers.append("Spoken dialogue quotes are using narrator voice instead of character dialogue voice switch (`speak_mode='dialogue'`).")
 
     # 4. Visual Frame Inspection + Multimodal Human Director Review
     vis_rep = evaluate_rendered_keyframes(script, visuals_dir, settings=settings, use_vision=False)
@@ -608,6 +636,9 @@ def evaluate_production_readiness(
     approved = (
         tech_ok
         and vis_ok
+        and b1_fast
+        and lang_ok
+        and missed_dialogue == 0
         and overall >= min_publish_score
         and hook_sc >= 58
         and story_sc >= 58

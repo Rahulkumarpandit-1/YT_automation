@@ -243,156 +243,134 @@ def _build_creative_fallback_script(
     is_horror = any(k in low for k in ("3 am", "3:14", "horror", "ghost", "fridge", "mirror", "closet", "locked door", "भूत", "डराव", "फ्रिज", "आईना", "कमरे"))
 
     if is_office:
-        setting = "office_desk"
+        settings_cycle = ["office_desk", "grand_hall", "office_desk", "cafe_street", "office_desk"]
         cast_a = CharacterSpec(name="Alex" if lang == "en" else "राहुल", hat="none", hair_style="curly", skin_tone="warm", outfit_color="#2563eb", shirt_style="hoodie")
         cast_b = CharacterSpec(name="Boss" if lang == "en" else "बॉस", hat="none", hair_style="parted", skin_tone="fair", outfit_color="#334155", shirt_style="suit")
-        objs = ["lie_detector", "coffee_machine", "laptop"]
-        if lang == "hi":
+        objs = ["lie_detector", "laptop", "coffee_machine"]
+        en_caps = [
+            "Wait—everyone just froze mid-meeting!",
+            "He whispered, 'Don't look at the red light!'",
+            "My boss pointed straight at the dashboard!",
+            "Then the security monitor zoomed in on ME!",
+            "And nobody could leave the room after that...",
+        ]
+        if lang in ("hi", "hinglish"):
             b_lines = [
-                f"अरे सुनो—{topic_clean}!",
-                "जैसे ही टेबल पर लाल बत्ती जली, मीटिंग रूम में हर कोई बुत बन गया!",
-                "मैंने फटाफट कॉफ़ी मशीन की तरफ़ इशारा किया—लेकिन मशीन ने पूरा सच उगल दिया।",
-                "बॉस ने घूरकर मीटर देखा... और सुई सीधे मेरी कुर्सी की तरफ़ घूम गई!",
-                "तभी मेरे फ़ोन से प्रैंक ऐप का साउंड बज गया—और मैं रंगे हाथ पकड़ा गया!",
-            ]
-        elif lang == "hinglish":
-            b_lines = [
-                f"Arre suno—{topic_clean}!",
-                "Jaise hi table pe red light jali, poora meeting room ekdum freeze ho gaya!",
-                "Maine turant office coffee machine pe ilzaam daala, par boss ne needle dekh li.",
-                "Boss ne meri chair ki taraf point kiya aur sabki hawa tight ho gayi!",
-                "Aur tabhi mere phone ka prank app unmute ho gaya—sabne mera sach sun liya!",
+                "मीटिंग में बस एक गलत बटन दबा—और पूरी स्क्रीन लाल हो गई!",
+                "मैंने धीरे से फुसफुसाया, 'प्लीज़ किसी को मत बताना!'",
+                "लेकिन बॉस ने मीटिंग हॉल में सबके सामने लैपटॉप घुमा दिया!",
+                "बॉस ने कहा, 'जिसने ये किया, वो अभी कमरे के बाहर आए!'",
+                "तभी कैफ़े से लौटकर पता चला असली ग़लती बॉस के ही कोड की थी!",
             ]
         else:
-            b_lines = [
-                f"{_trim_words(topic_clean, 18)}",
-                "Everyone in the room froze the second that glowing red buzzer lit up on the table.",
-                "So naturally I tried blaming the office coffee machine before anyone asked me a question.",
-                "My boss calmly pointed right at the detector needle—it did not move an inch.",
-                "Turns out the prank app on my phone wasn't muted, and everyone just heard me confess.",
-            ]
+            b_lines = en_caps
     elif is_candy:
-        setting = "cafe_street"
+        settings_cycle = ["cafe_street", "cafe_street", "city_avenue", "cafe_street", "cafe_street"]
         cast_a = CharacterSpec(name="Leo" if lang == "en" else "आरव", hat="beret", hair_style="short", skin_tone="tan", outfit_color="#2563eb", shirt_style="casual")
         cast_b = CharacterSpec(name="Mia" if lang == "en" else "मीरा", hat="none", hair_style="bun", skin_tone="warm", outfit_color="#e11d48", shirt_style="casual")
         objs = ["candy_jar", "candy", "desk"]
-        if lang == "hi":
+        en_caps = [
+            "Nobody noticed the glowing jar behind the counter!",
+            "One taste brought back a day everyone forgot!",
+            "She asked, 'Wait—do you remember this wrapper?!'",
+            "We ran outside and the whole street had changed!",
+            "Turns out only the two of us still remembered.",
+        ]
+        if lang in ("hi", "hinglish"):
             b_lines = [
-                f"सोचो अगर {topic_clean}!",
-                "काउंटर के पीछे रखे इस चमकते जार पर किसी की नज़र नहीं गई—जब तक मैंने ढक्कन नहीं खोला।",
-                "बस एक कैंडी चखते ही मुझे वो पूरा दिन याद आ गया जो दुनिया ने भुला दिया था!",
-                "तभी दरवाज़े से मीरा अंदर आई—और उसके हाथ में बिल्कुल वैसा ही सुनहरा रैपर था!",
-                "पता चला उस गायब हुई शादी की याद सिर्फ़ हम दोनों के पास बची थी!",
-            ]
-        elif lang == "hinglish":
-            b_lines = [
-                f"Socho agar {topic_clean}!",
-                "Counter ke peeche rakhe glowing jar pe kisi ne dhyan nahi diya—jab tak maine lid khola.",
-                "Ek mint khate hi mujhe woh poora din yaad aa gaya jo sab bhool chuke the!",
-                "Tabhi gate se Mia andar aayi—aur uske haath mein wahi same golden wrapper tha!",
-                "Turns out poori duniya mein sirf hum dono ko asli kahani yaad thi!",
+                "काउंटर के पीछे रखे इस चमकते जार को किसी ने नहीं देखा!",
+                "बस एक टॉफ़ी चखते ही मुझे वो खोया हुआ दिन याद आ गया!",
+                "तभी मीरा बोली, 'रुको—क्या तुम्हें भी ये सुनहरा रैपर याद है?!'",
+                "हम बाहर भागे... और पूरी गली का नक्शा ही बदला हुआ था!",
+                "पता चला उस गायब हुई कहानी की याद सिर्फ़ हम दोनों को बची थी!",
             ]
         else:
-            b_lines = [
-                f"{_trim_words(topic_clean, 18)}",
-                "Nobody else noticed the glowing jar sitting behind the counter until I opened the lid.",
-                "One taste brought back an entire day everyone swore never happened.",
-                "Then Mia walked through the door holding the exact same golden wrapper.",
-                "Turns out she was the only other person who remembered how the story actually ended.",
-            ]
+            b_lines = en_caps
     elif is_horror:
-        setting = "apartment_room"
+        settings_cycle = ["apartment_room", "apartment_room", "vault_bank", "apartment_room", "apartment_room"]
         cast_a = CharacterSpec(name="Rohan" if lang != "en" else "Sam", hat="none", hair_style="short", skin_tone="warm", outfit_color="#1e293b", shirt_style="hoodie")
         cast_b = CharacterSpec(name="Shadow" if lang == "en" else "साया", hat="none", hair_style="bald", skin_tone="fair", outfit_color="#0f172a", shirt_style="casual")
         objs = ["mirror", "fridge", "door"]
-        if lang == "hi":
+        en_caps = [
+            "At 3:14 AM, something knocked from inside the mirror!",
+            "I shined my flashlight—the heavy lock opened alone!",
+            "Inside hung photos taken from my own window!",
+            "A voice whispered, 'Turn around slowly...'",
+            "And my reflection smiled before I even moved.",
+        ]
+        if lang in ("hi", "hinglish"):
             b_lines = [
-                f"रात के ठीक तीन बजे—{topic_clean}!",
-                "कमरे की सारी लाइटें बंद थीं, लेकिन आईने के पीछे से हल्की-सी खटखट आ रही थी।",
-                "मैंने डरते-डरते टॉर्च जलाई और जैसे ही पास गया—ताला अपने आप खुल गया!",
-                "अंदर दीवार पर मेरी ही फोटो लगी थी... और नीचे लिखा था 'कल रात की बारी तुम्हारी'!",
-                "तभी पीछे से ठंडी साँस आई—और आईने में मेरा अक्स मेरी तरफ़ देख कर मुस्कुरा रहा था!",
-            ]
-        elif lang == "hinglish":
-            b_lines = [
-                f"Raat ke theek 3 baje—{topic_clean}!",
-                "Kamre ki saari lights band thi, par mirror ke peeche se ajeeb aawaz aa rahi thi.",
-                "Jaise hi maine flashlight jalayi, band lock apne aap khul gaya!",
-                "Andar deewar pe meri hi photo lagi thi—aur uspar likha tha 'Agli baari tumhari!'",
-                "Tabhi peeche se sargoshi aayi—aur mirror mein meri reflection khud muskura rahi thi!",
+                "रात के तीन बजकर चौदह मिनट पर आईने के अंदर से खटखट हुई!",
+                "मैंने टॉर्च जलाई—और भारी ताला अपने आप खुल गया!",
+                "अंदर दीवार पर पांच मिनट पहले की मेरी ही फोटो लगी थी!",
+                "तभी पीछे से आवाज़ आई, 'धीरे से पीछे मुड़कर देखो...'",
+                "और आईने में मेरा अक्स मेरे हिलने से पहले मुस्कुरा रहा था!",
             ]
         else:
-            b_lines = [
-                f"{_trim_words(topic_clean, 18)}",
-                "The house was dead silent, yet something kept tapping from behind the glass.",
-                "I shined my phone light closer—and the heavy brass lock clicked open by itself!",
-                "Inside hung photos taken from my own window five minutes ago.",
-                "Then I looked back at the mirror, and my reflection blinked first.",
-            ]
+            b_lines = en_caps
     else:
-        setting = "city_avenue"
+        settings_cycle = ["city_avenue", "cafe_street", "city_avenue", "office_desk", "city_avenue"]
         cast_a = CharacterSpec(name="Sam" if lang == "en" else "अमन", hat="none", hair_style="curly", skin_tone="warm", outfit_color="#2563eb", shirt_style="hoodie")
         cast_b = CharacterSpec(name="Jordan" if lang == "en" else "कबीर", hat="none", hair_style="spiky", skin_tone="tan", outfit_color="#0f766e", shirt_style="casual")
         objs = ["clock", "phone"]
-        if lang == "hi":
+        en_caps = [
+            "At first everyone laughed—until the sky froze!",
+            "Ten minutes later, every stranger stared at me!",
+            "My friend shouted, 'Check your phone right now!'",
+            "The alert screen was flashing my name in red!",
+            "Turns out breaking that one rule cost everything.",
+        ]
+        if lang in ("hi", "hinglish"):
             b_lines = [
-                f"अरे सुनो—{topic_clean}!",
-                "शुरू में तो सबको लगा ये बस एक छोटा-सा मज़ाक़ है—सब हँस कर टाल रहे थे।",
-                "लेकिन दस मिनट बाद, सड़क पर चलते हर इंसान ने एक साथ पलटकर मेरी तरफ़ देखा!",
-                "मैंने घबराकर अपना फ़ोन चेक किया... और स्क्रीन पर लाल अलर्ट चमक रहा था!",
-                "पता चला नियम तोड़ने वाला सिर्फ़ मैं अकेला था—अब भागने का टाइम भी खत्म हो चुका था!",
-            ]
-        elif lang == "hinglish":
-            b_lines = [
-                f"Arre suno—{topic_clean}!",
-                "Shuru mein toh sabko laga bas chhota sa joke hai—sab hans rahe the.",
-                "Par das minute baad, sadak par har banda ruk kar sirf mujhe ghoorta reh gaya!",
-                "Maine apna phone check kiya... screen pe red alert blink kar raha tha!",
-                "Turns out rule todne wala akela main hi tha—ab bhaagne ka bhi mauka nahi bacha!",
+                "शुरू में सब हँस रहे थे—जब तक टाइम एकदम रुक नहीं गया!",
+                "दस मिनट बाद सड़क पर हर अजनबी सिर्फ़ मुझे घूर रहा था!",
+                "कबीर चिल्लाया, 'अबे अपना फ़ोन अभी चेक कर!'",
+                "स्क्रीन पर लाल अक्षरों में सिर्फ़ मेरा नाम चमक रहा था!",
+                "अब समझ आया... वो नियम तोड़ने की असली कीमत क्या थी!",
             ]
         else:
-            b_lines = [
-                f"{_trim_words(topic_clean, 18)}",
-                "At first it seemed harmless, like one small glitch everyone just laughed off.",
-                "Ten minutes later, every single bystander stopped dead in their tracks and stared right at me.",
-                "I checked the screen in my hand, hoping it was just a mistake—nope, it was flashing red.",
-                "So yeah, maybe next time I should read the warning label first.",
-            ]
+            b_lines = en_caps
 
-    cams = ["establishing_crane", "two_shot", "close_up", "over_shoulder", "dramatic_zoom"]
-    acts = ["walk", "panic", "point", "sweat", "facepalm"]
-    moods = ["excited", "shocked", "worried", "smug", "embarrassed"]
+    cams = ["hook_zoom", "two_shot", "close_up", "over_shoulder", "dramatic_zoom"]
+    acts = ["think", "point", "talk", "recoil", "nod"]
+    moods = ["curious", "shocked", "worried", "smug", "wide_eyed"]
     trans = ["iris_pop", "whip_left", "whip_right", "zoom_punch", "fade_black"]
     sfx_list = [SFXType.POP, SFXType.RISER, SFXType.IMPACT, SFXType.DING, SFXType.BOING]
     beats = []
     for idx, line in enumerate(b_lines):
+        has_quote = bool(re.search(r'["“\']([^"\'\n]{4,})["\']', line))
+        cap_val = en_caps[idx] if lang == "hinglish" else ""
         beats.append(
             StoryboardBeat(
                 beat_id=f"beat_{idx + 1}",
                 narration=line,
+                caption=cap_val,
                 scene_type=SceneType.HOOK_CARD if idx == 0 else (SceneType.OUTRO_LOOP if idx == len(b_lines) - 1 else SceneType.TIMELINE_CARD),
-                headline=topic_clean[:42] if idx == 0 else "",
+                headline=(cap_val or topic_clean)[:42] if idx == 0 else "",
                 sfx=sfx_list[idx],
                 requires_citation=False,
-                setting=setting,
+                setting=settings_cycle[idx],
                 arch_theme="spooky_haunted" if is_horror else "default",
                 scene_palette="noir_night" if is_horror else ("sunset_gold" if idx == 3 else "warm_day"),
                 camera=cams[idx],
                 mood=moods[idx],
                 action=acts[idx],
+                speak_mode="dialogue" if has_quote else "narrator",
+                active_speaker=1 if (has_quote and idx % 2 == 1) else 0,
                 story_objects=objs,
                 transition=trans[idx],
                 cast=[cast_a, cast_b],
                 cues=[ActionCue(trigger_phrase=line.split()[-1].strip(".,!?'\"।"), actor=0, action=acts[idx], mood=moods[idx], camera=cams[idx])],
             )
         )
+    en_title = _trim_words(topic_clean if lang != "hi" else "The Twist Nobody Saw Coming!", 9)
     return VideoScript(
         topic=dossier.topic,
-        title_candidates=[topic_clean[:60]],
-        description=topic_clean,
-        hashtags=["#hindistories", "#animation", "#shorts"] if lang in ("hi", "hinglish") else ["#storytime", "#animation", "#shorts"],
-        hook_summary=b_lines[0],
-        loop_bridge=b_lines[-1],
+        title_candidates=[en_title if lang == "hinglish" else topic_clean[:60]],
+        description=f"{en_title} — Watch till the twist ending! #shorts #animation" if lang == "hinglish" else topic_clean,
+        hashtags=["#shorts", "#storytime", "#animation", "#twist"] if lang == "hinglish" else (["#hindistories", "#animation", "#shorts"] if lang == "hi" else ["#storytime", "#animation", "#shorts"]),
+        hook_summary=en_caps[0] if lang == "hinglish" else b_lines[0],
+        loop_bridge=en_caps[-1] if lang == "hinglish" else b_lines[-1],
         llm_provider_used="creative_fallback",
         fact_check_notes=["Creative fallback storyboard assembled without LLM."],
         beats=beats,
@@ -761,10 +739,10 @@ def _language_directive(language: str) -> str:
         )
     if lang == "hinglish":
         return (
-            "LANGUAGE RULE (CRITICAL): Write ALL spoken narration (`narration`, `hook_summary`, `loop_bridge`, `title_candidates`, `description`) "
-            "in natural conversational Romanized Hinglish (Latin script, e.g. 'Arre suno! Socho agar is shehar mein jitna paisa, utni oonchi building pe ghar mile...'). "
-            "Sound 100% like a sharp Indian friend telling a crazy story—zero stiff English or robotic phrasing. "
-            "Keep JSON keys and enum fields (`setting`, `camera`, `mood`, `action`, `prop`, `shot_type`, `scene_palette`) in exact English enum values.\n"
+            "LANGUAGE RULE (CRITICAL HINGLISH FORMAT): This channel uses ENGLISH for reading + natural SPOKEN HINDI for voice:\n"
+            "- Write ALL `title_candidates`, `description`, `hook_summary`, `loop_bridge`, `hashtags`, `headline`, and EVERY beat's `caption` strictly in crisp, viral ENGLISH (Latin letters ONLY — NEVER Devanagari in titles, descriptions, or captions!).\n"
+            "- Write EVERY beat's spoken `narration` in ULTRA-NATURAL everyday spoken Indian Hindi (Devanagari script + casual spoken words like ऑफिस, बॉस, कॉफ़ी, फ़ोन written naturally in Hindi) so the voice actor speaks 100% authentic natural Hindi!\n"
+            "- Keep JSON keys and enum fields (`setting`, `camera`, `mood`, `action`, `prop`, `shot_type`, `scene_palette`) in exact English enum values.\n"
         )
     return "LANGUAGE RULE: Write narration, titles, and captions in crisp, conversational everyday English.\n"
 
@@ -1259,12 +1237,16 @@ def generate_grounded_script(
             "  Beat 3: 'तो मैंने कैमरे से ज़ूम करके देखा... और मेरे होश उड़ गए!'\n"
         )
     elif lang_norm == "hinglish":
-        lang_voice_rule = "- Speak ONLY in natural conversational Romanized Hinglish (Latin script, e.g. 'Arre suno! Raat ke do baje mera padosi...'). NEVER output pure textbook English!\n"
+        lang_voice_rule = (
+            "- `narration` MUST be spoken in natural everyday Indian Hindi (Devanagari + casual words like ऑफिस, बॉस, लैपटॉप). "
+            "`caption`, `title_candidates`, and `description` MUST be punchy viral ENGLISH!\n"
+        )
         example_block = (
-            "QUALITY EXAMPLE (THIS IS HOW NATURAL & FUN THE HINGLISH STORY SHOULD SOUND):\n"
-            "  Beat 1: 'Arre suno! Raat ke do baje mera padosi plastic ke paudhon ko paani de raha tha.'\n"
-            "  Beat 2: 'Roz woh chupchap balcony pe aata tha jaise bilkul normal baat ho.'\n"
-            "  Beat 3: 'Phir maine camera zoom kiya... aur meri bolti band ho gayi!'\n"
+            "QUALITY EXAMPLE (HINGLISH = ENGLISH TITLE/CAPTION + SPOKEN HINDI AUDIO):\n"
+            "  Title: 'My Neighbor Watered Plastic Plants at 2 AM!'\n"
+            "  Beat 1 narration: 'अरे सुनो! रात के दो बजे मेरा पड़ोसी नकली पौधों को पानी दे रहा था।' | caption: 'My neighbor watered plastic plants at 2 AM!'\n"
+            "  Beat 2 narration: 'हर रात वह चुपचाप बालकनी में आकर खड़ा रहता था।' | caption: 'Every night he stepped onto the balcony silently.'\n"
+            "  Beat 3 narration: 'बॉस ने चिल्लाकर कहा, \"अबे कैमरा ज़ूम करो!\"' (speak_mode: 'dialogue') | caption: '\"Zoom the camera right now!\"'\n"
         )
     else:
         lang_voice_rule = "- Speak in plain, everyday human English (simple conversational words, NO confusing sci-fi jargon, NO stiff literary sentences like 'the flavor remains', NO vague poetry).\n"
@@ -1297,7 +1279,7 @@ def generate_grounded_script(
         draft_prompt = (
             f"Create an original 3D animated YouTube Short storyboard strictly in genre [{resolved_genre.upper()}] for PREMISE: {dossier.topic}\n"
             f"{genre_guide}\n{lang_block}"
-            f"Length constraint: {target_words} across {beat_count} (AIM FOR ~90 words total across 8-9 connected beats so the story feels complete, funny/thrilling, and never rushed!).\n"
+            f"Length constraint: {target_words} across {beat_count} (AIM FOR ~65-80 words total, with Beat 1 <= 12 words under 4 seconds!).\n"
             f"{example_block}"
             "STORY CONTINUITY & COHERENCE RULES (CRITICAL — VIEWERS MUST UNDERSTAND EVERY BEAT!):\n"
             "- Write ONE continuous, connected story from Beat 1 to the final beat: every beat must pick up directly from the beat before it using natural story bridges.\n"
@@ -1343,6 +1325,7 @@ def generate_grounded_script(
             "    {\n"
             '      "beat_id": "beat_1",\n'
             '      "narration": "...",\n'
+            '      "caption": "...",\n'
             '      "scene_type": "hook_card",\n'
             '      "headline": "...",\n'
             '      "subtext": "...",\n'
@@ -1421,6 +1404,7 @@ def generate_grounded_script(
             "    {\n"
             '      "beat_id": "beat_1",\n'
             '      "narration": "...",\n'
+            '      "caption": "...",\n'
             '      "scene_type": "hook_card",\n'
             '      "headline": "...",\n'
             '      "subtext": "...",\n'
@@ -1483,6 +1467,7 @@ def generate_grounded_script(
             "    {\n"
             '      "beat_id": "beat_1",\n'
             '      "narration": "...",\n'
+            '      "caption": "...",\n'
             '      "scene_type": "hook_card",\n'
             '      "headline": "...",\n'
             '      "subtext": "...",\n'
@@ -1672,11 +1657,7 @@ def suggest_original_topics(
     lang_note = (
         "Write the premise titles STRICTLY in natural everyday Devanagari Hindi script (हिंदी, e.g. 'बॉस ने मीटिंग रूम में सच बोलने वाली AI मशीन लगा दी')."
         if language == "hi"
-        else (
-            "Write the premise titles in conversational Romanized Hinglish for Indian audiences."
-            if language == "hinglish"
-            else "Write crisp engaging English story premises."
-        )
+        else "Write crisp, scroll-stopping viral ENGLISH story premises (Latin script ONLY — NEVER Devanagari Hindi titles!)."
     )
     try:
         if story_mode == "true_story":
@@ -1728,7 +1709,7 @@ def suggest_original_topics(
         router.close()
 
     lang_l = (language or "en").strip().lower()
-    if lang_l in ("hi", "hinglish"):
+    if lang_l == "hi":
         pool = _FALLBACK_TOPICS_BY_MODE_HI.get(story_mode, _FALLBACK_MIXED_HI)
     else:
         pool = _FALLBACK_TOPICS_BY_MODE.get(story_mode, _FALLBACK_MIXED_STORY_TOPICS)

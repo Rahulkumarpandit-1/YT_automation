@@ -386,6 +386,12 @@ class AudioAligner:
             b_start = round(time_cursor, 3)
             b_end = round(max(b_start + 0.4, min(total_dur, b_end)), 3)
             b_dur = round(b_end - b_start, 3)
+            cap_text = (getattr(b, "caption", "") or "").strip()
+            display_words = (
+                _proportional_word_timestamps(cap_text, b_start, b_end)
+                if cap_text
+                else beat_words
+            )
             aligned_beats.append(
                 AlignedBeat(
                     beat_id=b.beat_id,
@@ -394,7 +400,7 @@ class AudioAligner:
                     duration_sec=b_dur,
                     audio_path=str(narration_wav),
                     sfx=b.sfx,
-                    words=beat_words,
+                    words=display_words,
                     cues=resolve_beat_cues(b, beat_words, b_start, b_dur),
                 )
             )

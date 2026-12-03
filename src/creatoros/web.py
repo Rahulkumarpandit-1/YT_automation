@@ -82,6 +82,7 @@ class RewriteJobRequest(BaseModel):
 class UpdateBeatPatch(BaseModel):
     beat_id: str
     narration: str | None = None
+    caption: str | None = None
     speak_mode: str | None = None
     arch_theme: str | None = None
     setting: str | None = None
@@ -642,6 +643,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 continue
             if p.narration is not None and p.narration.strip():
                 beat.narration = p.narration.strip()
+            if p.caption is not None:
+                beat.caption = p.caption.strip()
             if p.speak_mode in ("narrator", "dialogue"):
                 beat.speak_mode = p.speak_mode  # type: ignore[assignment]
             if p.arch_theme is not None:
@@ -2336,6 +2339,7 @@ async function loadJobDetail(id) {
       </div>
       ${castChips ? `<div class="chip-row" style="margin-bottom:6px">${castChips}</div>` : ''}
       <textarea class="edit-beat-narration" data-beat="${esc(b.beat_id)}" oninput="editorDirty=true" rows="2" style="margin-bottom:6px;">${esc(b.narration)}</textarea>
+      <input class="edit-beat-caption" data-beat="${esc(b.beat_id)}" oninput="editorDirty=true" value="${esc(b.caption || '')}" placeholder="Optional English on-screen caption (auto-synced when Hinglish speaks Hindi)" style="margin-bottom:6px;font-size:12px;" />
       <div class="beat-grid">
         <div>
           <label>Speaking</label>
@@ -2620,6 +2624,7 @@ async function rewriteJob(id, rerender) {
 
 async function saveScriptEdits(id, rerender=true) {
   const getMap = cls => Object.fromEntries([...document.querySelectorAll(cls)].map(e => [e.dataset.beat, e.value]));
+  const caps = getMap('.edit-beat-caption');
   const speaks = getMap('.edit-beat-speak');
   const sets = getMap('.edit-beat-setting');
   const themes = getMap('.edit-beat-theme');
@@ -2629,6 +2634,7 @@ async function saveScriptEdits(id, rerender=true) {
   const beats = [...document.querySelectorAll('.edit-beat-narration')].map(el => ({
     beat_id: el.dataset.beat,
     narration: el.value,
+    caption: caps[el.dataset.beat] !== undefined ? caps[el.dataset.beat] : null,
     speak_mode: speaks[el.dataset.beat],
     setting: sets[el.dataset.beat],
     arch_theme: themes[el.dataset.beat],
