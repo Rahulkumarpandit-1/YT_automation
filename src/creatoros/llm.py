@@ -62,10 +62,12 @@ class LLMRouter:
             dict.fromkeys(
                 [
                     self.settings.gemini_model,
-                    "gemini-3-flash-preview",
-                    "gemini-2.5-flash",
-                    "gemini-2.5-flash-lite",
+                    "gemini-flash-lite-latest",
+                    "gemini-3.5-flash",
+                    "gemini-3.5-flash-lite",
+                    "gemini-3.1-flash-lite",
                     "gemini-3.1-flash-lite-preview",
+                    "gemini-3-flash-preview",
                     "gemini-flash-latest",
                 ]
             )
@@ -73,7 +75,7 @@ class LLMRouter:
         last_exc: Exception | None = None
         for model_name in candidates:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
-            for attempt in range(3):
+            for attempt in range(2):
                 try:
                     resp = self.client.post(
                         url,
@@ -88,21 +90,21 @@ class LLMRouter:
                         },
                         timeout=75.0,
                     )
-                    if resp.status_code == 404:
+                    if resp.status_code in (400, 404, 429):
                         last_exc = httpx.HTTPStatusError(
                             f"Gemini {model_name} returned HTTP {resp.status_code}",
                             request=resp.request,
                             response=resp,
                         )
                         break
-                    if resp.status_code in (429, 500, 502, 503, 504):
+                    if resp.status_code in (500, 502, 503, 504):
                         last_exc = httpx.HTTPStatusError(
                             f"Gemini {model_name} returned HTTP {resp.status_code}",
                             request=resp.request,
                             response=resp,
                         )
-                        if attempt < 2:
-                            time.sleep(1.5 * (attempt + 1))
+                        if attempt < 1:
+                            time.sleep(0.8)
                             continue
                         break
                     resp.raise_for_status()
@@ -1606,10 +1608,12 @@ _FALLBACK_TOPICS_BY_MODE = {
 }
 
 _FALLBACK_MIXED_STORY_TOPICS = (
-    _FALLBACK_TOPICS_BY_MODE["comedy_skit"][:2]
-    + _FALLBACK_TOPICS_BY_MODE["horror"][:2]
-    + _FALLBACK_TOPICS_BY_MODE["mystery"][:1]
-    + _FALLBACK_TOPICS_BY_MODE["whatif"][:1]
+    _FALLBACK_TOPICS_BY_MODE["twist_story"]
+    + _FALLBACK_TOPICS_BY_MODE["mystery"]
+    + _FALLBACK_TOPICS_BY_MODE["horror"]
+    + _FALLBACK_TOPICS_BY_MODE["whatif"]
+    + _FALLBACK_TOPICS_BY_MODE["movie_series"]
+    + _FALLBACK_TOPICS_BY_MODE["comedy_skit"]
 )
 
 
@@ -1693,7 +1697,7 @@ def suggest_original_topics(
             )
             usr_msg = (
                 f"STYLE/NICHE: {niche}\n"
-                f"LANGUAGE: {language}\n"
+                f"OUTPUT TITLE LANGUAGE: {'Devanagari Hindi (हिंदी)' if language == 'hi' else 'Standard English ONLY (pure crisp English words, zero Hindi/Devanagari)'}\n"
                 f"AVOID PAST TOPICS: {sorted(blocked)[:40]}\n"
                 f"Return strict JSON with {count} distinct gripping story premises:\n"
                 '{"topics": ["..."]}'
@@ -1708,12 +1712,17 @@ def suggest_original_topics(
     finally:
         router.close()
 
+    import random
+
     lang_l = (language or "en").strip().lower()
     if lang_l == "hi":
-        pool = _FALLBACK_TOPICS_BY_MODE_HI.get(story_mode, _FALLBACK_MIXED_HI)
+        pool = list(_FALLBACK_TOPICS_BY_MODE_HI.get(story_mode, _FALLBACK_MIXED_HI))
     else:
-        pool = _FALLBACK_TOPICS_BY_MODE.get(story_mode, _FALLBACK_MIXED_STORY_TOPICS)
-    return [t for t in pool if t.lower() not in blocked][:count] or list(pool[:count])
+        pool = list(_FALLBACK_TOPICS_BY_MODE.get(story_mode, _FALLBACK_MIXED_STORY_TOPICS))
+    unseen = [t for t in pool if t.lower() not in blocked]
+    candidates = unseen or pool
+    random.shuffle(candidates)
+    return candidates[:count]
 
 
 def rewrite_existing_script(
