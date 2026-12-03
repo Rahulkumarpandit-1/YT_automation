@@ -511,3 +511,182 @@ def test_youtube_upload_routes_shorts_category_language_and_tags(tmp_path: Path)
     assert "#shorts" in snip["description"].lower()
 
 
+def test_multi_cycle_crud_headless_due_cycles_bg_installer_and_critic_upload_gate(monkeypatch, tmp_path: Path) -> None:
+    import subprocess
+    from creatoros.models import ProductionReviewReport, SchedulerSettings
+    from creatoros.scheduler import (
+        AUTOPILOT_TASK_NAME,
+        get_background_service_status,
+        install_windows_background_autopilot,
+        run_due_cycles,
+        uninstall_windows_background_autopilot,
+    )
+
+    settings = Settings(
+        db_path=tmp_path / "cycles.db",
+        cache_dir=tmp_path / ".c",
+        output_dir=tmp_path / "out",
+    )
+    settings.youtube_token_file.parent.mkdir(parents=True, exist_ok=True)
+    settings.youtube_token_file.write_text('{"token":"fake"}', encoding="utf-8")
+
+    client = TestClient(create_app(settings))
+
+    # 1. Cycle CRUD via REST API
+    create_res = client.post(
+        "/api/automation/cycles",
+        json={
+            "name": "Night Mystery Shorts",
+            "enabled": True,
+            "daily_hour_utc": 0,
+            "daily_minute_utc": 0,
+            "upload_mode": "public",
+            "videos_per_run": 1,
+            "min_publish_score": 80,
+            "niche": "Mystery Shorts",
+        },
+    )
+    assert create_res.status_code == 200
+    cid = create_res.json()["cycle"]["cycle_id"]
+    assert create_res.json()["cycle"]["min_publish_score"] == 80
+
+    edit_res = client.put(
+        f"/api/automation/cycles/{cid}",
+        json={
+            "name": "Morning Viral Shorts",
+            "enabled": True,
+            "daily_hour_utc": 0,
+            "daily_minute_utc": 0,
+            "upload_mode": "public",
+            "videos_per_run": 1,
+            "min_publish_score": 78,
+            "niche": "What-If Twists",
+        },
+    )
+    assert edit_res.status_code == 200
+    assert edit_res.json()["cycle"]["name"] == "Morning Viral Shorts"
+
+    # Topic edit route
+    IntelStore(settings.db_path).add_topic_ideas(
+        [
+            TopicIdea(topic_id="tp1", topic="Original Topic", angle="A1", hook_concept="H1", score=0.95, status=TopicStatus.PENDING),
+            TopicIdea(topic_id="tp2", topic="Second Strong Topic", angle="A2", hook_concept="H2", score=0.94, status=TopicStatus.PENDING),
+        ]
+    )
+    tp_put = client.put("/api/automation/topics/tp1", json={"topic": "Edited Viral Topic", "angle": "Stronger Twist"})
+    assert tp_put.status_code == 200
+    assert tp_put.json()["topic"]["topic"] == "Edited Viral Topic"
+
+    # 2. Critic gate blocks low-scoring video from YouTube upload, allows high-scoring video
+    produced_idx = 0
+    uploaded_ids: list[str] = []
+
+    def fake_run(self, topic: str, *, aspect_ratio=AspectRatio.SHORTS, **kwargs):
+        nonlocal produced_idx
+        produced_idx += 1
+        jid = f"gate-job-{produced_idx}"
+        jdir = settings.output_dir / jid
+        jdir.mkdir(parents=True, exist_ok=True)
+        (jdir / "final_video.mp4").write_bytes(b"mp4")
+        approved = produced_idx > 1
+        review = ProductionReviewReport(
+            overall_score=86 if approved else 54,
+            approved_for_publish=approved,
+            verdict="PUBLISH_APPROVED" if approved else "NEEDS_UPGRADE",
+            scroll_stop_hook_score=88 if approved else 50,
+            story_loop_score=85 if approved else 55,
+            character_acting_score=84 if approved else 52,
+            visual_production_score=86 if approved else 58,
+            director_summary="Summary",
+            audience_reaction="Reaction",
+            blockers=[] if approved else ["Weak hook"],
+        )
+        (jdir / "production_review.json").write_text(review.model_dump_json(), encoding="utf-8")
+        j = self.store.create_job(jid, topic, jdir, aspect_ratio)
+        j = self.store.update_status(jid, JobStatus.QA_PASSED, output_video_path=str(jdir / "final_video.mp4"))
+        qa = QAReport(passed=True, video_path=str(jdir / "final_video.mp4"), duration_sec=22.0, width=1080, height=1920, checks=[QACheck(name="ok", passed=True, detail="ok")])
+        return j, None, qa
+
+    def fake_upload(self, job_id: str, *, privacy_status=PublishStatus.PRIVATE, **kwargs):
+        uploaded_ids.append(job_id)
+        return PublishedVideoRecord(youtube_video_id=f"yt_{job_id}", job_id=job_id, title=job_id, privacy_status=privacy_status)
+
+    monkeypatch.setattr("creatoros.scheduler.VideoFactoryPipeline.run", fake_run)
+    monkeypatch.setattr("creatoros.scheduler.YouTubePublisher.upload_job", fake_upload)
+
+    # Disable legacy default cycle so only our newly edited cycle is due
+    SchedulerStore(settings.db_path).save_settings(SchedulerSettings(enabled=False))
+    due_runs = run_due_cycles(settings)
+    assert len(due_runs) == 1
+    assert "held_by_critic:gate-job-1" in due_runs[0].summary
+    assert uploaded_ids == []  # Critic blocked upload!
+
+    # Same UTC day re-tick should NOT duplicate run
+    assert run_due_cycles(settings) == []
+
+    # Manual run of next topic (approved score 86 >= 78) DOES upload
+    cyc = SchedulerStore(settings.db_path).get_cycle(cid)
+    run2 = DailyAutomationRunner(settings).run_once(cycle=cyc)
+    assert "rendered:gate-job-2(APPROVED:86/100)" in run2.summary
+    assert uploaded_ids == ["gate-job-2"]
+
+    # Production review API endpoint on gate-job-1
+    (settings.output_dir / "gate-job-1" / "script.json").write_text(
+        VideoScript(
+            topic="T",
+            title_candidates=["Why Nobody Noticed This?"],
+            description="d",
+            hook_summary="h",
+            hashtags=["#shorts"],
+            beats=[
+                StoryboardBeat(beat_id="b1", narration="Wait—look closely at that door.", scene_type=SceneType.HOOK_CARD, camera="hook_zoom", action="think"),
+                StoryboardBeat(beat_id="b2", narration="Alex asked, 'Is that moving?'", scene_type=SceneType.STAT_CALLOUT, camera="wide_shot", action="point", speak_mode="dialogue"),
+                StoryboardBeat(beat_id="b3", narration="And that's why nobody opened it twice.", scene_type=SceneType.OUTRO_LOOP, camera="dramatic_zoom", action="recoil"),
+            ],
+        ).model_dump_json(),
+        encoding="utf-8",
+    )
+    pr_res = client.post("/api/jobs/gate-job-1/production-review", json={"use_vision": False, "auto_upgrade": False})
+    assert pr_res.status_code == 200
+    assert "production_review" in pr_res.json()
+
+    # Delete run & cycle routes
+    del_run = client.delete(f"/api/automation/runs/{due_runs[0].run_id}")
+    assert del_run.status_code == 200
+    clr = client.delete("/api/automation/runs")
+    assert clr.status_code == 200
+    del_cyc = client.delete(f"/api/automation/cycles/{cid}")
+    assert del_cyc.status_code == 200
+    assert SchedulerStore(settings.db_path).get_cycle(cid) is None
+
+    # 3. Windows Background Autopilot service installer (mocked schtasks.exe)
+    sch_calls: list[list[str]] = []
+    task_present = {"active": False}
+
+    def fake_subprocess_run(cmd, **kwargs):
+        sch_calls.append(list(cmd))
+        if "/Create" in cmd:
+            task_present["active"] = True
+            return subprocess.CompletedProcess(cmd, 0, stdout="SUCCESS", stderr="")
+        if "/Query" in cmd:
+            return subprocess.CompletedProcess(cmd, 0 if task_present["active"] else 1, stdout="", stderr="")
+        if "/Delete" in cmd:
+            task_present["active"] = False
+            return subprocess.CompletedProcess(cmd, 0, stdout="SUCCESS", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr("creatoros.scheduler.os.name", "nt")
+    monkeypatch.setattr("creatoros.scheduler.subprocess.run", fake_subprocess_run)
+    st0 = get_background_service_status(settings)
+    assert st0["installed"] is False
+    st1 = install_windows_background_autopilot(settings)
+    assert st1["installed"] is True
+    assert st1["task_name"] == AUTOPILOT_TASK_NAME
+    vbs = settings.cache_dir / "creatoros_autopilot_bg.vbs"
+    assert vbs.exists() and "autopilot-tick" in vbs.read_text(encoding="utf-8")
+    st2 = uninstall_windows_background_autopilot(settings)
+    assert st2["installed"] is False
+    assert not vbs.exists()
+
+
+

@@ -16,7 +16,13 @@ from creatoros.intel import ChannelIntelligence
 from creatoros.llm import LLMRouter, is_whatif_topic, suggest_original_topics
 from creatoros.models import AspectRatio, Language, PublishStatus, StoryMode, VisualStyle
 from creatoros.pipeline import VideoFactoryPipeline
-from creatoros.scheduler import DailyAutomationRunner
+from creatoros.scheduler import (
+    BackgroundSchedulerThread,
+    DailyAutomationRunner,
+    install_windows_background_autopilot,
+    run_due_cycles,
+    uninstall_windows_background_autopilot,
+)
 from creatoros.youtube_publisher import YouTubePublisher, load_youtube_credentials
 
 app = typer.Typer(help="CreatorOS — Autonomous AI YouTube Video Factory (Milestone 1)")
@@ -254,6 +260,43 @@ def analytics_sync() -> None:
 def run_daily(
     upload_private: bool = typer.Option(False, "--upload-private", help="Also upload QA-passed video as private if OAuth is connected."),
 ) -> None:
-    """Execute one full daily automation cycle (sync intel -> produce top topic -> optional private upload -> analytics sync)."""
+    """Execute one full daily automation cycle (sync intel -> produce top topic -> critic gate upload -> analytics sync)."""
     run = DailyAutomationRunner(Settings()).run_once(auto_upload_private=upload_private)
     console.print(f"[bold]{run.run_id}[/bold] [{run.status}] :: {run.summary}")
+
+
+@app.command("autopilot-tick")
+def autopilot_tick() -> None:
+    """Check all enabled automation cycles and execute any due cycle headlessly (used by OS scheduler)."""
+    runs = run_due_cycles(Settings())
+    for r in runs:
+        console.print(f"[bold]{r.run_id}[/bold] [{r.status}] :: {r.summary}")
+
+
+@app.command("autopilot-daemon")
+def autopilot_daemon() -> None:
+    """Run headless background autopilot loop continuously without opening the web UI."""
+    import time
+
+    sched = BackgroundSchedulerThread(Settings())
+    sched.start()
+    console.print("[bold green]CreatorOS headless autopilot daemon running.[/bold green] Press Ctrl+C to stop.")
+    try:
+        while True:
+            time.sleep(10.0)
+    except KeyboardInterrupt:
+        sched.stop()
+
+
+@app.command("install-autopilot")
+def install_autopilot() -> None:
+    """Register silent Windows Scheduled Task so cycles run 24/7 even without browser or terminal open."""
+    res = install_windows_background_autopilot(Settings())
+    console.print(f"[bold green]Installed:[/bold green] {res['task_name']} -> {res['detail']}")
+
+
+@app.command("uninstall-autopilot")
+def uninstall_autopilot() -> None:
+    """Remove the Windows background Scheduled Task."""
+    res = uninstall_windows_background_autopilot(Settings())
+    console.print(f"[bold yellow]Status:[/bold yellow] {res['detail']}")

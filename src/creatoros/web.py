@@ -25,6 +25,7 @@ from creatoros.intel import ChannelIntelligence
 from creatoros.llm import LLMRouter, classify_story_mode, rewrite_existing_script, suggest_original_topics
 from creatoros.models import (
     AspectRatio,
+    AutomationCycle,
     JobStatus,
     Language,
     PublishStatus,
@@ -36,8 +37,15 @@ from creatoros.models import (
     VisualStyle,
 )
 from creatoros.pipeline import VideoFactoryPipeline
-from creatoros.qa import evaluate_script_and_animation
-from creatoros.scheduler import BackgroundSchedulerThread, DailyAutomationRunner, auto_fill_topic_queue
+from creatoros.qa import evaluate_production_readiness, evaluate_script_and_animation
+from creatoros.scheduler import (
+    BackgroundSchedulerThread,
+    DailyAutomationRunner,
+    auto_fill_topic_queue,
+    get_background_service_status,
+    install_windows_background_autopilot,
+    uninstall_windows_background_autopilot,
+)
 from creatoros.tts import ExpressiveVoiceEngine
 from creatoros.youtube_publisher import (
     YouTubePublisher,
@@ -144,6 +152,24 @@ class FillTopicsRequest(BaseModel):
     count: int = Field(default=5, ge=1, le=10)
     niche: str | None = None
     language: Language | None = None
+
+
+class UpdateTopicRequest(BaseModel):
+    topic: str = Field(min_length=3, max_length=220)
+    angle: str | None = Field(default=None, max_length=200)
+
+
+class CreateCycleRequest(SchedulerSettings):
+    cycle_id: str | None = Field(default=None, max_length=32)
+    name: str = Field(default="Daily Shorts Cycle", min_length=1, max_length=60)
+
+
+class ProductionReviewRequest(BaseModel):
+    use_vision: bool = True
+    auto_upgrade: bool = False
+    rerender: bool = False
+    min_publish_score: int = Field(default=76, ge=0, le=100)
+    language: Language = Language.ENGLISH
 
 
 def _slugify(text: str) -> str:
@@ -429,6 +455,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 vis_data = json.loads((work_dir / "visual_critique.json").read_text(encoding="utf-8"))
             except Exception:
                 vis_data = None
+        prod_data = None
+        if (work_dir / "production_review.json").exists():
+            try:
+                prod_data = json.loads((work_dir / "production_review.json").read_text(encoding="utf-8"))
+            except Exception:
+                prod_data = None
         return {
             "job": job.model_dump(mode="json"),
             "render_progress": _job_render_info(job.job_id, job.status),
@@ -439,6 +471,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "qa": qa_data,
             "audience_report": audience_data,
             "visual_critique": vis_data,
+            "production_review": prod_data,
             "published": pub_rec.model_dump(mode="json") if pub_rec else None,
         }
 
@@ -536,7 +569,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"job": job.model_dump(mode="json"), "queued": True, "queue_position": pos}
 
     def _clear_render_cache(work_dir: Path, *, wipe_audio: bool = True) -> None:
-        for rel in ("aligned_beats.json", "subtitles.ass", "final_video.mp4", "stitched_silent.mp4", "thumbnail.png", "qa_report.json"):
+        for rel in (
+            "aligned_beats.json",
+            "subtitles.ass",
+            "final_video.mp4",
+            "stitched_silent.mp4",
+            "thumbnail.png",
+            "qa_report.json",
+            "visual_critique.json",
+            "production_review.json",
+        ):
             (work_dir / rel).unlink(missing_ok=True)
         vis_dir = work_dir / "visuals"
         if vis_dir.exists():
@@ -816,6 +858,110 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "rerendering": rerendering,
         }
 
+    @app.post("/api/jobs/{job_id}/production-review")
+    def production_review_job(job_id: str, req: ProductionReviewRequest) -> dict:
+        store = JobStore(cfg.db_path)
+        job = store.get_job(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found")
+        work_dir = Path(job.work_dir)
+        script_path = work_dir / "script.json"
+        if not script_path.exists():
+            raise HTTPException(status_code=400, detail="Generate video script/assets before running pre-publish inspection.")
+        saved_meta = _read_job_meta(work_dir)
+        lang_str = str(saved_meta.get("language") or req.language.value or "en")
+        mode_str = str(saved_meta.get("story_mode") or "auto")
+        script_obj = VideoScript.model_validate_json(script_path.read_text(encoding="utf-8"))
+        aligned_list = None
+        if (work_dir / "aligned_beats.json").exists():
+            try:
+                from creatoros.models import AlignedBeat
+
+                aligned_list = [AlignedBeat.model_validate(x) for x in json.loads((work_dir / "aligned_beats.json").read_text(encoding="utf-8"))]
+            except Exception:
+                aligned_list = None
+        qa_obj = None
+        if (work_dir / "qa_report.json").exists():
+            try:
+                from creatoros.models import QAReport
+
+                qa_obj = QAReport.model_validate_json((work_dir / "qa_report.json").read_text(encoding="utf-8"))
+            except Exception:
+                qa_obj = None
+
+        review = evaluate_production_readiness(
+            script_obj,
+            aligned_list,
+            work_dir / "visuals",
+            qa_report=qa_obj,
+            settings=cfg,
+            niche=job.topic,
+            language=lang_str,
+            min_publish_score=req.min_publish_score,
+            use_vision=req.use_vision,
+        )
+        upgraded = False
+        rerendering = False
+        if req.auto_upgrade and not review.approved_for_publish:
+            bad_notes = [n["note"] for n in review.beat_notes if n.get("status") == "IMPROVE"]
+            directive = (
+                "Upgrade this Short to full production publish quality (punchy scroll-stop hook, tight 20-30s pacing, "
+                "seamless loop ending, proper narrator vs character dialogue switching, story-grounded acting & varied cameras): "
+                + "; ".join((review.blockers + bad_notes)[:5])
+            )
+            script_obj = rewrite_existing_script(script_obj, directive, cfg, language=lang_str)
+            script_path.write_text(script_obj.model_dump_json(indent=2), encoding="utf-8")
+            upgraded = True
+            review = evaluate_production_readiness(
+                script_obj,
+                None,
+                work_dir / "visuals",
+                settings=cfg,
+                niche=job.topic,
+                language=lang_str,
+                min_publish_score=req.min_publish_score,
+                use_vision=False,
+                improvements_applied=[f"Director auto-upgraded blockers: {'; '.join(review.blockers[:2])}"],
+            )
+            if req.rerender:
+                with active_lock:
+                    if job_id in render_states:
+                        raise HTTPException(status_code=409, detail="This video is currently rendering.")
+                try:
+                    saved_lang = Language(lang_str)
+                except ValueError:
+                    saved_lang = Language.ENGLISH
+                try:
+                    saved_mode = StoryMode(mode_str)
+                except ValueError:
+                    saved_mode = StoryMode.AUTO
+                try:
+                    saved_style = VisualStyle(saved_meta.get("visual_style", VisualStyle.CARTOON.value))
+                except ValueError:
+                    saved_style = VisualStyle.CARTOON
+                _clear_render_cache(work_dir, wipe_audio=True)
+                _enqueue_job(
+                    job_id=job.job_id,
+                    topic=job.topic,
+                    aspect=job.aspect_ratio,
+                    visual_style=saved_style,
+                    story_mode=saved_mode,
+                    language=saved_lang,
+                    voice=str(saved_meta.get("voice") or SchedulerStore(cfg.db_path).get_default_voice("Puck")),
+                    custom_script=None,
+                    preserve_exact_script=True,
+                    use_llm_director=True,
+                    topic_id=None,
+                )
+                rerendering = True
+
+        (work_dir / "production_review.json").write_text(review.model_dump_json(indent=2), encoding="utf-8")
+        return {
+            "production_review": review.model_dump(mode="json"),
+            "upgraded": upgraded,
+            "rerendering": rerendering,
+        }
+
     @app.delete("/api/jobs/{job_id}")
     def delete_job(job_id: str) -> dict:
         with active_lock:
@@ -991,6 +1137,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         intel = IntelStore(cfg.db_path)
         pub_store = PublishStore(cfg.db_path)
         s = store.get_settings()
+        cycles = store.list_cycles()
         now = datetime.now(timezone.utc)
         candidate = now.replace(hour=s.daily_hour_utc, minute=s.daily_minute_utc, second=0, microsecond=0)
         if candidate <= now:
@@ -1001,6 +1148,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             live = dict(automation_state)
         return {
             "settings": s.model_dump(mode="json"),
+            "cycles": [c.model_dump(mode="json") for c in cycles],
+            "background_service": get_background_service_status(cfg),
             "runs": [r.model_dump(mode="json") for r in store.list_runs(limit=20)],
             "pending_topics": [t.model_dump(mode="json") for t in intel.list_topics(status=TopicStatus.PENDING, limit=25)],
             "ready_to_upload_count": len(unuploaded),
@@ -1012,6 +1161,79 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def update_automation(req: SchedulerSettings) -> dict:
         saved = SchedulerStore(cfg.db_path).save_settings(req)
         return {"settings": saved.model_dump(mode="json")}
+
+    @app.get("/api/automation/cycles")
+    def list_automation_cycles() -> dict:
+        cycles = SchedulerStore(cfg.db_path).list_cycles()
+        return {"cycles": [c.model_dump(mode="json") for c in cycles]}
+
+    @app.post("/api/automation/cycles")
+    def create_automation_cycle(req: CreateCycleRequest) -> dict:
+        cid = (req.cycle_id or "").strip() or f"cyc-{uuid.uuid4().hex[:6]}"
+        data = req.model_dump()
+        data["cycle_id"] = cid
+        cyc = AutomationCycle.model_validate(data)
+        saved = SchedulerStore(cfg.db_path).upsert_cycle(cyc)
+        return {"cycle": saved.model_dump(mode="json")}
+
+    @app.put("/api/automation/cycles/{cycle_id}")
+    def update_automation_cycle(cycle_id: str, req: CreateCycleRequest) -> dict:
+        store = SchedulerStore(cfg.db_path)
+        existing = store.get_cycle(cycle_id)
+        data = req.model_dump()
+        data["cycle_id"] = cycle_id
+        data["last_run_date"] = existing.last_run_date if existing else None
+        cyc = AutomationCycle.model_validate(data)
+        saved = store.upsert_cycle(cyc)
+        return {"cycle": saved.model_dump(mode="json")}
+
+    @app.delete("/api/automation/cycles/{cycle_id}")
+    def delete_automation_cycle(cycle_id: str) -> dict:
+        removed = SchedulerStore(cfg.db_path).delete_cycle(cycle_id)
+        if not removed:
+            raise HTTPException(status_code=404, detail="Cycle not found")
+        return {"deleted": cycle_id}
+
+    @app.post("/api/automation/cycles/{cycle_id}/run")
+    def run_specific_cycle(cycle_id: str) -> dict:
+        cyc = SchedulerStore(cfg.db_path).get_cycle(cycle_id)
+        if not cyc:
+            raise HTTPException(status_code=404, detail="Cycle not found")
+        with active_lock:
+            if automation_state.get("running"):
+                return {"queued": False, "already_running": True}
+            automation_state.update({"running": True, "percent": 5, "detail": f"Starting cycle '{cyc.name}'...", "error": None})
+
+        def _bg_cyc() -> None:
+            def _on_prog(pct: int, msg: str) -> None:
+                with active_lock:
+                    automation_state.update({"percent": pct, "detail": msg})
+
+            try:
+                DailyAutomationRunner(cfg).run_once(cycle=cyc, progress_cb=_on_prog)
+                with active_lock:
+                    automation_state.update({"running": False, "percent": 100, "detail": f"Cycle '{cyc.name}' completed!"})
+            except Exception as exc:
+                with active_lock:
+                    automation_state.update({"running": False, "error": str(exc), "detail": f"Failed: {exc}"})
+
+        executor.submit(_bg_cyc)
+        return {"queued": True, "cycle_id": cycle_id}
+
+    @app.get("/api/automation/background-service")
+    def get_bg_service() -> dict:
+        return get_background_service_status(cfg)
+
+    @app.post("/api/automation/background-service/install")
+    def install_bg_service() -> dict:
+        try:
+            return install_windows_background_autopilot(cfg)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete("/api/automation/background-service")
+    def remove_bg_service() -> dict:
+        return uninstall_windows_background_autopilot(cfg)
 
     @app.post("/api/automation/topics")
     def add_automation_topic(req: QueueTopicRequest) -> dict:
@@ -1028,6 +1250,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         IntelStore(cfg.db_path).add_topic_ideas([idea])
         return {"topic": idea.model_dump(mode="json")}
+
+    @app.put("/api/automation/topics/{topic_id}")
+    def edit_automation_topic(topic_id: str, req: UpdateTopicRequest) -> dict:
+        updated = IntelStore(cfg.db_path).update_topic(topic_id, topic=req.topic, angle=req.angle)
+        if not updated:
+            raise HTTPException(status_code=404, detail="Topic not found")
+        return {"topic": updated.model_dump(mode="json")}
 
     @app.post("/api/automation/topics/autofill")
     def autofill_automation_topics(req: FillTopicsRequest) -> dict:
@@ -1046,6 +1275,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not removed:
             raise HTTPException(status_code=404, detail="Topic not found")
         return {"deleted": topic_id}
+
+    @app.delete("/api/automation/runs/{run_id}")
+    def delete_automation_run(run_id: str) -> dict:
+        removed = SchedulerStore(cfg.db_path).delete_run(run_id)
+        if not removed:
+            raise HTTPException(status_code=404, detail="Run record not found")
+        return {"deleted": run_id}
+
+    @app.delete("/api/automation/runs")
+    def clear_automation_runs() -> dict:
+        count = SchedulerStore(cfg.db_path).clear_runs()
+        return {"cleared": count}
 
     @app.post("/api/automation/run-now")
     def trigger_daily_run() -> dict:
@@ -1530,10 +1771,19 @@ STUDIO_HTML = """<!DOCTYPE html>
 
         <div class="card">
           <div class="card-head">
-            <h2>Daily Autopilot Scheduler</h2>
+            <h2>Autopilot Cycles &amp; Background Service</h2>
             <span class="pill" id="auto-status-pill">OFF</span>
           </div>
+          <div id="bg-service-box" style="margin-bottom:12px;padding:10px 12px;border-radius:10px;background:#080c16;border:1px solid var(--line);font-size:12px;"></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+            <span style="font-size:12px;font-weight:700;color:var(--text);">Saved Automation Cycles</span>
+            <button type="button" class="btn secondary" style="padding:4px 10px;font-size:11px;" onclick="startNewCycle()">+ New Cycle</button>
+          </div>
+          <div id="auto-cycles-list" style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px;"></div>
+          <div id="auto-editing-label" class="muted" style="font-size:11.5px;margin-bottom:6px;">Editing: Primary Daily Cycle</div>
           <div id="auto-next-run" class="muted" style="font-size:12px;margin-bottom:10px;"></div>
+          <label>Cycle Name</label>
+          <input id="auto-cycle-name" placeholder="e.g. Evening Viral Shorts Cycle" />
           <div id="auto-live-box" class="hidden" style="margin-bottom:12px;padding:10px 12px;border-radius:10px;background:#080c16;border:1px solid rgba(56,189,248,0.3);">
             <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px;">
               <strong id="auto-live-detail" style="color:var(--blue)">Running...</strong>
@@ -1655,14 +1905,19 @@ STUDIO_HTML = """<!DOCTYPE html>
           <label>Channel Niche / Content Theme</label>
           <input id="auto-niche" placeholder="e.g. What-If Stories & Mind-Blowing Concepts" />
 
+          <label>Human Critic Minimum Publish Score (0–100)</label>
+          <input id="auto-min-score" type="number" min="0" max="100" value="76" />
+
           <label style="display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:12.5px;color:var(--text);margin-bottom:12px;">
             <input type="checkbox" id="auto-upload-existing" style="width:auto;margin:0;" />
             Also upload un-uploaded Ready library videos during cycle (<span id="auto-ready-count">0</span> ready)
           </label>
 
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button class="btn secondary" onclick="saveAutomation()">Save Autopilot Settings</button>
-            <button class="btn primary" id="btn-run-daily" onclick="runDailyNow()">&#9889; Run Full Cycle Now</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <button type="button" class="btn secondary" id="btn-save-cycle" onclick="saveAutomation()">Save Cycle</button>
+            <button type="button" class="btn secondary" onclick="saveAutomation(true)">Save as New Cycle</button>
+            <button type="button" class="btn primary" id="btn-run-daily" onclick="runDailyNow()">&#9889; Run Cycle Now</button>
+            <button type="button" class="danger-sm" id="btn-delete-cycle" onclick="deleteEditingCycle()">Delete Cycle</button>
           </div>
           <div id="auto-msg" style="font-size:12px;color:var(--amber);margin-top:8px;"></div>
         </div>
@@ -1697,7 +1952,10 @@ STUDIO_HTML = """<!DOCTYPE html>
         </div>
 
         <div class="card">
-          <div class="card-head"><h2>Daily Automation Run History</h2></div>
+          <div class="card-head">
+            <h2>Daily Automation Run History</h2>
+            <button type="button" class="danger-sm" onclick="clearRunHistory()">Clear History</button>
+          </div>
           <div id="runs-table"></div>
         </div>
       </div>
@@ -2225,6 +2483,59 @@ async function loadJobDetail(id) {
               })()}
             </div>`;
           })()}` : ''}
+          ${(() => {
+            const pr = data.production_review;
+            if (!pr) {
+              return sc ? `
+              <div style="margin-bottom:14px;padding:12px 14px;border-radius:12px;background:#0a1222;border:1px solid rgba(16,185,129,0.28);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+                <div>
+                  <strong style="font-size:13.5px;color:var(--text);">Human Director Pre-Publish Gate</strong>
+                  <div style="font-size:12px;color:var(--muted);margin-top:2px;">Inspect scroll-stop hook, story loop, acting sync &amp; rendered frames before YouTube publish.</div>
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <button type="button" class="btn secondary" onclick="runProductionReview('${esc(j.job_id)}', false)">&#128373; Run Human Critic</button>
+                  <button type="button" class="btn primary" ${isBusy ? 'disabled' : ''} onclick="runProductionReview('${esc(j.job_id)}', true)">&#128640; Auto-Fix &amp; Re-Render</button>
+                </div>
+              </div>` : '';
+            }
+            const pCls = pr.verdict === 'PUBLISH_APPROVED' ? 'QA_PASSED' : (pr.verdict === 'NEEDS_UPGRADE' ? 'paused' : 'QA_FAILED');
+            const pLbl = pr.verdict === 'PUBLISH_APPROVED' ? 'PUBLISH APPROVED' : (pr.verdict === 'NEEDS_UPGRADE' ? 'NEEDS UPGRADE' : 'REJECTED');
+            const blkHtml = (pr.blockers || []).length
+              ? `<div style="margin-top:8px;font-size:12px;color:var(--red);"><strong>Blockers:</strong> ${pr.blockers.map(x => esc(x)).join(' &bull; ')}</div>`
+              : '';
+            const impHtml = (pr.improvements_applied || []).length
+              ? `<div style="margin-top:6px;font-size:12px;color:var(--green);"><strong>Auto-Upgrades:</strong> ${pr.improvements_applied.map(x => esc(x)).join(' &bull; ')}</div>`
+              : '';
+            const beatNotesHtml = (pr.beat_notes || []).length
+              ? `<div style="margin-top:8px;display:flex;flex-direction:column;gap:4px;">${pr.beat_notes.slice(0, 6).map(n => `
+                  <div style="font-size:11.5px;color:var(--muted);padding:4px 8px;border-radius:6px;background:rgba(15,23,42,0.7);">
+                    <strong style="color:${n.status === 'PASS' ? 'var(--green)' : 'var(--amber)'};">[${esc(n.beat_id || '')} &bull; ${esc(n.status || 'CHECK')}]</strong> ${esc(n.note || '')}
+                  </div>`).join('')}</div>`
+              : '';
+            return `
+            <div style="margin-bottom:14px;padding:12px 14px;border-radius:12px;background:#0a1222;border:1px solid rgba(16,185,129,0.32);">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <strong style="font-size:13.5px;color:var(--text);">Human Director Pre-Publish Gate</strong>
+                  <span class="pill ${pCls}">${pLbl} &bull; ${pr.overall_score}/100</span>
+                  ${pr.vision_used ? '<span class="pill paused">Vision AI</span>' : ''}
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <button type="button" class="btn secondary" onclick="runProductionReview('${esc(j.job_id)}', false)">&#128373; Run Human Critic</button>
+                  <button type="button" class="btn primary" ${isBusy ? 'disabled' : ''} onclick="runProductionReview('${esc(j.job_id)}', true)">&#128640; Auto-Fix &amp; Re-Render</button>
+                </div>
+              </div>
+              <div style="font-size:12.5px;color:var(--text);line-height:1.45;margin-bottom:6px;">${esc(pr.director_summary || '')}</div>
+              <div style="font-size:12px;color:var(--muted);margin-bottom:10px;"><strong>Viewer Reaction:</strong> ${esc(pr.audience_reaction || '')}</div>
+              <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;">
+                <div class="stat-mini"><div class="k">Scroll-Stop Hook</div><div class="v mono">${pr.scroll_stop_hook_score}/100</div></div>
+                <div class="stat-mini"><div class="k">Story &amp; Loop</div><div class="v mono">${pr.story_loop_score}/100</div></div>
+                <div class="stat-mini"><div class="k">Character Acting</div><div class="v mono">${pr.character_acting_score}/100</div></div>
+                <div class="stat-mini"><div class="k">Visual Production</div><div class="v mono">${pr.visual_production_score}/100</div></div>
+              </div>
+              ${impHtml}${blkHtml}${beatNotesHtml}
+            </div>`;
+          })()}
           <h2 class="sec-h" style="margin-bottom:8px">Automated QA Checks</h2>
           <table><thead><tr><th>Check</th><th>Status</th><th>Detail</th></tr></thead><tbody>${qaRows}</tbody></table>
         </div>
@@ -2504,6 +2815,36 @@ async function runJobCritique(id, autoFix=false) {
   showToast(d.rerendering
     ? `Polished script (${rep.overall_score}/100) — re-rendering video!`
     : `Audience Score: ${rep.overall_score}/100 (${rep.verdict})`);
+  lastJobSignature = null;
+  await Promise.all([loadHealth(), loadJobs(), loadJobDetail(id)]);
+}
+
+async function runProductionReview(id, autoUpgrade=false) {
+  const msg = document.getElementById('detail-msg');
+  if (msg) msg.textContent = autoUpgrade
+    ? 'Human Director agent upgrading weak beats & queueing re-render...'
+    : 'Human Director agent inspecting hook, loop pacing, acting & keyframes...';
+  const res = await fetch(`/api/jobs/${id}/production-review`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      use_vision: true,
+      auto_upgrade: Boolean(autoUpgrade),
+      rerender: Boolean(autoUpgrade),
+      min_publish_score: 76,
+      language: document.getElementById('lang-input')?.value || 'en'
+    })
+  });
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = d.detail || 'Pre-publish review failed';
+    if (msg) msg.textContent = err;
+    showToast(err);
+    return;
+  }
+  const pr = d.production_review;
+  showToast(d.rerendering
+    ? `Director upgraded (${pr.overall_score}/100) — re-rendering!`
+    : `Director Verdict: ${pr.overall_score}/100 (${pr.verdict})`);
   lastJobSignature = null;
   await Promise.all([loadHealth(), loadJobs(), loadJobDetail(id)]);
 }
@@ -2910,29 +3251,74 @@ async function loadPublishAndAutomation() {
   if (firstWithCurve) showRetentionCurve(firstWithCurve.youtube_video_id);
   else document.getElementById('pub-retention-box')?.classList.add('hidden');
 
-  const s = a.settings;
-  document.getElementById('auto-enabled').value = String(s.enabled);
-  document.getElementById('auto-videos-count').value = String(s.videos_per_run || 1);
-  document.getElementById('auto-hour').value = String(s.daily_hour_utc);
-  document.getElementById('auto-minute').value = String(s.daily_minute_utc || 0);
-  document.getElementById('auto-upload-mode').value = String(s.upload_mode || (s.auto_upload_private ? 'private' : 'none'));
-  document.getElementById('auto-delay-hours').value = String(s.schedule_delay_hours || 2);
-  document.getElementById('auto-story-mode').value = String(s.story_mode || 'auto');
-  document.getElementById('auto-voice').value = String(s.voice || 'Puck');
-  document.getElementById('auto-lang').value = String(s.language || 'en');
-  document.getElementById('auto-style').value = String(s.visual_style || 'cartoon');
-  document.getElementById('auto-aspect').value = String(s.aspect_ratio || '9:16');
-  document.getElementById('auto-niche').value = String(s.niche || '');
-  document.getElementById('auto-upload-existing').checked = Boolean(s.auto_upload_existing_ready);
+  const cycles = Array.isArray(a.cycles) ? a.cycles : [];
+  window._cyclesById = {};
+  cycles.forEach(c => { window._cyclesById[c.cycle_id] = c; });
+  if (window._editingCycleId !== '__NEW__') {
+    if (cycles.length) {
+      if (!window._editingCycleId || !window._cyclesById[window._editingCycleId]) {
+        window._editingCycleId = cycles[0].cycle_id;
+      }
+      populateCycleForm(window._cyclesById[window._editingCycleId], a);
+    } else {
+      populateCycleForm(Object.assign({ cycle_id: '__NEW__', name: 'Main Daily Cycle' }, a.settings, { enabled: false }), a);
+      window._editingCycleId = '__NEW__';
+      const delBtn = document.getElementById('btn-delete-cycle');
+      if (delBtn) delBtn.disabled = true;
+    }
+  }
   document.getElementById('auto-ready-count').textContent = String(a.ready_to_upload_count || 0);
-  updateLocalRunTimeHint();
 
-  const autoPill = document.getElementById('auto-status-pill');
-  autoPill.textContent = s.enabled ? 'ACTIVE' : 'OFF';
-  autoPill.className = s.enabled ? 'pill QA_PASSED' : 'pill paused';
-  document.getElementById('auto-next-run').textContent = s.enabled
-    ? `Next scheduled run: ${new Date(a.next_run_utc).toLocaleString()}`
-    : 'Timer paused — enable Autopilot Timer above or trigger manually anytime.';
+  const bgBox = document.getElementById('bg-service-box');
+  if (bgBox) {
+    const bg = a.background_service || {};
+    const bgBadge = bg.installed ? 'QA_PASSED' : 'paused';
+    const bgTitle = bg.installed ? 'ACTIVE (24/7 Headless)' : 'NOT INSTALLED';
+    const bgBtn = bg.installed
+      ? `<button type="button" class="danger-sm" onclick="uninstallBgAutopilot()">Uninstall Background Task</button>`
+      : (bg.supported !== false
+          ? `<button type="button" class="btn primary" style="padding:5px 11px;font-size:11.5px;" onclick="installBgAutopilot()">Enable 24/7 Background Autopilot</button>`
+          : '');
+    bgBox.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+        <div>
+          <span class="pill ${bgBadge}">${bgTitle}</span>
+          <span style="margin-left:6px;color:var(--text);font-weight:600;">Headless Windows Autopilot</span>
+          <div style="font-size:11.5px;color:var(--muted);margin-top:4px;">${esc(bg.detail || 'Runs due upload cycles automatically even when Web Studio & browser are closed.')}</div>
+        </div>
+        <div>${bgBtn}</div>
+      </div>`;
+  }
+
+  const cyclesList = document.getElementById('auto-cycles-list');
+  if (cyclesList) {
+    cyclesList.innerHTML = cycles.map(c => {
+      const activeBorder = window._editingCycleId === c.cycle_id ? 'border-color:var(--blue);background:#0c1427;' : '';
+      const hh = String(c.daily_hour_utc ?? 6).padStart(2, '0');
+      const mm = String(c.daily_minute_utc ?? 0).padStart(2, '0');
+      const localDt = new Date();
+      localDt.setUTCHours(Number(c.daily_hour_utc || 0), Number(c.daily_minute_utc || 0), 0, 0);
+      const localLabel = localDt.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+      return `
+        <div class="beat-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 11px;${activeBorder}">
+          <div style="min-width:0;">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <strong style="font-size:12.5px;">${esc(c.name || c.cycle_id)}</strong>
+              <span class="pill ${c.enabled ? 'QA_PASSED' : 'paused'}">${c.enabled ? 'ACTIVE' : 'PAUSED'}</span>
+            </div>
+            <div style="font-size:11px;color:var(--muted);margin-top:2px;">
+              ${hh}:${mm} UTC (${localLabel} local) &bull; ${c.videos_per_run || 1}x &bull; ${esc(c.upload_mode || 'private')} &bull; Gate &ge;${c.min_publish_score ?? 76}/100${c.last_run_date ? ` &bull; Last: ${esc(c.last_run_date)}` : ''}
+            </div>
+          </div>
+          <div style="display:flex;gap:5px;flex-shrink:0;flex-wrap:wrap;">
+            <button type="button" class="btn secondary" style="padding:4px 8px;font-size:11px;" onclick="editCycle('${esc(c.cycle_id)}')">Edit</button>
+            <button type="button" class="btn secondary" style="padding:4px 8px;font-size:11px;" onclick="toggleCycleEnabled('${esc(c.cycle_id)}')">${c.enabled ? 'Pause' : 'Enable'}</button>
+            <button type="button" class="btn primary" style="padding:4px 8px;font-size:11px;" onclick="runCycleNow('${esc(c.cycle_id)}')">Run</button>
+            <button type="button" class="danger-sm" onclick="deleteCycle('${esc(c.cycle_id)}')">&#10005;</button>
+          </div>
+        </div>`;
+    }).join('');
+  }
 
   const live = a.live_state || {};
   const liveBox = document.getElementById('auto-live-box');
@@ -2955,15 +3341,108 @@ async function loadPublishAndAutomation() {
           </div>
           <div style="display:flex;gap:6px;flex-shrink:0;">
             <button type="button" class="btn secondary" style="padding:4px 9px;font-size:11px;" data-topic="${esc(t.topic)}" data-id="${esc(t.topic_id)}" onclick="produceTopic(this.dataset.topic, this.dataset.id)">Run</button>
+            <button type="button" class="btn secondary" style="padding:4px 9px;font-size:11px;" data-id="${esc(t.topic_id)}" data-topic="${esc(t.topic)}" data-angle="${esc(t.angle || '')}" onclick="editQueueTopic(this.dataset.id, this.dataset.topic, this.dataset.angle)">Edit</button>
             <button type="button" class="danger-sm" onclick="deleteQueueTopic('${esc(t.topic_id)}')">&#10005;</button>
           </div>
         </div>`).join('')
     : '<p style="color:var(--muted);font-size:13px;">Topic queue empty — AI will auto-generate fresh ideas on run, or click Auto-Fill 5 Ideas above.</p>';
 
   document.getElementById('runs-table').innerHTML = a.runs.length
-    ? `<table><thead><tr><th>Run ID</th><th>Status</th><th>When</th><th>Summary</th></tr></thead><tbody>` +
-      a.runs.map(r => `<tr><td class="mono">${esc(r.run_id)}</td><td><span class="pill ${r.status === 'SUCCEEDED' ? 'QA_PASSED' : 'QA_FAILED'}">${esc(r.status)}</span></td><td>${new Date(r.started_at).toLocaleString()}</td><td>${esc(r.summary || r.error_message || '')}</td></tr>`).join('') + '</tbody></table>'
+    ? `<table><thead><tr><th>Run ID</th><th>Status</th><th>When</th><th>Summary</th><th></th></tr></thead><tbody>` +
+      a.runs.map(r => `<tr><td class="mono">${esc(r.run_id)}</td><td><span class="pill ${r.status === 'SUCCEEDED' ? 'QA_PASSED' : 'QA_FAILED'}">${esc(r.status)}</span></td><td>${new Date(r.started_at).toLocaleString()}</td><td>${esc(r.summary || r.error_message || '')}</td><td><button type="button" class="danger-sm" onclick="deleteRunHistory('${esc(r.run_id)}')">&#10005;</button></td></tr>`).join('') + '</tbody></table>'
     : '<p style="color:var(--muted)">No scheduled runs yet.</p>';
+}
+
+function populateCycleForm(s, autoData) {
+  if (!s) return;
+  document.getElementById('auto-cycle-name').value = String(s.name || 'Main Daily Cycle');
+  document.getElementById('auto-enabled').value = String(Boolean(s.enabled));
+  document.getElementById('auto-videos-count').value = String(s.videos_per_run || 1);
+  document.getElementById('auto-hour').value = String(s.daily_hour_utc ?? 6);
+  document.getElementById('auto-minute').value = String(s.daily_minute_utc || 0);
+  document.getElementById('auto-upload-mode').value = String(s.upload_mode || (s.auto_upload_private ? 'private' : 'none'));
+  document.getElementById('auto-delay-hours').value = String(s.schedule_delay_hours || 2);
+  document.getElementById('auto-story-mode').value = String(s.story_mode || 'auto');
+  document.getElementById('auto-voice').value = String(s.voice || 'Puck');
+  document.getElementById('auto-lang').value = String(s.language || 'en');
+  document.getElementById('auto-style').value = String(s.visual_style || 'cartoon');
+  document.getElementById('auto-aspect').value = String(s.aspect_ratio || '9:16');
+  document.getElementById('auto-niche').value = String(s.niche || '');
+  const minScoreEl = document.getElementById('auto-min-score');
+  if (minScoreEl) minScoreEl.value = String(s.min_publish_score ?? 76);
+  document.getElementById('auto-upload-existing').checked = Boolean(s.auto_upload_existing_ready);
+  updateLocalRunTimeHint();
+
+  const lbl = document.getElementById('auto-editing-label');
+  if (lbl) lbl.textContent = `Editing cycle: ${s.name || s.cycle_id} (${s.cycle_id})`;
+  const delBtn = document.getElementById('btn-delete-cycle');
+  if (delBtn) delBtn.disabled = false;
+
+  const autoPill = document.getElementById('auto-status-pill');
+  const anyEnabled = Object.values(window._cyclesById || {}).some(c => c.enabled) || Boolean(s.enabled);
+  autoPill.textContent = anyEnabled ? 'ACTIVE' : 'OFF';
+  autoPill.className = anyEnabled ? 'pill QA_PASSED' : 'pill paused';
+  const nextIso = autoData && autoData.next_run_utc ? autoData.next_run_utc : null;
+  document.getElementById('auto-next-run').textContent = s.enabled
+    ? (nextIso ? `Next scheduled run: ${new Date(nextIso).toLocaleString()}` : `Scheduled at ${String(s.daily_hour_utc).padStart(2,'0')}:${String(s.daily_minute_utc||0).padStart(2,'0')} UTC daily.`)
+    : 'Selected cycle paused — toggle Active or click Run Cycle Now anytime.';
+}
+
+function editCycle(cid) {
+  const cyc = (window._cyclesById || {})[cid];
+  if (!cyc) return;
+  window._editingCycleId = cid;
+  populateCycleForm(cyc);
+  loadPublishAndAutomation();
+}
+
+function startNewCycle() {
+  window._editingCycleId = '__NEW__';
+  document.getElementById('auto-cycle-name').value = 'New Shorts Cycle';
+  document.getElementById('auto-enabled').value = 'true';
+  const lbl = document.getElementById('auto-editing-label');
+  if (lbl) lbl.textContent = 'Creating a new cycle — click Save Cycle to create.';
+  const delBtn = document.getElementById('btn-delete-cycle');
+  if (delBtn) delBtn.disabled = true;
+}
+
+async function editQueueTopic(tid, curTopic, curAngle) {
+  const nextTopic = window.prompt('Edit queued topic:', curTopic || '');
+  if (!nextTopic || !nextTopic.trim()) return;
+  const res = await fetch(`/api/automation/topics/${encodeURIComponent(tid)}`, {
+    method: 'PUT', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ topic: nextTopic.trim(), angle: curAngle || null })
+  });
+  if (res.ok) {
+    showToast('Topic updated!');
+    loadPublishAndAutomation();
+  } else {
+    showToast('Could not update topic.');
+  }
+}
+
+async function deleteRunHistory(runId) {
+  await fetch(`/api/automation/runs/${encodeURIComponent(runId)}`, { method: 'DELETE' });
+  loadPublishAndAutomation();
+}
+
+async function clearRunHistory() {
+  await fetch('/api/automation/runs', { method: 'DELETE' });
+  showToast('Cleared cycle run history.');
+  loadPublishAndAutomation();
+}
+
+async function installBgAutopilot() {
+  const res = await fetch('/api/automation/background-service/install', { method: 'POST' });
+  const d = await res.json().catch(() => ({}));
+  showToast(res.ok ? '24/7 Background Autopilot installed!' : (d.detail || 'Install failed'));
+  loadPublishAndAutomation();
+}
+
+async function uninstallBgAutopilot() {
+  const res = await fetch('/api/automation/background-service', { method: 'DELETE' });
+  showToast(res.ok ? 'Background Autopilot uninstalled.' : 'Could not uninstall');
+  loadPublishAndAutomation();
 }
 
 async function addQueueTopic() {
@@ -3035,9 +3514,11 @@ async function syncAnalytics() {
   loadPublishAndAutomation();
 }
 
-async function saveAutomation() {
+async function saveAutomation(asNew=false) {
   const upload_mode = document.getElementById('auto-upload-mode').value || 'private';
+  const minScore = parseInt(document.getElementById('auto-min-score')?.value || '76', 10);
   const payload = {
+    name: (document.getElementById('auto-cycle-name')?.value || '').trim() || 'Daily Shorts Cycle',
     enabled: document.getElementById('auto-enabled').value === 'true',
     videos_per_run: parseInt(document.getElementById('auto-videos-count').value || '1', 10),
     daily_hour_utc: parseInt(document.getElementById('auto-hour').value || '6', 10),
@@ -3052,17 +3533,69 @@ async function saveAutomation() {
     aspect_ratio: document.getElementById('auto-aspect').value || '9:16',
     niche: document.getElementById('auto-niche').value.trim() || 'What-If Stories & Mind-Blowing Concepts',
     auto_upload_existing_ready: Boolean(document.getElementById('auto-upload-existing')?.checked),
+    min_publish_score: Number.isNaN(minScore) ? 76 : Math.max(0, Math.min(100, minScore)),
   };
-  const res = await fetch('/api/automation', {
-    method: 'PUT', headers: {'Content-Type': 'application/json'},
+  const createMode = Boolean(asNew) || window._editingCycleId === '__NEW__' || !window._editingCycleId;
+  const url = createMode ? '/api/automation/cycles' : `/api/automation/cycles/${encodeURIComponent(window._editingCycleId)}`;
+  const method = createMode ? 'POST' : 'PUT';
+  const res = await fetch(url, {
+    method, headers: {'Content-Type': 'application/json'},
     body: JSON.stringify(payload)
   });
-  document.getElementById('auto-msg').textContent = res.ok ? 'Autopilot settings saved!' : 'Failed to save schedule.';
-  showToast(res.ok ? 'Autopilot schedule saved!' : 'Failed to save schedule.');
+  const d = await res.json().catch(() => ({}));
+  if (res.ok && d.cycle) window._editingCycleId = d.cycle.cycle_id;
+  document.getElementById('auto-msg').textContent = res.ok ? `Saved cycle "${d.cycle?.name || payload.name}"!` : (d.detail || 'Failed to save cycle.');
+  showToast(res.ok ? 'Automation cycle saved!' : 'Failed to save cycle.');
   if (res.ok) { loadPublishAndAutomation(); loadHealth(); }
 }
 
+async function toggleCycleEnabled(cid) {
+  const cyc = (window._cyclesById || {})[cid];
+  if (!cyc) return;
+  const payload = Object.assign({}, cyc, { enabled: !cyc.enabled });
+  const res = await fetch(`/api/automation/cycles/${encodeURIComponent(cid)}`, {
+    method: 'PUT', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload)
+  });
+  if (res.ok) {
+    showToast(`${cyc.name}: ${payload.enabled ? 'Enabled' : 'Paused'}`);
+    loadPublishAndAutomation();
+    loadHealth();
+  }
+}
+
+async function deleteCycle(cid) {
+  const res = await fetch(`/api/automation/cycles/${encodeURIComponent(cid)}`, { method: 'DELETE' });
+  if (res.ok) {
+    if (window._editingCycleId === cid) window._editingCycleId = null;
+    showToast('Deleted automation cycle.');
+    loadPublishAndAutomation();
+    loadHealth();
+  } else {
+    showToast('Could not delete cycle.');
+  }
+}
+
+async function deleteEditingCycle() {
+  if (!window._editingCycleId || window._editingCycleId === '__NEW__') return;
+  await deleteCycle(window._editingCycleId);
+}
+
+async function runCycleNow(cid) {
+  const res = await fetch(`/api/automation/cycles/${encodeURIComponent(cid)}/run`, {method: 'POST'});
+  const d = await res.json().catch(() => ({}));
+  document.getElementById('auto-msg').textContent = d.already_running
+    ? 'Automation cycle is already running!'
+    : `Started cycle (${cid}) with Human Critic Gate enabled!`;
+  showToast(d.already_running ? 'Automation cycle already in progress.' : 'Started automation cycle!');
+  loadHealth();
+  setTimeout(loadPublishAndAutomation, 800);
+}
+
 async function runDailyNow() {
+  if (window._editingCycleId && window._editingCycleId !== '__NEW__' && (window._cyclesById || {})[window._editingCycleId]) {
+    return runCycleNow(window._editingCycleId);
+  }
   const res = await fetch('/api/automation/run-now', {method: 'POST'});
   const d = await res.json().catch(() => ({}));
   document.getElementById('auto-msg').textContent = d.already_running

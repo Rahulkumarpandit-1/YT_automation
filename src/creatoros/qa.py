@@ -9,8 +9,10 @@ from pathlib import Path
 
 from creatoros.config import Settings
 from creatoros.models import (
+    AlignedBeat,
     AspectRatio,
     AudienceCritiqueReport,
+    ProductionReviewReport,
     QACheck,
     QAReport,
     ResearchDossier,
@@ -400,6 +402,235 @@ def evaluate_rendered_keyframes(
         "flagged_beats": unique_flagged,
         "frame_stats": frame_stats,
     }
+
+
+def evaluate_production_readiness(
+    script: VideoScript,
+    aligned_beats: list[AlignedBeat] | None,
+    visuals_dir: Path,
+    *,
+    qa_report: QAReport | None = None,
+    settings: Settings | None = None,
+    niche: str | None = None,
+    language: str = "en",
+    min_publish_score: int = 76,
+    use_vision: bool = True,
+    improvements_applied: list[str] | None = None,
+) -> ProductionReviewReport:
+    """Comprehensive human-director audit of hook, story loop, character acting, voice contrast & visuals."""
+    import base64
+    import httpx
+
+    beats = list(script.beats or [])
+    base_aud = evaluate_script_and_animation(
+        script,
+        settings=settings,
+        niche=niche,
+        language=language,
+        use_llm=False,
+    )
+    blockers: list[str] = list(base_aud.issues)
+    beat_notes: list[dict] = []
+
+    # 1. First 3s Scroll-Stop Hook & Curiosity Title
+    hook_sc = int(base_aud.hook_score)
+    if aligned_beats:
+        b1_dur = float(aligned_beats[0].duration_sec)
+        if b1_dur > 4.8:
+            hook_sc -= min(18, int(round((b1_dur - 4.5) * 5)))
+            blockers.append(f"Opening beat takes {b1_dur:.1f}s (>4.5s risk of thumb swipe-away).")
+    lead_title = (script.title_candidates[0] if script.title_candidates else script.topic).strip()
+    title_wc = len(lead_title.split())
+    if title_wc < 4:
+        hook_sc -= 8
+        blockers.append(f"Title '{lead_title}' is too vague/short — use a concrete 5-9 word curiosity hook.")
+    elif any(k in lead_title for k in ("?", "!", "1 ", "12", "Why", "Never", "Secret", "Truth", "जब", "क्यों", "राज़")):
+        hook_sc += 5
+
+    # 2. Story Craft & >100% Loop Retention
+    story_sc = int(base_aud.story_flow_score)
+    total_dur = (
+        float(qa_report.duration_sec)
+        if qa_report and qa_report.duration_sec > 0
+        else (float(aligned_beats[-1].end_sec) if aligned_beats else 0.0)
+    )
+    if total_dur > 0:
+        if 18.0 <= total_dur <= 32.0:
+            story_sc += 8
+        elif total_dur > 44.0:
+            story_sc -= 15
+            blockers.append(f"Duration {total_dur:.1f}s is too long for cold Shorts loop retention (target 20-30s).")
+        elif total_dur < 12.0:
+            story_sc -= 18
+            blockers.append(f"Duration {total_dur:.1f}s is too brief to deliver setup + twist payoff.")
+
+    # 3. Character Movement, Narrator/Dialogue Sync & Camera Contrast
+    act_sc = int(base_aud.animation_score)
+    consec_same_cam = 0
+    prev_cam = None
+    unearned_actions = 0
+    missed_dialogue = 0
+    for idx, b in enumerate(beats):
+        nar_low = (b.narration or "").lower()
+        cur_cam = getattr(b, "camera", None)
+        cur_act = getattr(b, "action", "talk")
+        cur_spk = getattr(b, "speak_mode", "narrator")
+        if prev_cam and cur_cam == prev_cam:
+            consec_same_cam += 1
+        prev_cam = cur_cam
+
+        note_issues: list[str] = []
+        if re.search(r'["“][^"”]{4,}["”]', b.narration or "") and cur_spk != "dialogue":
+            missed_dialogue += 1
+            note_issues.append("Contains quoted dialogue while speak_mode='narrator'")
+        if cur_act == "celebrate" and not re.search(r"\b(win|wins|won|winner|jackpot|victory|party|cheer\w*|celebrat\w*)\b|जीत|जश्न|पार्टी", nar_low):
+            unearned_actions += 1
+            note_issues.append("Action 'celebrate' does not match narration")
+        elif cur_act == "shiver" and not re.search(r"\b(cold|freez\w*|snow\w*|ice|icy|shiver\w*|chill\w*|scared|ghost\w*)\b|ठंड|बर्फ|डर|कांप", nar_low):
+            unearned_actions += 1
+            note_issues.append("Action 'shiver' does not match narration")
+        elif idx > 0 and cur_cam == beats[idx - 1].camera:
+            note_issues.append(f"Repeats previous camera ({cur_cam})")
+
+        beat_notes.append({
+            "beat_id": b.beat_id,
+            "status": "IMPROVE" if note_issues else "STRONG",
+            "note": "; ".join(note_issues) if note_issues else f"{cur_cam} + {cur_act} ({cur_spk}) aligned cleanly",
+        })
+
+    if consec_same_cam >= 2:
+        act_sc -= consec_same_cam * 6
+        blockers.append(f"Static camera angle repeated consecutively ({consec_same_cam} times).")
+    if unearned_actions > 0:
+        act_sc -= unearned_actions * 12
+        blockers.append(f"{unearned_actions} beat(s) have random/mismatched character movement unrelated to narration.")
+    if missed_dialogue > 0:
+        act_sc -= missed_dialogue * 6
+        blockers.append("Spoken dialogue quotes are using narrator mouth/voice instead of character voice switch.")
+
+    # 4. Visual Frame Inspection + Multimodal Human Director Review
+    vis_rep = evaluate_rendered_keyframes(script, visuals_dir, settings=settings, use_vision=False)
+    vis_sc = int(vis_rep["overall_visual_score"])
+    if not vis_rep["passed"]:
+        for fb in vis_rep.get("flagged_beats", []):
+            blockers.append(f"Visual check ({fb.get('beat_id')}): {fb.get('issue')}")
+
+    director_summary = base_aud.will_audience_like
+    audience_reaction = (
+        "Strong scroll-stop hook, crisp character acting, and punchy Shorts pacing ready for high retention."
+        if len(blockers) == 0
+        else f"Found {len(blockers)} retention/production issue(s) to fix before publishing publicly."
+    )
+    vision_used = False
+    keyframes_for_dir = [
+        (b, visuals_dir / f"{b.beat_id}_keyframe.jpg")
+        for b in beats
+        if (visuals_dir / f"{b.beat_id}_keyframe.jpg").exists()
+    ]
+
+    if use_vision and settings and settings.gemini_api_key and keyframes_for_dir:
+        try:
+            parts: list[dict] = []
+            sb_dump = []
+            for b_obj, kf_p in keyframes_for_dir[:6]:
+                raw_b64 = base64.b64encode(kf_p.read_bytes()).decode("ascii")
+                parts.append({"inlineData": {"mimeType": "image/jpeg", "data": raw_b64}})
+                sb_dump.append({
+                    "beat_id": b_obj.beat_id,
+                    "narration": b_obj.narration,
+                    "speak_mode": b_obj.speak_mode,
+                    "action": b_obj.action,
+                    "mood": b_obj.mood,
+                    "camera": b_obj.camera,
+                    "prop": b_obj.prop,
+                    "story_objects": b_obj.story_objects,
+                })
+            parts.append({
+                "text": (
+                    "You are a ruthless Human Executive Producer & YouTube Shorts Virality Director inspecting this finished video BEFORE upload.\n"
+                    f"TITLE: {lead_title}\nDURATION: {total_dur:.1f}s | NICHE: {niche or script.topic} | LANGUAGE: {language}\n"
+                    f"STORYBOARD & ACTIONS:\n{json.dumps(sb_dump, ensure_ascii=False)}\n\n"
+                    "Evaluate strictly like a real human viewer scrolling Shorts:\n"
+                    "1. HOOK: Does Frame 1 + Line 1 force a viewer to stop scrolling in <1 second?\n"
+                    "2. STORY: Is the story genuinely entertaining, clear, twisty, and looping smoothly?\n"
+                    "3. CHARACTER MOVEMENT & OBJECTS: Do expressions, poses, props, and backgrounds in these keyframes match what the narrator says—NO random dancing, no stiff lifeless rooms?\n"
+                    'Return ONLY valid JSON: {"hook_score": 0-100, "story_score": 0-100, "acting_score": 0-100, "visual_score": 0-100, '
+                    '"director_summary": "1-2 blunt sentences", "audience_reaction": "Would viewers stop, watch >100% & share?", '
+                    '"blockers": ["..."]}'
+                )
+            })
+            url = (
+                "https://generativelanguage.googleapis.com/v1beta/models/"
+                f"{settings.gemini_model}:generateContent"
+            )
+            with httpx.Client(timeout=45.0) as client:
+                resp = client.post(
+                    url,
+                    headers={"x-goog-api-key": settings.gemini_api_key},
+                    json={"contents": [{"parts": parts}]},
+                )
+            if resp.status_code == 200:
+                cand = (resp.json().get("candidates") or [{}])[0]
+                raw_txt = "".join(
+                    p.get("text", "") for p in ((cand.get("content") or {}).get("parts") or [])
+                )
+                m = re.search(r"\{.*\}", raw_txt, flags=re.DOTALL)
+                if m:
+                    vd = json.loads(m.group(0))
+                    hook_sc = int(round(0.50 * hook_sc + 0.50 * max(0, min(100, int(vd.get("hook_score", hook_sc))))))
+                    story_sc = int(round(0.50 * story_sc + 0.50 * max(0, min(100, int(vd.get("story_score", story_sc))))))
+                    act_sc = int(round(0.50 * act_sc + 0.50 * max(0, min(100, int(vd.get("acting_score", act_sc))))))
+                    vis_sc = int(round(0.50 * vis_sc + 0.50 * max(0, min(100, int(vd.get("visual_score", vis_sc))))))
+                    if vd.get("director_summary"):
+                        director_summary = str(vd["director_summary"]).strip()[:260]
+                    if vd.get("audience_reaction"):
+                        audience_reaction = str(vd["audience_reaction"]).strip()[:240]
+                    for vb in (vd.get("blockers") or [])[:4]:
+                        if str(vb).strip():
+                            blockers.append(str(vb).strip()[:160])
+                    vision_used = True
+        except Exception:
+            pass
+
+    if qa_report is not None and not qa_report.passed:
+        failed_names = [c.name for c in qa_report.checks if not c.passed]
+        blockers.append(f"Technical QA failed: {', '.join(failed_names)}")
+
+    hook_sc = max(0, min(100, int(round(hook_sc))))
+    story_sc = max(0, min(100, int(round(story_sc))))
+    act_sc = max(0, min(100, int(round(act_sc))))
+    vis_sc = max(0, min(100, int(round(vis_sc))))
+    overall = int(round(0.30 * hook_sc + 0.25 * story_sc + 0.25 * act_sc + 0.20 * vis_sc))
+
+    dedup_blockers = list(dict.fromkeys(b for b in blockers if b))[:6]
+    tech_ok = qa_report.passed if qa_report is not None else True
+    vis_ok = bool(vis_rep["passed"])
+    approved = (
+        tech_ok
+        and vis_ok
+        and overall >= min_publish_score
+        and hook_sc >= 58
+        and story_sc >= 58
+        and act_sc >= 55
+        and unearned_actions == 0
+    )
+    verdict = "PUBLISH_APPROVED" if approved else ("REJECTED" if overall < 50 or not tech_ok else "NEEDS_UPGRADE")
+
+    return ProductionReviewReport(
+        overall_score=overall,
+        approved_for_publish=approved,
+        verdict=verdict,
+        scroll_stop_hook_score=hook_sc,
+        story_loop_score=story_sc,
+        character_acting_score=act_sc,
+        visual_production_score=vis_sc,
+        director_summary=director_summary,
+        audience_reaction=audience_reaction,
+        vision_used=vision_used,
+        blockers=dedup_blockers,
+        improvements_applied=list(improvements_applied or []),
+        beat_notes=beat_notes,
+    )
 
 
 class QualityAssurance:

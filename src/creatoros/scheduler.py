@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -13,9 +17,22 @@ from creatoros.config import Settings
 from creatoros.db import IntelStore, JobStore, PublishStore, SchedulerStore
 from creatoros.intel import ChannelIntelligence
 from creatoros.llm import suggest_original_topics
-from creatoros.models import AspectRatio, JobStatus, PublishStatus, ScheduleRunRecord, TopicIdea, TopicStatus
+from creatoros.models import (
+    AspectRatio,
+    AutomationCycle,
+    JobStatus,
+    ProductionReviewReport,
+    PublishStatus,
+    ScheduleRunRecord,
+    TopicIdea,
+    TopicStatus,
+    VideoScript,
+)
 from creatoros.pipeline import VideoFactoryPipeline
+from creatoros.qa import evaluate_production_readiness
 from creatoros.youtube_publisher import YouTubePublisher, oauth_status
+
+AUTOPILOT_TASK_NAME = "CreatorOS_Autopilot_Bg"
 
 
 def auto_fill_topic_queue(
@@ -93,14 +110,59 @@ class DailyAutomationRunner:
         pub = YouTubePublisher(self.settings).upload_job(job_id, privacy_status=privacy)
         return f"uploaded_{privacy.value}:{pub.youtube_video_id}"
 
+    def _passes_human_director_gate(
+        self,
+        job_id: str,
+        *,
+        min_score: int,
+        niche: str,
+        language: str,
+    ) -> tuple[bool, int, str]:
+        job = JobStore(self.settings.db_path).get_job(job_id)
+        if not job:
+            return False, 0, "job_missing"
+        wd = Path(job.work_dir)
+        rev_path = wd / "production_review.json"
+        review: ProductionReviewReport | None = None
+        if rev_path.exists():
+            try:
+                review = ProductionReviewReport.model_validate_json(rev_path.read_text(encoding="utf-8"))
+            except Exception:
+                review = None
+        if review is None and (wd / "script.json").exists():
+            try:
+                sc = VideoScript.model_validate_json((wd / "script.json").read_text(encoding="utf-8"))
+                review = evaluate_production_readiness(
+                    sc,
+                    None,
+                    wd / "visuals",
+                    settings=self.settings,
+                    niche=niche,
+                    language=language,
+                    min_publish_score=min_score,
+                    use_vision=bool(self.settings.gemini_api_key and (wd / "visuals").exists()),
+                )
+                rev_path.write_text(review.model_dump_json(indent=2), encoding="utf-8")
+            except Exception:
+                return True, min_score, "fallback"
+        if review is None:
+            return True, min_score, "no_review_file"
+        ok = bool(review.approved_for_publish and review.overall_score >= min_score)
+        reason = review.verdict if ok else f"{review.verdict}:{review.overall_score}/{min_score}"
+        return ok, int(review.overall_score), reason
+
     def run_once(
         self,
         *,
+        cycle: AutomationCycle | None = None,
+        cycle_id: str | None = None,
         auto_upload_private: bool | None = None,
         aspect_ratio: AspectRatio | None = None,
+        enforce_critic_gate: bool = True,
         progress_cb: Callable[[int, str], None] | None = None,
     ) -> ScheduleRunRecord:
-        cfg = self.sched_store.get_settings()
+        active_cycle = cycle or (self.sched_store.get_cycle(cycle_id) if cycle_id else None)
+        cfg = active_cycle or self.sched_store.get_settings()
         if auto_upload_private is True:
             eff_upload_mode = "private" if cfg.upload_mode == "none" else cfg.upload_mode
         elif auto_upload_private is False:
@@ -109,16 +171,18 @@ class DailyAutomationRunner:
             eff_upload_mode = cfg.upload_mode or ("private" if cfg.auto_upload_private else "none")
         target_ratio = aspect_ratio or cfg.aspect_ratio
         batch_target = max(1, min(5, getattr(cfg, "videos_per_run", 1)))
+        min_pub_score = int(getattr(cfg, "min_publish_score", 76) or 76)
 
         def _emit(pct: int, msg: str) -> None:
             if progress_cb:
                 progress_cb(pct, msg)
 
-        run_id = f"daily-{uuid.uuid4().hex[:8]}"
+        prefix = active_cycle.cycle_id[:10] if active_cycle else "daily"
+        run_id = f"{prefix}-{uuid.uuid4().hex[:8]}"
         run = ScheduleRunRecord(run_id=run_id)
         self.sched_store.create_run(run)
 
-        notes: list[str] = []
+        notes: list[str] = [f"cycle:{active_cycle.name if active_cycle else 'default'}"]
         try:
             _emit(8, "Step 1/4: Syncing benchmark channels & extracting patterns...")
             channels = self.intel_store.list_channels()
@@ -164,28 +228,54 @@ class DailyAutomationRunner:
                         story_mode=cfg.story_mode,
                         language=cfg.language,
                         voice=cfg.voice or self.sched_store.get_default_voice("Puck"),
+                        auto_polish_for_publish=enforce_critic_gate,
+                        min_publish_score=min_pub_score,
                         progress_cb=lambda _st, spct, sdetail, i=idx, tot=min(batch_target, len(pending)): _emit(
                             25 + int(50 * (i + spct / 100.0) / max(1, tot)),
                             f"Video {i + 1}/{tot}: {sdetail}",
                         ),
                     )
                     if qa.passed:
-                        produced_jobs.append(job.job_id)
                         self.intel_store.mark_topic_status(
                             top_topic.topic_id, TopicStatus.PRODUCED, job_id=job.job_id
                         )
-                        notes.append(f"rendered:{job.job_id}(QA_PASSED)")
+                        if enforce_critic_gate:
+                            ok_gate, g_score, g_reason = self._passes_human_director_gate(
+                                job.job_id,
+                                min_score=min_pub_score,
+                                niche=cfg.niche,
+                                language=cfg.language.value,
+                            )
+                            if ok_gate:
+                                produced_jobs.append(job.job_id)
+                                tag = f"APPROVED:{g_score}/100" if g_reason != "no_review_file" else "QA_PASSED"
+                                notes.append(f"rendered:{job.job_id}({tag})")
+                            else:
+                                notes.append(f"held_by_critic:{job.job_id}({g_reason})")
+                        else:
+                            produced_jobs.append(job.job_id)
+                            notes.append(f"rendered:{job.job_id}(QA_PASSED)")
                     else:
                         notes.append(f"rendered:{job.job_id}(QA_FAILED)")
             else:
                 notes.append("no_pending_topics")
 
-            # 3. Upload newly produced QA_PASSED videos (and optionally un-uploaded library ready videos)
+            # 3. Upload newly produced QA_PASSED + Critic-Approved videos (and optional ready backlog)
             oauth = oauth_status(self.settings)
             upload_candidates = list(produced_jobs)
             if cfg.auto_upload_existing_ready:
                 for ready_job in [j for j in JobStore(self.settings.db_path).list_jobs(limit=50) if j.status == JobStatus.QA_PASSED][:10]:
                     if ready_job.job_id not in upload_candidates and self.pub_store.get_by_job(ready_job.job_id) is None:
+                        if enforce_critic_gate:
+                            ok_gate, _, g_reason = self._passes_human_director_gate(
+                                ready_job.job_id,
+                                min_score=min_pub_score,
+                                niche=cfg.niche,
+                                language=cfg.language.value,
+                            )
+                            if not ok_gate:
+                                notes.append(f"held_backlog:{ready_job.job_id}({g_reason})")
+                                continue
                         upload_candidates.append(ready_job.job_id)
 
             if eff_upload_mode != "none" and upload_candidates:
@@ -214,6 +304,9 @@ class DailyAutomationRunner:
                 except Exception as exc:
                     notes.append(f"analytics_err:{exc}")
 
+            if active_cycle:
+                self.sched_store.mark_cycle_ran(active_cycle.cycle_id, datetime.now(timezone.utc).date().isoformat())
+
             summary = " | ".join(notes)
             _emit(100, "Daily automation cycle complete!")
             self.sched_store.finish_run(run_id, status="SUCCEEDED", summary=summary)
@@ -228,6 +321,128 @@ class DailyAutomationRunner:
 
         finished = next(r for r in self.sched_store.list_runs(limit=10) if r.run_id == run_id)
         return finished
+
+
+def run_due_cycles(settings: Settings | None = None) -> list[ScheduleRunRecord]:
+    """Execute all due, enabled automation cycles safely (idempotent per UTC day)."""
+    cfg = settings or Settings()
+    store = SchedulerStore(cfg.db_path)
+    now = datetime.now(timezone.utc)
+    today_str = now.date().isoformat()
+    recent = store.list_runs(limit=5)
+    # Guard against concurrent overlapping headless ticks while a cycle is actively running
+    for r in recent:
+        if r.status == "RUNNING" and (now - r.started_at).total_seconds() < 3600:
+            return []
+
+    results: list[ScheduleRunRecord] = []
+    runner = DailyAutomationRunner(cfg)
+    for cyc in store.list_cycles():
+        if not cyc.enabled:
+            continue
+        if (now.hour, now.minute) < (cyc.daily_hour_utc, cyc.daily_minute_utc):
+            continue
+        if cyc.last_run_date == today_str:
+            continue
+        try:
+            results.append(runner.run_once(cycle=cyc))
+        except Exception:
+            continue
+    return results
+
+
+def _vbs_launcher_path(settings: Settings) -> Path:
+    return settings.cache_dir / "creatoros_autopilot_bg.vbs"
+
+
+def get_background_service_status(settings: Settings | None = None) -> dict:
+    """Inspect whether headless OS Task Scheduler autopilot is installed."""
+    cfg = settings or Settings()
+    supported = os.name == "nt"
+    if not supported:
+        return {
+            "supported": False,
+            "installed": False,
+            "task_name": AUTOPILOT_TASK_NAME,
+            "detail": "Run `creatoros autopilot-daemon` via systemd/cron on Linux/macOS.",
+        }
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    res = subprocess.run(
+        ["schtasks.exe", "/Query", "/TN", AUTOPILOT_TASK_NAME, "/FO", "LIST"],
+        capture_output=True,
+        text=True,
+        check=False,
+        creationflags=flags,
+    )
+    installed = res.returncode == 0
+    return {
+        "supported": True,
+        "installed": installed,
+        "task_name": AUTOPILOT_TASK_NAME,
+        "vbs_path": str(_vbs_launcher_path(cfg)),
+        "detail": (
+            "Active Windows background scheduler (checks due cycles every 5 minutes even when web UI is closed)"
+            if installed
+            else "Not installed yet — click Install Background Autopilot to run 24/7 even with browser closed."
+        ),
+    }
+
+
+def install_windows_background_autopilot(settings: Settings | None = None) -> dict:
+    """Install silent Windows Scheduled Task polling `creatoros autopilot-tick` every 5 minutes."""
+    cfg = settings or Settings()
+    if os.name != "nt":
+        raise RuntimeError("Windows Scheduled Task installer only runs on Windows.")
+    cfg.cache_dir.mkdir(parents=True, exist_ok=True)
+    vbs = _vbs_launcher_path(cfg)
+    work = str(cfg.workspace_dir.resolve()).replace('"', '""')
+    py_exe = str(Path(sys.executable).resolve()).replace('"', '""')
+    vbs_content = (
+        'Set shell = CreateObject("WScript.Shell")\n'
+        f'shell.CurrentDirectory = "{work}"\n'
+        f'shell.Run """{py_exe}"" -m creatoros.cli autopilot-tick", 0, False\n'
+    )
+    vbs.write_text(vbs_content, encoding="utf-8")
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    tr_cmd = f'wscript.exe //B //Nologo "{vbs.resolve()}"'
+    res = subprocess.run(
+        [
+            "schtasks.exe",
+            "/Create",
+            "/TN",
+            AUTOPILOT_TASK_NAME,
+            "/SC",
+            "MINUTE",
+            "/MO",
+            "5",
+            "/TR",
+            tr_cmd,
+            "/F",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        creationflags=flags,
+    )
+    if res.returncode != 0:
+        raise RuntimeError(f"schtasks failed: {res.stderr or res.stdout}")
+    return get_background_service_status(cfg)
+
+
+def uninstall_windows_background_autopilot(settings: Settings | None = None) -> dict:
+    """Remove silent Windows Scheduled Task."""
+    cfg = settings or Settings()
+    if os.name == "nt":
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        subprocess.run(
+            ["schtasks.exe", "/Delete", "/TN", AUTOPILOT_TASK_NAME, "/F"],
+            capture_output=True,
+            text=True,
+            check=False,
+            creationflags=flags,
+        )
+    _vbs_launcher_path(cfg).unlink(missing_ok=True)
+    return get_background_service_status(cfg)
 
 
 class BackgroundSchedulerThread:
@@ -250,17 +465,6 @@ class BackgroundSchedulerThread:
     def _loop(self) -> None:
         while not self._stop.wait(30.0):
             try:
-                store = SchedulerStore(self.settings.db_path)
-                cfg = store.get_settings()
-                if not cfg.enabled:
-                    continue
-                now = datetime.now(timezone.utc)
-                target_min = getattr(cfg, "daily_minute_utc", 0)
-                if now.hour < cfg.daily_hour_utc or (now.hour == cfg.daily_hour_utc and now.minute < target_min):
-                    continue
-                recent = store.list_runs(limit=1)
-                if recent and recent[0].started_at.date() == now.date():
-                    continue
-                DailyAutomationRunner(self.settings).run_once()
+                run_due_cycles(self.settings)
             except Exception:
                 continue

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from enum import StrEnum
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -429,6 +429,34 @@ class SchedulerSettings(BaseModel):
     voice: str = Field(default="Puck", max_length=32)
     niche: str = "What-If Stories & Mind-Blowing Concepts"
     auto_upload_existing_ready: bool = False
+    min_publish_score: int = Field(default=76, ge=0, le=100)
+
+
+class AutomationCycle(SchedulerSettings):
+    """Editable & deletable autonomous production+upload cycle schedule."""
+
+    cycle_id: str = "default"
+    name: str = "Main Daily Cycle"
+    last_run_date: str | None = None
+
+
+class ProductionReviewReport(BaseModel):
+    """Full human-level Pre-Publish Director & Retention Critic inspection."""
+
+    overall_score: int = Field(ge=0, le=100)
+    approved_for_publish: bool = False
+    verdict: Literal["PUBLISH_APPROVED", "NEEDS_UPGRADE", "REJECTED"] = "NEEDS_UPGRADE"
+    scroll_stop_hook_score: int = Field(ge=0, le=100)
+    story_loop_score: int = Field(ge=0, le=100)
+    character_acting_score: int = Field(ge=0, le=100)
+    visual_production_score: int = Field(ge=0, le=100)
+    director_summary: str
+    audience_reaction: str
+    vision_used: bool = False
+    blockers: list[str] = Field(default_factory=list)
+    improvements_applied: list[str] = Field(default_factory=list)
+    beat_notes: list[dict[str, Any]] = Field(default_factory=list)
+    reviewed_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class ScheduleRunRecord(BaseModel):

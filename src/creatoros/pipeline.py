@@ -27,7 +27,12 @@ from creatoros.models import (
     VideoScript,
     VisualStyle,
 )
-from creatoros.qa import QualityAssurance, evaluate_rendered_keyframes, evaluate_script_and_animation
+from creatoros.qa import (
+    QualityAssurance,
+    evaluate_production_readiness,
+    evaluate_rendered_keyframes,
+    evaluate_script_and_animation,
+)
 from creatoros.researcher import TopicResearcher
 from creatoros.tts import ExpressiveVoiceEngine, KokoroVoiceEngine
 from creatoros.visuals import VisualRenderer
@@ -60,6 +65,8 @@ class VideoFactoryPipeline:
         use_llm_director: bool = True,
         job_id: str | None = None,
         allow_template_fallback: bool = True,
+        auto_polish_for_publish: bool = False,
+        min_publish_score: int = 76,
         progress_cb: Callable[[str, int, str], None] | None = None,
     ) -> tuple[JobRecord, VideoScript, QAReport]:
         def _emit(stage: str, pct: int, detail: str) -> None:
@@ -386,6 +393,93 @@ class VideoFactoryPipeline:
                 aspect_ratio=job.aspect_ratio,
             )
             qa_path.write_text(qa.model_dump_json(indent=2), encoding="utf-8")
+
+            # Stage 6: Human-Level Pre-Publish Director Audit + Optional Auto-Upgrade Re-Render
+            prod_path = work_dir / "production_review.json"
+            improvements: list[str] = []
+            prod_review = evaluate_production_readiness(
+                script,
+                aligned_beats,
+                work_dir / "visuals",
+                qa_report=qa,
+                settings=self.settings,
+                niche=job.topic,
+                language=effective_lang,
+                min_publish_score=min_publish_score,
+                use_vision=bool(auto_polish_for_publish and self.settings.gemini_api_key and (work_dir / "visuals").exists()),
+            )
+            if (
+                auto_polish_for_publish
+                and not prod_review.approved_for_publish
+                and not use_exact_custom_lines
+                and (self.settings.gemini_api_key or self.settings.groq_api_key or self.settings.openrouter_api_key)
+            ):
+                _emit("qa", 98, f"Pre-publish critic ({prod_review.overall_score}/100) auto-upgrading weak areas...")
+                try:
+                    import shutil
+
+                    bad_notes = [n["note"] for n in prod_review.beat_notes if n.get("status") == "IMPROVE"]
+                    fix_directive = (
+                        "Production Director audit failed before YouTube upload. Upgrade ALL flaws to production quality "
+                        "(punchy <12w scroll-stop Beat 1 hook, 20-28s tight pacing, seamless OUTRO->Beat 1 loop, "
+                        "proper narrator vs dialogue voice switching, strictly matching character actions & props, varied cameras): "
+                        + "; ".join((prod_review.blockers + bad_notes)[:5])
+                    )
+                    upgraded_script = rewrite_existing_script(script, fix_directive, self.settings, language=effective_lang)
+                    improvements.append(f"Auto-upgraded from {prod_review.overall_score}/100: {'; '.join(prod_review.blockers[:2])}")
+                    script = upgraded_script
+                    script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
+                    # Clear downstream media caches for clean rebuild with upgraded script/acting
+                    narration_wav.unlink(missing_ok=True)
+                    aligned_path.unlink(missing_ok=True)
+                    ass_path.unlink(missing_ok=True)
+                    final_mp4.unlink(missing_ok=True)
+                    thumb_png.unlink(missing_ok=True)
+                    if (work_dir / "visuals").exists():
+                        shutil.rmtree(work_dir / "visuals", ignore_errors=True)
+                    (work_dir / "visual_critique.json").unlink(missing_ok=True)
+
+                    aligner2 = AudioAligner(self.settings.whisper_model_size)
+                    if effective_style == VisualStyle.CARTOON and job.aspect_ratio == AspectRatio.SHORTS:
+                        narration_wav, _ = ExpressiveVoiceEngine(self.settings).synthesize_continuous(
+                            script, work_dir / "audio", language=effective_lang, voice=effective_voice, story_mode=effective_story_mode
+                        )
+                        aligned_beats = aligner2.align_continuous_narration(script.beats, narration_wav, language=effective_lang)
+                        write_kinetic_ass_subtitles(aligned_beats, ass_path, width=width, height=height, aspect_ratio=job.aspect_ratio, words_per_chunk=2)
+                        aligned_beats = CartoonRenderer(self.settings).render_beats(script, aligned_beats, narration_wav, work_dir / "visuals", aspect_ratio=job.aspect_ratio)
+                    else:
+                        tts2 = KokoroVoiceEngine(self.settings)
+                        aligned_beats, narration_wav = tts2.synthesize_script(script, work_dir / "audio")
+                        aligned_beats = aligner2.align_script_beats(script.beats, aligned_beats)
+                        write_kinetic_ass_subtitles(aligned_beats, ass_path, width=width, height=height, aspect_ratio=job.aspect_ratio)
+                        aligned_beats = VisualRenderer(self.settings).render_beats(script, aligned_beats, dossier.media_candidates, work_dir / "visuals", aspect_ratio=job.aspect_ratio)
+
+                    aligned_path.write_text(json.dumps([ab.model_dump() for ab in aligned_beats], indent=2), encoding="utf-8")
+                    composer2 = VideoComposer(self.settings)
+                    composer2.compose(script=script, aligned_beats=aligned_beats, narration_wav=narration_wav, ass_path=ass_path, out_video_path=final_mp4, work_dir=work_dir)
+                    if effective_style == VisualStyle.CARTOON and job.aspect_ratio == AspectRatio.SHORTS:
+                        CartoonRenderer(self.settings).render_cartoon_thumbnail(script, thumb_png)
+                    else:
+                        composer2.render_thumbnail(script=script, media_candidates=dossier.media_candidates, out_path=thumb_png, aspect_ratio=job.aspect_ratio)
+                    qa = QualityAssurance(self.settings).evaluate(video_path=final_mp4, ass_path=ass_path, script=script, dossier=dossier, aspect_ratio=job.aspect_ratio)
+                    qa_path.write_text(qa.model_dump_json(indent=2), encoding="utf-8")
+                    prod_review = evaluate_production_readiness(
+                        script,
+                        aligned_beats,
+                        work_dir / "visuals",
+                        qa_report=qa,
+                        settings=self.settings,
+                        niche=job.topic,
+                        language=effective_lang,
+                        min_publish_score=min_publish_score,
+                        use_vision=False,
+                        improvements_applied=improvements,
+                    )
+                except Exception:
+                    pass
+
+            prod_path.write_text(prod_review.model_dump_json(indent=2), encoding="utf-8")
+
             final_status = JobStatus.QA_PASSED if qa.passed else JobStatus.QA_FAILED
             _emit("done", 100, "Video ready!" if qa.passed else "Finished with QA warnings")
             job = self.store.update_status(

@@ -10,6 +10,7 @@ from statistics import median
 
 from creatoros.models import (
     AspectRatio,
+    AutomationCycle,
     ChannelRecord,
     ChannelVideoRecord,
     JobRecord,
@@ -181,6 +182,20 @@ class JobStore:
                 CREATE TABLE IF NOT EXISTS app_preferences (
                     pref_key TEXT PRIMARY KEY,
                     pref_value TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS scheduler_cycles (
+                    cycle_id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    enabled INTEGER NOT NULL DEFAULT 0,
+                    daily_hour_utc INTEGER NOT NULL DEFAULT 6,
+                    daily_minute_utc INTEGER NOT NULL DEFAULT 0,
+                    last_run_date TEXT,
+                    config_json TEXT NOT NULL DEFAULT '{}',
                     updated_at TEXT NOT NULL
                 )
                 """
@@ -587,6 +602,27 @@ class IntelStore:
             created_at=datetime.fromisoformat(row["created_at"]),
         )
 
+    def update_topic(
+        self,
+        topic_id: str,
+        *,
+        topic: str | None = None,
+        angle: str | None = None,
+        status: TopicStatus | None = None,
+    ) -> TopicIdea | None:
+        existing = self.get_topic(topic_id)
+        if not existing:
+            return None
+        new_topic = topic.strip() if topic is not None and topic.strip() else existing.topic
+        new_angle = angle.strip() if angle is not None else existing.angle
+        new_status = status.value if status is not None else existing.status.value
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE topic_backlog SET topic = ?, angle = ?, status = ? WHERE topic_id = ?",
+                (new_topic, new_angle, new_status, topic_id),
+            )
+        return self.get_topic(topic_id)
+
     def mark_topic_status(self, topic_id: str, status: TopicStatus, *, job_id: str | None = None) -> None:
         with self._connect() as conn:
             conn.execute(
@@ -789,7 +825,119 @@ class SchedulerStore:
                     extra_json,
                 ),
             )
+        # Keep default cycle synchronized with single-schedule settings
+        existing_def = self.get_cycle("default")
+        last_d = existing_def.last_run_date if existing_def else None
+        def_name = existing_def.name if existing_def else "Main Daily Cycle"
+        cyc = AutomationCycle(
+            cycle_id="default",
+            name=def_name,
+            last_run_date=last_d,
+            **cfg.model_dump(),
+        )
+        self.upsert_cycle(cyc, sync_legacy=False)
         return cfg
+
+    @staticmethod
+    def _row_to_cycle(row: sqlite3.Row) -> AutomationCycle:
+        extra: dict = {}
+        try:
+            extra = json.loads(row["config_json"] or "{}")
+        except Exception:
+            extra = {}
+        data = {
+            **extra,
+            "cycle_id": row["cycle_id"],
+            "name": row["name"],
+            "enabled": bool(row["enabled"]),
+            "daily_hour_utc": row["daily_hour_utc"],
+            "daily_minute_utc": row["daily_minute_utc"],
+            "last_run_date": row["last_run_date"],
+        }
+        return AutomationCycle.model_validate(data)
+
+    def list_cycles(self) -> list[AutomationCycle]:
+        """List all saved automation cycles, auto-seeding 'default' once if not initialized."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM scheduler_cycles ORDER BY (cycle_id != 'default'), daily_hour_utc ASC, daily_minute_utc ASC"
+            ).fetchall()
+        if not rows and self._job_store.get_preference("cycles_initialized", "") != "1":
+            seed = self.get_settings()
+            cyc = AutomationCycle(cycle_id="default", name="Main Daily Cycle", **seed.model_dump())
+            self.upsert_cycle(cyc, sync_legacy=False)
+            self._job_store.set_preference("cycles_initialized", "1")
+            return [cyc]
+        return [self._row_to_cycle(r) for r in rows]
+
+    def get_cycle(self, cycle_id: str) -> AutomationCycle | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM scheduler_cycles WHERE cycle_id = ?", (cycle_id,)).fetchone()
+        return self._row_to_cycle(row) if row else None
+
+    def upsert_cycle(self, cycle: AutomationCycle, *, sync_legacy: bool = True) -> AutomationCycle:
+        now = datetime.now(timezone.utc).isoformat()
+        payload_json = cycle.model_dump_json()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO scheduler_cycles (
+                    cycle_id, name, enabled, daily_hour_utc, daily_minute_utc, last_run_date, config_json, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(cycle_id) DO UPDATE SET
+                    name = excluded.name,
+                    enabled = excluded.enabled,
+                    daily_hour_utc = excluded.daily_hour_utc,
+                    daily_minute_utc = excluded.daily_minute_utc,
+                    last_run_date = COALESCE(excluded.last_run_date, scheduler_cycles.last_run_date),
+                    config_json = excluded.config_json,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    cycle.cycle_id,
+                    cycle.name.strip() or "Daily Cycle",
+                    1 if cycle.enabled else 0,
+                    cycle.daily_hour_utc,
+                    cycle.daily_minute_utc,
+                    cycle.last_run_date,
+                    payload_json,
+                    now,
+                ),
+            )
+        self._job_store.set_preference("cycles_initialized", "1")
+        if sync_legacy and cycle.cycle_id == "default":
+            legacy = SchedulerSettings.model_validate(cycle.model_dump())
+            self.save_settings(legacy)
+        return self.get_cycle(cycle.cycle_id) or cycle
+
+    def delete_cycle(self, cycle_id: str) -> bool:
+        self._job_store.set_preference("cycles_initialized", "1")
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM scheduler_cycles WHERE cycle_id = ?", (cycle_id,))
+            deleted = cur.rowcount > 0
+        if deleted and cycle_id == "default":
+            legacy = self.get_settings()
+            legacy.enabled = False
+            with self._connect() as conn:
+                conn.execute("UPDATE scheduler_config SET enabled = 0 WHERE id = 1")
+        return deleted
+
+    def mark_cycle_ran(self, cycle_id: str, date_str: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE scheduler_cycles SET last_run_date = ?, updated_at = ? WHERE cycle_id = ?",
+                (date_str, datetime.now(timezone.utc).isoformat(), cycle_id),
+            )
+
+    def delete_run(self, run_id: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM schedule_runs WHERE run_id = ?", (run_id,))
+        return cur.rowcount > 0
+
+    def clear_runs(self) -> int:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM schedule_runs")
+        return int(cur.rowcount or 0)
 
     def create_run(self, run: ScheduleRunRecord) -> ScheduleRunRecord:
         with self._connect() as conn:

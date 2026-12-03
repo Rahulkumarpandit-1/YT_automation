@@ -266,3 +266,106 @@ def test_visual_keyframe_critic_detects_dark_flat_and_vision_fixes(tmp_path: Pat
     assert any(fb["beat_id"] == "b2" and fb["recommended_camera"] == "wide_shot" for fb in vis["flagged_beats"])
 
 
+def test_human_production_director_gate_and_vision_scoring(tmp_path: Path) -> None:
+    import httpx
+    import respx
+    from PIL import Image, ImageDraw
+    from creatoros.models import AlignedBeat, CharacterSpec
+    from creatoros.qa import evaluate_production_readiness
+
+    cast = [CharacterSpec(char_id="alex", name="Alex", role="protagonist")]
+    bad_visuals = tmp_path / "bad_visuals"
+    bad_visuals.mkdir()
+    dark = Image.new("RGB", (180, 320), (4, 5, 8))
+    dark.save(bad_visuals / "b1_keyframe.jpg", format="JPEG")
+
+    bad_script = VideoScript(
+        topic="Boring Desk",
+        title_candidates=["A very boring video about sitting around for no reason at all today"],
+        description="desc",
+        hook_summary="slow",
+        hashtags=["#shorts"],
+        beats=[
+            StoryboardBeat(beat_id="b1", narration="Welcome today we will slowly look at something very ordinary sitting on an empty desk for a long time.", scene_type=SceneType.HOOK_CARD, camera="medium", action="celebrate", mood="neutral", speak_mode="narrator", cast=cast),
+            StoryboardBeat(beat_id="b2", narration="Here is another slow explanation while the character celebrates at a desk for no reason.", scene_type=SceneType.STAT_CALLOUT, camera="medium", action="shiver", mood="neutral", speak_mode="narrator", cast=cast),
+            StoryboardBeat(beat_id="b3", narration="Thanks for watching please subscribe and click the bell icon.", scene_type=SceneType.OUTRO_LOOP, camera="medium", action="idle", mood="neutral", speak_mode="narrator", cast=cast),
+        ],
+    )
+    bad_aligned = [
+        AlignedBeat(beat_id="b1", start_sec=0.0, end_sec=16.5, duration_sec=16.5, subtitle_text="...", audio_path="b1.wav"),
+        AlignedBeat(beat_id="b2", start_sec=16.5, end_sec=34.0, duration_sec=17.5, subtitle_text="...", audio_path="b2.wav"),
+        AlignedBeat(beat_id="b3", start_sec=34.0, end_sec=49.0, duration_sec=15.0, subtitle_text="...", audio_path="b3.wav"),
+    ]
+    bad_rep = evaluate_production_readiness(
+        bad_script,
+        bad_aligned,
+        bad_visuals,
+        min_publish_score=76,
+        use_vision=False,
+    )
+    assert bad_rep.approved_for_publish is False
+    assert bad_rep.verdict in ("NEEDS_UPGRADE", "REJECTED")
+    assert len(bad_rep.blockers) >= 1
+    assert bad_rep.character_acting_score < 85
+    assert bad_rep.visual_production_score < 70
+
+    # Good punchy 22s Short with grounded acting, narrator/dialogue switch, varied cameras & Vision AI
+    good_visuals = tmp_path / "good_visuals"
+    good_visuals.mkdir()
+    good_img = Image.new("RGB", (180, 320), (35, 105, 195))
+    draw = ImageDraw.Draw(good_img)
+    draw.rectangle([20, 80, 160, 260], fill=(245, 195, 65))
+    draw.ellipse([55, 40, 125, 120], fill=(248, 224, 190))
+    for idx in range(1, 6):
+        good_img.save(good_visuals / f"b{idx}_keyframe.jpg", format="JPEG")
+
+    good_script = VideoScript(
+        topic="Locked Door Twist",
+        title_candidates=["Why Did This 12-Foot Door Have 3 Locks Inside?"],
+        description="Twist Short",
+        hook_summary="3 locks inside",
+        hashtags=["#shorts"],
+        beats=[
+            StoryboardBeat(beat_id="b1", narration="Why did my new apartment have three heavy steel locks on the closet?", scene_type=SceneType.HOOK_CARD, camera="hook_zoom", action="think", mood="curious", speak_mode="narrator", story_objects=["steel_door"], prop="key", cast=cast),
+            StoryboardBeat(beat_id="b2", narration="Alex whispered, 'Do not open that door at midnight!'", scene_type=SceneType.STAT_CALLOUT, camera="wide_shot", action="point", mood="worried", speak_mode="dialogue", story_objects=["lock"], prop="flashlight", cast=cast),
+            StoryboardBeat(beat_id="b3", narration="The hinges groaned as cold air rushed across the hallway.", scene_type=SceneType.TIMELINE_CARD, camera="over_shoulder", action="recoil", mood="shocked", speak_mode="narrator", story_objects=["hallway"], cast=cast),
+            StoryboardBeat(beat_id="b4", narration="'Wait—it's just my landlord's secret snack vault?!' laughed Alex.", scene_type=SceneType.STAT_CALLOUT, camera="reaction_cut", action="nod", mood="surprised", speak_mode="dialogue", story_objects=["snack_vault"], prop="cookie_jar", cast=cast),
+            StoryboardBeat(beat_id="b5", narration="Until he noticed the fourth lock clicking shut from behind...", scene_type=SceneType.OUTRO_LOOP, camera="dramatic_zoom", action="recoil", mood="wide_eyed", speak_mode="narrator", cast=cast),
+        ],
+    )
+    good_aligned = [
+        AlignedBeat(beat_id="b1", start_sec=0.0, end_sec=3.6, duration_sec=3.6, subtitle_text="...", audio_path="b1.wav"),
+        AlignedBeat(beat_id="b2", start_sec=3.6, end_sec=8.0, duration_sec=4.4, subtitle_text="...", audio_path="b2.wav"),
+        AlignedBeat(beat_id="b3", start_sec=8.0, end_sec=12.6, duration_sec=4.6, subtitle_text="...", audio_path="b3.wav"),
+        AlignedBeat(beat_id="b4", start_sec=12.6, end_sec=17.4, duration_sec=4.8, subtitle_text="...", audio_path="b4.wav"),
+        AlignedBeat(beat_id="b5", start_sec=17.4, end_sec=22.0, duration_sec=4.6, subtitle_text="...", audio_path="b5.wav"),
+    ]
+    settings = Settings(GEMINI_API_KEY="test-key", GEMINI_MODEL="gemini-2.5-flash")
+    vis_resp = {"candidates": [{"content": {"parts": [{"text": json.dumps({"visual_score": 88, "critique": "Crisp lighting and varied framing.", "flagged_beats": []})}]}}]}
+    dir_resp = {"candidates": [{"content": {"parts": [{"text": json.dumps({"hook_score": 91, "story_score": 89, "acting_score": 90, "visual_score": 88, "director_summary": "High-retention mystery loop ready to publish.", "audience_reaction": "Viewers stop scrolling immediately and rewatch the ending twist.", "blockers": []})}]}}]}
+
+    with respx.mock(assert_all_called=True) as mock_http:
+        mock_http.post("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent").mock(
+            side_effect=[
+                httpx.Response(200, json=vis_resp),
+                httpx.Response(200, json=dir_resp),
+            ]
+        )
+        good_rep = evaluate_production_readiness(
+            good_script,
+            good_aligned,
+            good_visuals,
+            settings=settings,
+            niche="Mystery Twist Shorts",
+            language="en",
+            min_publish_score=76,
+            use_vision=True,
+        )
+    assert good_rep.vision_used is True
+    assert good_rep.approved_for_publish is True
+    assert good_rep.verdict == "PUBLISH_APPROVED"
+    assert good_rep.overall_score >= 80
+    assert good_rep.blockers == []
+
+
+
