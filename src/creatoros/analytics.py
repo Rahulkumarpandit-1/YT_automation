@@ -99,6 +99,7 @@ class YouTubeAnalyticsSync:
         self._reporting = reporting_service
         self._youtube = youtube_service
         self._creds = None
+        self._foreign_video_ids: set[str] = set()
 
     def _ensure_clients(self) -> tuple[Any, Any, Any | None]:
         if self._analytics is not None and self._reporting is not None:
@@ -117,6 +118,10 @@ class YouTubeAnalyticsSync:
             except Exception:
                 self._youtube = None
         return self._analytics, self._reporting, self._youtube
+
+    def clear_cached_snapshot(self) -> None:
+        """Erase persisted channel analytics snapshot when disconnecting or switching channels."""
+        self.job_store.set_preference(self.SNAPSHOT_KEY, "")
 
     def get_cached_snapshot(self) -> dict[str, Any]:
         """Return latest synced full YouTube Analytics snapshot persisted in SQLite."""
@@ -140,10 +145,12 @@ class YouTubeAnalyticsSync:
         published_map: dict[str, Any],
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         """Pull live channel stats + up to 25 recent channel & studio videos using YouTube Data API v3."""
+        self._foreign_video_ids = set()
         if youtube is None:
             return {}, []
         channel_summary: dict[str, Any] = {}
         vid_ids: list[str] = list(published_map.keys())
+        playlist_ids: set[str] = set()
         uploads_pl = ""
         try:
             ch_resp = youtube.channels().list(part="snippet,statistics,contentDetails", mine=True).execute()
@@ -173,11 +180,14 @@ class YouTubeAnalyticsSync:
                 ).execute()
                 for item in pl_resp.get("items") or []:
                     vid = ((item.get("contentDetails") or {}).get("videoId") or "").strip()
-                    if vid and vid not in vid_ids:
-                        vid_ids.append(vid)
+                    if vid:
+                        playlist_ids.add(vid)
+                        if vid not in vid_ids:
+                            vid_ids.append(vid)
             except Exception:
                 pass
 
+        current_cid = str(channel_summary.get("channel_id") or "")
         videos_out: list[dict[str, Any]] = []
         if vid_ids:
             try:
@@ -187,9 +197,15 @@ class YouTubeAnalyticsSync:
                         part="snippet,statistics,contentDetails,status",
                         id=",".join(batch),
                     ).execute()
+                    returned_in_batch: set[str] = set()
                     for item in v_resp.get("items") or []:
                         vid = str(item.get("id") or "")
+                        returned_in_batch.add(vid)
                         snip = item.get("snippet") or {}
+                        item_cid = str(snip.get("channelId") or "")
+                        if current_cid and item_cid and item_cid != current_cid:
+                            self._foreign_video_ids.add(vid)
+                            continue
                         stats = item.get("statistics") or {}
                         cd = item.get("contentDetails") or {}
                         st = item.get("status") or {}
@@ -211,6 +227,10 @@ class YouTubeAnalyticsSync:
                                 "job_id": pub_rec.job_id if pub_rec else None,
                             }
                         )
+                    if current_cid:
+                        for q_vid in batch:
+                            if q_vid not in returned_in_batch and q_vid not in playlist_ids:
+                                self._foreign_video_ids.add(q_vid)
             except Exception:
                 pass
         return channel_summary, videos_out
@@ -325,7 +345,12 @@ class YouTubeAnalyticsSync:
                 pass
 
         # 2. Per-video metrics (combine Studio published videos + live channel videos up to 25)
-        all_target_ids: list[str] = list(dict.fromkeys([p.youtube_video_id for p in published] + [v["youtube_video_id"] for v in channel_videos]))[:25]
+        all_target_ids: list[str] = list(
+            dict.fromkeys(
+                [p.youtube_video_id for p in published if p.youtube_video_id not in self._foreign_video_ids]
+                + [v["youtube_video_id"] for v in channel_videos]
+            )
+        )[:25]
         results: list[VideoPerformanceRecord] = []
 
         for vid in all_target_ids:
@@ -442,7 +467,7 @@ class YouTubeAnalyticsSync:
             extra = per_vid_analytics.get(vid, {})
             merged_videos.append({**v, **extra})
         for pub in published:
-            if pub.youtube_video_id not in seen_vids:
+            if pub.youtube_video_id not in seen_vids and pub.youtube_video_id not in self._foreign_video_ids:
                 extra = per_vid_analytics.get(pub.youtube_video_id, {})
                 merged_videos.append(
                     {

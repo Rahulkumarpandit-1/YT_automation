@@ -689,4 +689,103 @@ def test_multi_cycle_crud_headless_due_cycles_bg_installer_and_critic_upload_gat
     assert not vbs.exists()
 
 
+def test_channel_switch_clears_stale_snapshot_and_isolates_foreign_uploads(monkeypatch, tmp_path: Path) -> None:
+    settings = Settings(db_path=tmp_path / "switch.db", cache_dir=tmp_path / ".c", output_dir=tmp_path / "out")
+    settings.youtube_token_file.parent.mkdir(parents=True, exist_ok=True)
+    settings.youtube_token_file.write_text('{"token":"fake"}', encoding="utf-8")
+
+    js = JobStore(settings.db_path)
+    ps = PublishStore(settings.db_path)
+    js.create_job("old_j", "Old Channel Vid", settings.output_dir / "old_j")
+    ps.save_published_video(
+        PublishedVideoRecord(youtube_video_id="vid_old_ch", job_id="old_j", title="Old Channel Vid", privacy_status=PublishStatus.PUBLIC)
+    )
+    js.set_preference(
+        YouTubeAnalyticsSync.SNAPSHOT_KEY,
+        json.dumps({"channel_summary": {"channel_id": "UC_OLD", "title": "OldChan"}, "videos": [{"youtube_video_id": "vid_old_ch", "views": 9999}]}),
+    )
+
+    class _FakeNewChanYT:
+        def channels(self):
+            class _C:
+                def list(self, **kwargs):
+                    return _FakeExec({
+                        "items": [{
+                            "id": "UC_NEW",
+                            "snippet": {"title": "NewChan"},
+                            "statistics": {"subscriberCount": "25", "viewCount": "6455", "videoCount": "7"},
+                            "contentDetails": {"relatedPlaylists": {"uploads": "UU_NEW"}},
+                        }]
+                    })
+            return _C()
+
+        def playlistItems(self):
+            class _P:
+                def list(self, **kwargs):
+                    return _FakeExec({"items": [{"contentDetails": {"videoId": "vid_new_ch"}}]})
+            return _P()
+
+        def videos(self):
+            class _V:
+                def list(self, **kwargs):
+                    return _FakeExec({
+                        "items": [
+                            {
+                                "id": "vid_old_ch",
+                                "snippet": {"channelId": "UC_OLD", "title": "Old Channel Vid", "publishedAt": "2026-12-01T10:00:00Z"},
+                                "statistics": {"viewCount": "9999"},
+                                "contentDetails": {"duration": "PT25S"},
+                                "status": {"privacyStatus": "public"},
+                            },
+                            {
+                                "id": "vid_new_ch",
+                                "snippet": {"channelId": "UC_NEW", "title": "New Channel Short", "publishedAt": "2026-12-03T10:00:00Z"},
+                                "statistics": {"viewCount": "350"},
+                                "contentDetails": {"duration": "PT22S"},
+                                "status": {"privacyStatus": "public"},
+                            },
+                        ]
+                    })
+            return _V()
+
+    class _FakeAnalytics:
+        def reports(self):
+            class _R:
+                def query(self, **kwargs):
+                    return _FakeExec({"rows": []})
+            return _R()
+
+    sync = YouTubeAnalyticsSync(
+        settings,
+        analytics_service=_FakeAnalytics(),
+        reporting_service=_FakeReportingService(),
+        youtube_service=_FakeNewChanYT(),
+    )
+    res = sync.sync_full()
+    snap = res["snapshot"]
+    assert snap["channel_summary"]["channel_id"] == "UC_NEW"
+    assert [v["youtube_video_id"] for v in snap["videos"]] == ["vid_new_ch"]
+
+    js.set_preference(
+        YouTubeAnalyticsSync.SNAPSHOT_KEY,
+        json.dumps({"channel_summary": {"channel_id": "UC_OLD", "title": "OldChan"}, "videos": [{"youtube_video_id": "vid_old_ch"}]}),
+    )
+    monkeypatch.setattr(
+        "creatoros.web.get_connected_channel_info",
+        lambda _cfg: {"channel_id": "UC_NEW", "title": "NewChan", "subscriber_count": 25},
+    )
+    monkeypatch.setattr(
+        "creatoros.web.YouTubeAnalyticsSync.sync_full",
+        lambda self: {"records": [], "snapshot": snap},
+    )
+    client = TestClient(create_app(settings))
+    pub = client.get("/api/publish").json()
+    assert pub["analytics"]["channel_summary"]["channel_id"] == "UC_NEW"
+    assert pub["published"] == []
+
+    assert client.post("/api/youtube/disconnect").status_code == 200
+    assert YouTubeAnalyticsSync(settings).get_cached_snapshot() == {}
+
+
+
 

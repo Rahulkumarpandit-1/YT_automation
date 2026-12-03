@@ -1069,14 +1069,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def get_publish_and_analytics() -> dict:
         store = PublishStore(cfg.db_path)
         intel = IntelStore(cfg.db_path)
+        syncer = YouTubeAnalyticsSync(cfg)
         oauth = oauth_status(cfg)
         channel = get_connected_channel_info(cfg) if oauth.get("token_present") else None
-        snapshot = YouTubeAnalyticsSync(cfg).get_cached_snapshot()
+        snapshot = syncer.get_cached_snapshot()
+        cur_cid = (channel or {}).get("channel_id")
+        snap_cid = (snapshot.get("channel_summary") or {}).get("channel_id") if snapshot else None
+        if cur_cid and snap_cid and snap_cid != cur_cid:
+            syncer.clear_cached_snapshot()
+            try:
+                snapshot = syncer.sync_full().get("snapshot") or {}
+            except Exception:
+                snapshot = {}
+
+        published_rows = store.list_published_videos(limit=30)
+        perf_rows = store.list_performance(limit=30)
+        if cur_cid and snapshot and (snapshot.get("channel_summary") or {}).get("channel_id") == cur_cid:
+            chan_vids = {v.get("youtube_video_id") for v in (snapshot.get("videos") or [])}
+            published_rows = [p for p in published_rows if p.youtube_video_id in chan_vids]
+            perf_rows = [m for m in perf_rows if m.youtube_video_id in chan_vids]
+
         return {
             "oauth": oauth,
             "channel": channel,
-            "published": [p.model_dump(mode="json") for p in store.list_published_videos(limit=30)],
-            "performance": [m.model_dump(mode="json") for m in store.list_performance(limit=30)],
+            "published": [p.model_dump(mode="json") for p in published_rows],
+            "performance": [m.model_dump(mode="json") for m in perf_rows],
             "analytics": snapshot,
             "patterns_count": len(intel.list_patterns()),
         }
@@ -1106,6 +1123,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/youtube/disconnect")
     def disconnect_yt() -> dict:
         disconnected = disconnect_youtube(cfg)
+        YouTubeAnalyticsSync(cfg).clear_cached_snapshot()
         return {"disconnected": disconnected, "oauth": oauth_status(cfg)}
 
     @app.post("/api/jobs/{job_id}/upload")
