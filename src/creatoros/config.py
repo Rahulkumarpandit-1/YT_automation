@@ -1,0 +1,128 @@
+"""Configuration and binary discovery for CreatorOS."""
+
+from __future__ import annotations
+
+import os
+import shutil
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _discover_binary(explicit: str | None, name: str) -> Path | None:
+    """Locate ffmpeg/ffprobe binary from explicit config, PATH, or local Windows install dirs."""
+    if explicit:
+        p = Path(explicit)
+        if p.is_file():
+            return p
+
+    found = shutil.which(name)
+    if found:
+        return Path(found)
+
+    exe_name = f"{name}.exe" if os.name == "nt" else name
+    local_app = os.environ.get("LOCALAPPDATA")
+    candidates: list[Path] = []
+    if local_app:
+        candidates.extend([
+            Path(local_app) / "Programs" / "ffmpeg",
+            Path(local_app) / "Microsoft" / "WinGet" / "Packages",
+        ])
+
+    for root in candidates:
+        if not root.exists():
+            continue
+        for match in root.rglob(exe_name):
+            if match.is_file():
+                return match
+    return None
+
+
+class Settings(BaseSettings):
+    """Runtime settings loaded from environment variables and `.env`."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # Optional LLM API keys
+    gemini_api_key: str = Field(default="", alias="GEMINI_API_KEY")
+    gemini_model: str = Field(default="gemini-3-flash-preview", alias="GEMINI_MODEL")
+    groq_api_key: str = Field(default="", alias="GROQ_API_KEY")
+    openrouter_api_key: str = Field(default="", alias="OPENROUTER_API_KEY")
+
+    # Optional local Ollama
+    ollama_base_url: str = Field(default="http://localhost:11434", alias="OLLAMA_BASE_URL")
+    ollama_model: str = Field(default="qwen2.5:7b", alias="OLLAMA_MODEL")
+
+    # Optional YouTube Data API v3 key (for Channel Intelligence view/outlier stats)
+    youtube_api_key: str = Field(default="", alias="YOUTUBE_API_KEY")
+    youtube_client_secrets_file: Path = Field(
+        default_factory=lambda: Path.cwd() / ".cache" / "youtube_client_secret.json",
+        alias="YOUTUBE_CLIENT_SECRETS_FILE",
+    )
+    youtube_category_id: str = "28"  # Science & Technology
+
+    # Optional stock video API
+    pexels_api_key: str = Field(default="", alias="PEXELS_API_KEY")
+
+    # Optional explicit ffmpeg/ffprobe paths
+    creatoros_ffmpeg_bin: str = Field(default="", alias="CREATOROS_FFMPEG_BIN")
+    creatoros_ffprobe_bin: str = Field(default="", alias="CREATOROS_FFPROBE_BIN")
+
+    # Paths
+    workspace_dir: Path = Field(default_factory=lambda: Path.cwd())
+    db_path: Path = Field(default_factory=lambda: Path.cwd() / "creatoros.db")
+    cache_dir: Path = Field(default_factory=lambda: Path.cwd() / ".cache")
+    output_dir: Path = Field(default_factory=lambda: Path.cwd() / "output")
+
+    # Voice & audio settings
+    gemini_tts_model: str = Field(default="gemini-3.1-flash-tts-preview", alias="GEMINI_TTS_MODEL")
+    gemini_tts_voice: str = Field(default="Puck", alias="GEMINI_TTS_VOICE")
+    default_language: Literal["hi", "hinglish", "en"] = Field(default="en", alias="CREATOROS_LANGUAGE")
+    kokoro_voice: str = "am_michael"
+    kokoro_speed: float = 1.06
+    target_lufs: float = -14.0
+    ambient_volume_db: float = -18.0
+
+    # Video defaults
+    default_aspect_ratio: Literal["9:16", "16:9"] = "9:16"
+    default_visual_style: Literal["cartoon", "documentary"] = "cartoon"
+    default_fps: int = 30
+    whisper_model_size: str = "base"
+
+    @property
+    def models_dir(self) -> Path:
+        return self.cache_dir / "models"
+
+    @property
+    def sfx_dir(self) -> Path:
+        return self.cache_dir / "sfx"
+
+    @property
+    def youtube_token_file(self) -> Path:
+        return self.cache_dir / "youtube_token.json"
+
+    def resolve_ffmpeg(self) -> Path:
+        path = _discover_binary(self.creatoros_ffmpeg_bin or None, "ffmpeg")
+        if path is None:
+            raise FileNotFoundError(
+                "ffmpeg not found. Install FFmpeg or set CREATOROS_FFMPEG_BIN in .env."
+            )
+        return path
+
+    def resolve_ffprobe(self) -> Path:
+        path = _discover_binary(self.creatoros_ffprobe_bin or None, "ffprobe")
+        if path is None:
+            raise FileNotFoundError(
+                "ffprobe not found. Install FFmpeg or set CREATOROS_FFPROBE_BIN in .env."
+            )
+        return path
+
+    def dimensions(self, aspect_ratio: Literal["9:16", "16:9"] | None = None) -> tuple[int, int]:
+        ratio = aspect_ratio or self.default_aspect_ratio
+        return (1080, 1920) if ratio == "9:16" else (1920, 1080)

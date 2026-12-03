@@ -1,0 +1,405 @@
+"""Idempotent end-to-end Milestone 1 pipeline orchestrator."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+import json
+import re
+import uuid
+from pathlib import Path
+
+from creatoros.aligner import AudioAligner, write_kinetic_ass_subtitles
+from creatoros.cartoon_visuals import CartoonRenderer
+from creatoros.composer import VideoComposer
+from creatoros.config import Settings
+from creatoros.db import IntelStore, JobStore
+from creatoros.llm import build_custom_script_storyboard, classify_story_mode, generate_grounded_script, rewrite_existing_script
+from creatoros.models import (
+    AlignedBeat,
+    AspectRatio,
+    JobRecord,
+    JobStatus,
+    Language,
+    QAReport,
+    ResearchDossier,
+    SourceFact,
+    StoryMode,
+    VideoScript,
+    VisualStyle,
+)
+from creatoros.qa import QualityAssurance, evaluate_rendered_keyframes, evaluate_script_and_animation
+from creatoros.researcher import TopicResearcher
+from creatoros.tts import ExpressiveVoiceEngine, KokoroVoiceEngine
+from creatoros.visuals import VisualRenderer
+
+
+def _slugify(text: str) -> str:
+    slug = re.sub(r"[^a-zA-Z0-9]+", "-", text.strip().lower()).strip("-")
+    return slug[:40] or "video"
+
+
+class VideoFactoryPipeline:
+    """Runs and resumes the single-command CreatorOS video generation pipeline."""
+
+    def __init__(self, settings: Settings | None = None) -> None:
+        self.settings = settings or Settings()
+        self.store = JobStore(self.settings.db_path)
+        self.intel_store = IntelStore(self.settings.db_path)
+
+    def run(
+        self,
+        topic: str,
+        *,
+        aspect_ratio: AspectRatio = AspectRatio.SHORTS,
+        visual_style: VisualStyle | None = None,
+        story_mode: StoryMode = StoryMode.AUTO,
+        language: Language | str | None = None,
+        voice: str | None = None,
+        custom_script: str | None = None,
+        preserve_exact_script: bool = True,
+        use_llm_director: bool = True,
+        job_id: str | None = None,
+        allow_template_fallback: bool = True,
+        progress_cb: Callable[[str, int, str], None] | None = None,
+    ) -> tuple[JobRecord, VideoScript, QAReport]:
+        def _emit(stage: str, pct: int, detail: str) -> None:
+            if progress_cb is not None:
+                try:
+                    progress_cb(stage, max(0, min(100, int(pct))), detail)
+                except Exception:
+                    pass
+        if job_id:
+            job = self.store.get_job(job_id)
+            if job is None:
+                raise KeyError(f"Job not found: {job_id}")
+        else:
+            effective_topic_name = topic.strip() or (custom_script.strip().splitlines()[0][:60] if custom_script else "story")
+            new_id = f"{_slugify(effective_topic_name)}-{uuid.uuid4().hex[:6]}"
+            work_dir = self.settings.output_dir / new_id
+            work_dir.mkdir(parents=True, exist_ok=True)
+            job = self.store.create_job(new_id, effective_topic_name, work_dir, aspect_ratio=aspect_ratio)
+
+        effective_style = visual_style or (
+            VisualStyle.CARTOON if job.aspect_ratio == AspectRatio.SHORTS else VisualStyle.DOCUMENTARY
+        )
+        has_custom_script = bool(custom_script and custom_script.strip())
+        use_exact_custom_lines = has_custom_script and preserve_exact_script
+        work_dir = Path(job.work_dir)
+        meta_path = work_dir / "job_meta.json"
+        saved_meta: dict = {}
+        if meta_path.exists():
+            try:
+                saved_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            except Exception:
+                saved_meta = {}
+
+        if use_exact_custom_lines or (story_mode == StoryMode.CUSTOM and has_custom_script and preserve_exact_script):
+            effective_story_mode = "custom"
+        elif story_mode in (StoryMode.WHATIF, StoryMode.TWIST_STORY, StoryMode.COMEDY_SKIT, StoryMode.HORROR, StoryMode.MYSTERY, StoryMode.MOVIE_SERIES):
+            effective_story_mode = story_mode.value
+        elif story_mode == StoryMode.CUSTOM and has_custom_script:
+            effective_story_mode = "twist_story"
+        elif story_mode == StoryMode.TRUE_STORY:
+            effective_story_mode = "true_story"
+        elif saved_meta.get("story_mode") and saved_meta["story_mode"] != "auto":
+            effective_story_mode = str(saved_meta["story_mode"])
+        else:
+            effective_story_mode = classify_story_mode(job.topic, "auto", has_custom_script=has_custom_script)
+        effective_lang = (
+            language.value if isinstance(language, Language) else (language or saved_meta.get("language") or self.settings.default_language)
+        ).strip().lower()
+        effective_voice = voice or saved_meta.get("voice") or "Puck"
+
+        dossier_path = work_dir / "dossier.json"
+        script_path = work_dir / "script.json"
+        aligned_path = work_dir / "aligned_beats.json"
+        narration_wav = work_dir / "audio" / "narration.wav"
+        ass_path = work_dir / "subtitles.ass"
+        final_mp4 = work_dir / "final_video.mp4"
+        qa_path = work_dir / "qa_report.json"
+
+        try:
+            # Stage 1: Research & Media Download (fast text lookup for movie_series; instant for original fiction)
+            if not dossier_path.exists():
+                _emit("research", 8, f"Preparing premise & context ({effective_story_mode})...")
+                if effective_story_mode == "movie_series":
+                    try:
+                        researcher = TopicResearcher(pexels_api_key="")
+                        dossier = researcher.research(job.topic)
+                    except Exception:
+                        dossier = ResearchDossier(
+                            topic=job.topic,
+                            canonical_title=job.topic,
+                            summary=f"Movie/series story breakdown: {job.topic}",
+                            facts=[SourceFact(fact_id="premise", source_name="Story", source_url="", claim=job.topic)],
+                            media_candidates=[],
+                        )
+                elif effective_story_mode != "true_story":
+                    premise_text = job.topic if not (has_custom_script and not preserve_exact_script) else f"{job.topic}\nUSER STORY DIRECTION: {custom_script.strip()}"
+                    dossier = ResearchDossier(
+                        topic=job.topic,
+                        canonical_title=job.topic,
+                        summary=f"Creative story direction: {premise_text}",
+                        facts=[
+                            SourceFact(
+                                fact_id="premise",
+                                source_name="User Direction" if has_custom_script else "Original Story",
+                                source_url="",
+                                claim=premise_text,
+                            )
+                        ],
+                        media_candidates=[],
+                    )
+                else:
+                    researcher = TopicResearcher(pexels_api_key=self.settings.pexels_api_key)
+                    dossier = researcher.research(job.topic)
+                    researcher.download_media(dossier.media_candidates, work_dir / "media", max_assets=6)
+                dossier_path.write_text(dossier.model_dump_json(indent=2), encoding="utf-8")
+                job = self.store.update_status(job.job_id, JobStatus.RESEARCHED)
+            else:
+                dossier = ResearchDossier.model_validate_json(dossier_path.read_text(encoding="utf-8"))
+
+            # Stage 2: Custom Exact Script Director OR Story/Direction Generator
+            if not script_path.exists():
+                _emit("script", 18, "Writing 3D storyboard scenes, cast & actions...")
+                if use_exact_custom_lines:
+                    script = build_custom_script_storyboard(
+                        custom_script or "",
+                        job.topic,
+                        self.settings,
+                        language=effective_lang,
+                        preserve_exact_words=preserve_exact_script,
+                        use_llm_director=use_llm_director,
+                    )
+                else:
+                    patterns = self.intel_store.list_patterns(limit=4)
+                    guidance = [f"{p.title}: {p.guidance}" for p in patterns]
+                    script = generate_grounded_script(
+                        dossier,
+                        self.settings,
+                        aspect_ratio=job.aspect_ratio,
+                        allow_template_fallback=allow_template_fallback,
+                        playbook_guidance=guidance or None,
+                        visual_style=effective_style.value,
+                        story_mode=effective_story_mode,
+                        language=effective_lang,
+                    )
+                script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
+                job = self.store.update_status(job.job_id, JobStatus.SCRIPTED)
+            else:
+                script = VideoScript.model_validate_json(script_path.read_text(encoding="utf-8"))
+
+            audience_path = work_dir / "audience_report.json"
+            if not audience_path.exists():
+                critique = evaluate_script_and_animation(
+                    script,
+                    niche=job.topic,
+                    story_mode=effective_story_mode,
+                    language=effective_lang,
+                    use_llm=False,
+                )
+                if (
+                    not critique.passed
+                    and not use_exact_custom_lines
+                    and (self.settings.gemini_api_key or self.settings.groq_api_key or self.settings.openrouter_api_key)
+                ):
+                    _emit("script", 22, f"Audience critic ({critique.overall_score}/100) auto-polishing weak hook/animation...")
+                    try:
+                        fix_prompt = "Fix every issue to maximize audience retention and animation variety: " + "; ".join(
+                            (critique.issues + critique.suggested_fixes)[:4]
+                        )
+                        script = rewrite_existing_script(script, fix_prompt, self.settings, language=effective_lang)
+                        script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
+                        critique = evaluate_script_and_animation(
+                            script,
+                            niche=job.topic,
+                            story_mode=effective_story_mode,
+                            language=effective_lang,
+                            use_llm=False,
+                        )
+                    except Exception:
+                        pass
+                audience_path.write_text(critique.model_dump_json(indent=2), encoding="utf-8")
+
+            width, height = self.settings.dimensions(job.aspect_ratio.value)
+
+            # Stage 3: Voiceover + Word Alignment + Subtitles + Visual Clips
+            if not aligned_path.exists() or not narration_wav.exists():
+                aligner = AudioAligner(self.settings.whisper_model_size)
+                if effective_style == VisualStyle.CARTOON and job.aspect_ratio == AspectRatio.SHORTS:
+                    _emit("tts", 28, f"Generating expressive {effective_lang.upper()} narration audio...")
+                    narration_wav, used_voice_engine = ExpressiveVoiceEngine(self.settings).synthesize_continuous(
+                        script,
+                        work_dir / "audio",
+                        language=effective_lang,
+                        voice=effective_voice,
+                        story_mode=effective_story_mode,
+                    )
+                    if meta_path.exists():
+                        try:
+                            meta_obj = json.loads(meta_path.read_text(encoding="utf-8"))
+                            meta_obj["voice_engine"] = used_voice_engine
+                            meta_path.write_text(json.dumps(meta_obj), encoding="utf-8")
+                        except Exception:
+                            pass
+                    _emit("align", 38, f"Synchronizing word timestamps ({used_voice_engine})...")
+                    aligned_beats = aligner.align_continuous_narration(
+                        script.beats,
+                        narration_wav,
+                        language=effective_lang,
+                    )
+                    write_kinetic_ass_subtitles(
+                        aligned_beats,
+                        ass_path,
+                        width=width,
+                        height=height,
+                        aspect_ratio=job.aspect_ratio,
+                        words_per_chunk=2,
+                    )
+                    _emit("render_3d", 44, f"Starting 3D character & world engine ({len(aligned_beats)} scenes)...")
+                    cartoon_renderer = CartoonRenderer(self.settings)
+                    aligned_beats = cartoon_renderer.render_beats(
+                        script,
+                        aligned_beats,
+                        narration_wav,
+                        work_dir / "visuals",
+                        aspect_ratio=job.aspect_ratio,
+                        progress_cb=lambda done, tot, msg: _emit(
+                            "render_3d",
+                            44 + int(round(40.0 * done / max(1, tot))),
+                            msg,
+                        ),
+                    )
+                    # Visual Frame Self-Critic & Targeted Auto Camera Heal
+                    vis_crit = evaluate_rendered_keyframes(
+                        script,
+                        work_dir / "visuals",
+                        settings=self.settings,
+                        use_vision=bool(self.settings.gemini_api_key),
+                    )
+                    valid_rec_cams = {"wide_shot", "close_up", "dramatic_zoom", "prop_zoom", "orbit_pan"}
+                    repair_targets: list[AlignedBeat] = []
+                    if vis_crit["flagged_beats"] and (vis_crit["overall_visual_score"] < 72 or not vis_crit["passed"]):
+                        ab_by_id = {ab.beat_id: ab for ab in aligned_beats}
+                        sb_by_id = {sb.beat_id: sb for sb in script.beats}
+                        for fb in vis_crit["flagged_beats"][:2]:
+                            bid = fb.get("beat_id")
+                            rec_cam = fb.get("recommended_camera")
+                            if bid in sb_by_id and bid in ab_by_id and rec_cam in valid_rec_cams and sb_by_id[bid].camera != rec_cam:
+                                sb_by_id[bid].camera = rec_cam
+                                repair_targets.append(ab_by_id[bid])
+                    if repair_targets:
+                        _emit("render_3d", 85, f"Visual self-critic refining camera on {len(repair_targets)} scene(s)...")
+                        repaired = cartoon_renderer.render_beats(
+                            script,
+                            repair_targets,
+                            narration_wav,
+                            work_dir / "visuals",
+                            aspect_ratio=job.aspect_ratio,
+                        )
+                        rep_map = {r.beat_id: r for r in repaired}
+                        aligned_beats = [rep_map.get(ab.beat_id, ab) for ab in aligned_beats]
+                        script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
+                        vis_crit = evaluate_rendered_keyframes(
+                            script,
+                            work_dir / "visuals",
+                            settings=self.settings,
+                            use_vision=False,
+                        )
+                    (work_dir / "visual_critique.json").write_text(json.dumps(vis_crit, indent=2), encoding="utf-8")
+                else:
+                    _emit("tts", 28, "Synthesizing documentary voiceover audio...")
+                    tts = KokoroVoiceEngine(self.settings)
+                    aligned_beats, narration_wav = tts.synthesize_script(script, work_dir / "audio")
+                    _emit("align", 38, "Aligning subtitles...")
+                    aligned_beats = aligner.align_script_beats(script.beats, aligned_beats)
+                    write_kinetic_ass_subtitles(
+                        aligned_beats,
+                        ass_path,
+                        width=width,
+                        height=height,
+                        aspect_ratio=job.aspect_ratio,
+                    )
+                    _emit("render_3d", 46, f"Rendering visual clips ({len(aligned_beats)} scenes)...")
+                    renderer = VisualRenderer(self.settings)
+                    aligned_beats = renderer.render_beats(
+                        script,
+                        aligned_beats,
+                        dossier.media_candidates,
+                        work_dir / "visuals",
+                        aspect_ratio=job.aspect_ratio,
+                    )
+                aligned_path.write_text(
+                    json.dumps([ab.model_dump() for ab in aligned_beats], indent=2),
+                    encoding="utf-8",
+                )
+                job = self.store.update_status(job.job_id, JobStatus.ASSETS_READY)
+            else:
+                raw_beats = json.loads(aligned_path.read_text(encoding="utf-8"))
+                aligned_beats = [AlignedBeat.model_validate(item) for item in raw_beats]
+                if not ass_path.exists():
+                    write_kinetic_ass_subtitles(
+                        aligned_beats,
+                        ass_path,
+                        width=width,
+                        height=height,
+                        aspect_ratio=job.aspect_ratio,
+                    )
+
+            # Stage 4: FFmpeg Video & Audio Composition + Thumbnail
+            thumb_png = work_dir / "thumbnail.png"
+            if not final_mp4.exists():
+                _emit("compose", 88, "Mixing narration, SFX, ambient music & burning captions...")
+                composer = VideoComposer(self.settings)
+                composer.compose(
+                    script=script,
+                    aligned_beats=aligned_beats,
+                    narration_wav=narration_wav,
+                    ass_path=ass_path,
+                    out_video_path=final_mp4,
+                    work_dir=work_dir,
+                )
+                if not thumb_png.exists():
+                    _emit("compose", 93, "Rendering high-contrast thumbnail...")
+                    if effective_style == VisualStyle.CARTOON and job.aspect_ratio == AspectRatio.SHORTS:
+                        CartoonRenderer(self.settings).render_cartoon_thumbnail(script, thumb_png)
+                    else:
+                        composer.render_thumbnail(
+                            script=script,
+                            media_candidates=dossier.media_candidates,
+                            out_path=thumb_png,
+                            aspect_ratio=job.aspect_ratio,
+                        )
+                job = self.store.update_status(
+                    job.job_id,
+                    JobStatus.RENDERED,
+                    output_video_path=str(final_mp4),
+                )
+
+            # Stage 5: Automated QA Gate
+            _emit("qa", 96, "Running loudness, resolution & subtitle QA checks...")
+            qa = QualityAssurance(self.settings).evaluate(
+                video_path=final_mp4,
+                ass_path=ass_path,
+                script=script,
+                dossier=dossier,
+                aspect_ratio=job.aspect_ratio,
+            )
+            qa_path.write_text(qa.model_dump_json(indent=2), encoding="utf-8")
+            final_status = JobStatus.QA_PASSED if qa.passed else JobStatus.QA_FAILED
+            _emit("done", 100, "Video ready!" if qa.passed else "Finished with QA warnings")
+            job = self.store.update_status(
+                job.job_id,
+                final_status,
+                output_video_path=str(final_mp4),
+                error_message=None if qa.passed else "One or more QA checks failed.",
+            )
+            return job, script, qa
+        except Exception as exc:
+            self.store.update_status(
+                job.job_id,
+                JobStatus.FAILED,
+                error_message=str(exc),
+                increment_retry=True,
+            )
+            raise

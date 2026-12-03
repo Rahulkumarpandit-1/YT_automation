@@ -1,0 +1,268 @@
+"""Unit tests for QualityAssurance evaluation and VideoFactoryPipeline resume logic."""
+
+import json
+import subprocess
+from pathlib import Path
+
+from creatoros.config import Settings
+from creatoros.models import (
+    AspectRatio,
+    JobStatus,
+    QACheck,
+    QAReport,
+    ResearchDossier,
+    SFXType,
+    SceneType,
+    SourceFact,
+    StoryboardBeat,
+    VideoScript,
+)
+from creatoros.pipeline import VideoFactoryPipeline
+from creatoros.qa import QualityAssurance
+
+
+def _sample_dossier() -> ResearchDossier:
+    return ResearchDossier(
+        topic="Test Topic",
+        canonical_title="Test Topic",
+        summary="Summary",
+        facts=[SourceFact(fact_id="f1", source_name="Wiki", source_url="https://example.com", claim="Fact 1")],
+    )
+
+
+def _sample_script(cited: bool = True) -> VideoScript:
+    fids = ["f1"] if cited else []
+    return VideoScript(
+        topic="Test Topic",
+        title_candidates=["Test Title"],
+        description="Desc",
+        hook_summary="Hook",
+        beats=[
+            StoryboardBeat(beat_id="b1", narration="One two three.", scene_type=SceneType.HOOK_CARD, source_fact_ids=fids, sfx=SFXType.IMPACT),
+            StoryboardBeat(beat_id="b2", narration="Four five six.", scene_type=SceneType.STAT_CALLOUT, source_fact_ids=fids, sfx=SFXType.POP),
+            StoryboardBeat(beat_id="b3", narration="Seven eight nine.", scene_type=SceneType.OUTRO_LOOP, source_fact_ids=fids, sfx=SFXType.WHOOSH),
+        ],
+    )
+
+
+def test_qa_evaluates_probe_loudness_silence_and_citations(monkeypatch, tmp_path: Path) -> None:
+    ffmpeg = tmp_path / "ffmpeg.exe"
+    ffprobe = tmp_path / "ffprobe.exe"
+    ffmpeg.write_bytes(b"")
+    ffprobe.write_bytes(b"")
+    settings = Settings(
+        CREATOROS_FFMPEG_BIN=str(ffmpeg),
+        CREATOROS_FFPROBE_BIN=str(ffprobe),
+    )
+
+    video = tmp_path / "out.mp4"
+    video.write_bytes(b"123")
+    ass_path = tmp_path / "subs.ass"
+    ass_path.write_text("Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,Hi\n" * 5, encoding="utf-8")
+
+    def fake_run(cmd, **kwargs):
+        cmd_str = " ".join(cmd)
+        if str(ffprobe) in cmd[0]:
+            payload = {
+                "streams": [{"codec_type": "video", "width": 1080, "height": 1920}, {"codec_type": "audio"}],
+                "format": {"duration": "38.5"},
+            }
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
+        if "loudnorm=" in cmd_str:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr='{"input_i": "-14.1", "input_tp": "-1.6"}')
+        if "blackdetect=" in cmd_str or "silencedetect=" in cmd_str:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    qa = QualityAssurance(settings)
+    dossier = _sample_dossier()
+
+    ok_report = qa.evaluate(
+        video_path=video,
+        ass_path=ass_path,
+        script=_sample_script(cited=True),
+        dossier=dossier,
+        aspect_ratio=AspectRatio.SHORTS,
+    )
+    assert ok_report.passed is True
+    assert ok_report.width == 1080
+    assert ok_report.height == 1920
+    assert ok_report.integrated_lufs == -14.1
+
+    bad_report = qa.evaluate(
+        video_path=video,
+        ass_path=ass_path,
+        script=_sample_script(cited=False),
+        dossier=dossier,
+        aspect_ratio=AspectRatio.SHORTS,
+    )
+    assert bad_report.passed is False
+    assert [c.name for c in bad_report.checks if not c.passed] == ["citations_grounded"]
+
+
+def test_pipeline_resumes_from_cached_stage_files(monkeypatch, tmp_path: Path) -> None:
+    ffmpeg = tmp_path / "ffmpeg.exe"
+    ffprobe = tmp_path / "ffprobe.exe"
+    ffmpeg.write_bytes(b"")
+    ffprobe.write_bytes(b"")
+    settings = Settings(
+        workspace_dir=tmp_path,
+        db_path=tmp_path / "creatoros.db",
+        cache_dir=tmp_path / ".cache",
+        output_dir=tmp_path / "output",
+        CREATOROS_FFMPEG_BIN=str(ffmpeg),
+        CREATOROS_FFPROBE_BIN=str(ffprobe),
+    )
+
+    pipeline = VideoFactoryPipeline(settings)
+    job_dir = settings.output_dir / "cached-job"
+    (job_dir / "audio").mkdir(parents=True)
+    (job_dir / "visuals").mkdir(parents=True)
+    pipeline.store.create_job("cached-job", "Apollo 13", job_dir, AspectRatio.SHORTS)
+
+    dossier = _sample_dossier()
+    script = _sample_script(cited=True)
+    (job_dir / "dossier.json").write_text(dossier.model_dump_json(), encoding="utf-8")
+    (job_dir / "script.json").write_text(script.model_dump_json(), encoding="utf-8")
+    (job_dir / "audio" / "narration.wav").write_bytes(b"wav")
+    (job_dir / "subtitles.ass").write_text("Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,Hi\n" * 4, encoding="utf-8")
+    clip = job_dir / "visuals" / "b1.mp4"
+    clip.write_bytes(b"mp4")
+    (job_dir / "aligned_beats.json").write_text(
+        json.dumps([
+            {"beat_id": "b1", "start_sec": 0.0, "end_sec": 5.0, "duration_sec": 5.0, "audio_path": "a.wav", "visual_path": str(clip), "sfx": "impact", "words": []},
+            {"beat_id": "b2", "start_sec": 5.0, "end_sec": 10.0, "duration_sec": 5.0, "audio_path": "b.wav", "visual_path": str(clip), "sfx": "pop", "words": []},
+            {"beat_id": "b3", "start_sec": 10.0, "end_sec": 15.0, "duration_sec": 5.0, "audio_path": "c.wav", "visual_path": str(clip), "sfx": "whoosh", "words": []},
+        ]),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr("creatoros.pipeline.TopicResearcher.research", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not re-research")))
+    monkeypatch.setattr("creatoros.pipeline.KokoroVoiceEngine.synthesize_script", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not re-tts")))
+
+    def fake_compose(self, *, out_video_path: Path, **kwargs):
+        out_video_path.write_bytes(b"fake-final-mp4")
+        return out_video_path
+
+    def fake_thumb(self, *, out_path: Path, **kwargs):
+        out_path.write_bytes(b"fake-thumb")
+        return out_path
+
+    def fake_eval(self, *, video_path: Path, **kwargs):
+        return QAReport(
+            passed=True,
+            video_path=str(video_path),
+            duration_sec=15.0,
+            width=1080,
+            height=1920,
+            checks=[QACheck(name="resolution_match", passed=True, detail="ok")],
+        )
+
+    monkeypatch.setattr("creatoros.pipeline.VideoComposer.compose", fake_compose)
+    monkeypatch.setattr("creatoros.pipeline.VideoComposer.render_thumbnail", fake_thumb)
+    monkeypatch.setattr("creatoros.pipeline.QualityAssurance.evaluate", fake_eval)
+
+    job, _, qa = pipeline.run("", job_id="cached-job")
+    assert job.status == JobStatus.QA_PASSED
+    assert qa.passed is True
+
+
+def test_audience_critique_scores_hook_flow_animation_and_flags_repeats() -> None:
+    from creatoros.models import ActionCue, CharacterSpec
+    from creatoros.qa import evaluate_script_and_animation
+
+    bad_script = VideoScript(
+        topic="Office Detector",
+        title_candidates=["Office Detector"],
+        description="Desc",
+        hook_summary="Hook",
+        beats=[
+            StoryboardBeat(beat_id="b1", narration="In today's video we look at a strict boss installing a lie detector in the office meeting room.", scene_type=SceneType.HOOK_CARD, camera="two_shot", action="talk"),
+            StoryboardBeat(beat_id="b2", narration="A strict boss installs an AI lie detector in the meeting room.", scene_type=SceneType.TIMELINE_CARD, camera="two_shot", action="talk"),
+            StoryboardBeat(beat_id="b3", narration="A strict boss installs an AI lie detector in the meeting room.", scene_type=SceneType.OUTRO_LOOP, camera="two_shot", action="talk"),
+        ],
+    )
+    bad_rep = evaluate_script_and_animation(bad_script, use_llm=False)
+    assert bad_rep.passed is False
+    assert bad_rep.verdict == "NEEDS_IMPROVEMENT"
+    assert any("repeated" in x.lower() for x in bad_rep.issues)
+
+    cast = [CharacterSpec(name="Sam", shirt_style="hoodie"), CharacterSpec(name="Boss", shirt_style="suit")]
+    good_script = VideoScript(
+        topic="Office Detector",
+        title_candidates=["Boss Lie Detector Disaster"],
+        description="Comedy skit",
+        hook_summary="Hook",
+        beats=[
+            StoryboardBeat(beat_id="b1", narration="My boss brought an AI lie detector to April Fools Day!", scene_type=SceneType.HOOK_CARD, camera="establishing_crane", action="walk", mood="excited", story_objects=["lie_detector"], prop="coffee", cast=cast, cues=[ActionCue(trigger_phrase="lie detector", actor=0, action="panic")]),
+            StoryboardBeat(beat_id="b2", narration="Everyone froze the second that red needle twitched.", scene_type=SceneType.TIMELINE_CARD, camera="close_up", action="sweat", mood="worried", story_objects=["lie_detector"], cast=cast, cues=[ActionCue(trigger_phrase="froze", actor=1, action="point")]),
+            StoryboardBeat(beat_id="b3", narration="So I panicked and blamed the office coffee machine!", scene_type=SceneType.STAT_CALLOUT, camera="over_shoulder", action="point", mood="shocked", speak_mode="dialogue", story_objects=["coffee_machine"], prop="coffee", cast=cast),
+            StoryboardBeat(beat_id="b4", narration="Wait—why is your smartwatch beeping, asked my boss!", scene_type=SceneType.TIMELINE_CARD, camera="reaction_cut", action="recoil", mood="wide_eyed", speak_mode="dialogue", cast=cast),
+            StoryboardBeat(beat_id="b5", narration="Turns out my loud prank app just snitched on me.", scene_type=SceneType.OUTRO_LOOP, camera="dramatic_zoom", action="facepalm", mood="embarrassed", cast=cast),
+        ],
+    )
+    good_rep = evaluate_script_and_animation(good_script, use_llm=False)
+    assert good_rep.passed is True
+    assert good_rep.verdict in ("PASSABLE", "AUDIENCE_HIT")
+    assert good_rep.overall_score >= 78
+    assert good_rep.animation_score >= 80
+
+
+def test_visual_keyframe_critic_detects_dark_flat_and_vision_fixes(tmp_path: Path) -> None:
+    import httpx
+    import respx
+    from PIL import Image, ImageDraw
+    from creatoros.qa import evaluate_rendered_keyframes
+
+    visuals = tmp_path / "visuals"
+    visuals.mkdir()
+
+    # b1: crisp, high-contrast scene keyframe
+    good_img = Image.new("RGB", (180, 320), (35, 95, 190))
+    draw = ImageDraw.Draw(good_img)
+    draw.rectangle([20, 80, 160, 260], fill=(245, 195, 65))
+    draw.ellipse([55, 40, 125, 120], fill=(248, 224, 190))
+    good_img.save(visuals / "b1_keyframe.jpg", format="JPEG")
+
+    # b2: broken pitch-dark flat frame (needs flagging & camera recommendation)
+    dark_img = Image.new("RGB", (180, 320), (4, 5, 7))
+    dark_img.save(visuals / "b2_keyframe.jpg", format="JPEG")
+
+    sc = _sample_script(cited=True)
+    det = evaluate_rendered_keyframes(sc, visuals, use_vision=False)
+    assert det["passed"] is False
+    assert any(fb["beat_id"] == "b2" and fb["recommended_camera"] in ("wide_shot", "prop_zoom") for fb in det["flagged_beats"])
+
+    # Also test multimodal Gemini Vision parsing on a good keyframe batch
+    dark_img_fixed = good_img.copy()
+    dark_img_fixed.save(visuals / "b2_keyframe.jpg", format="JPEG")
+    settings = Settings(GEMINI_API_KEY="test-key", GEMINI_MODEL="gemini-2.5-flash")
+    vision_payload = {
+        "candidates": [
+            {
+                "content": {
+                    "parts": [
+                        {
+                            "text": json.dumps({
+                                "visual_score": 86,
+                                "critique": "Bright readable character and candy prop; slightly widen b2.",
+                                "flagged_beats": [{"beat_id": "b2", "issue": "Widen framing to show desk", "recommended_camera": "wide_shot"}],
+                            })
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+    with respx.mock(assert_all_called=True) as mock_http:
+        mock_http.post("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent").mock(
+            return_value=httpx.Response(200, json=vision_payload)
+        )
+        vis = evaluate_rendered_keyframes(sc, visuals, settings=settings, use_vision=True)
+    assert vis["vision_used"] is True
+    assert vis["passed"] is True
+    assert vis["overall_visual_score"] >= 80
+    assert any(fb["beat_id"] == "b2" and fb["recommended_camera"] == "wide_shot" for fb in vis["flagged_beats"])
+
+

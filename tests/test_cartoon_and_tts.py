@@ -1,0 +1,1105 @@
+"""Tests for 30fps Cartoon Puppet Animation Engine, Expressive Gemini TTS, and continuous alignment."""
+
+import base64
+from pathlib import Path
+
+import httpx
+import numpy as np
+import respx
+import soundfile as sf
+
+from creatoros.aligner import AudioAligner, resolve_beat_cues
+from creatoros.cartoon_visuals import CARTOON_STAGE_HTML, compute_frame_rms
+from creatoros.config import Settings
+from creatoros.llm import _sanitize_storyboard_payload
+from creatoros.models import (
+    ActionCue,
+    CharacterSpec,
+    SFXType,
+    SceneType,
+    StoryboardBeat,
+    VideoScript,
+    WordTimestamp,
+)
+from creatoros.sfx import ensure_sfx_pack
+from creatoros.tts import ExpressiveVoiceEngine, resolve_story_voice
+
+
+def test_caper_music_and_cartoon_sfx_pack(tmp_path: Path) -> None:
+    paths = ensure_sfx_pack(tmp_path / "sfx")
+    assert paths[SFXType.BOING].exists()
+    assert paths[SFXType.DING].exists()
+    assert paths[SFXType.CASH].exists()
+    assert (tmp_path / "sfx" / "ambient_pad.wav").stat().st_size > 100_000
+
+
+def test_compute_frame_rms_and_continuous_alignment(tmp_path: Path) -> None:
+    sr = 24000
+    t = np.linspace(0, 2.0, sr * 2, endpoint=False)
+    wave = np.concatenate([0.5 * np.sin(2 * np.pi * 220 * t[:sr]), np.zeros(sr, dtype=np.float32)]).astype(np.float32)
+    wav = tmp_path / "narration.wav"
+    sf.write(str(wav), wave, sr, subtype="PCM_16")
+
+    rms = compute_frame_rms(wav, fps=30, total_duration=2.0)
+    assert len(rms) == 60
+    assert max(rms[:25]) > 0.7
+    assert max(rms[35:]) < 0.01
+
+    beats = [
+        StoryboardBeat(beat_id="b1", narration="A man sold the Eiffel Tower.", scene_type=SceneType.HOOK_CARD),
+        StoryboardBeat(beat_id="b2", narration="Then he sold it again.", scene_type=SceneType.OUTRO_LOOP),
+    ]
+    aligned = AudioAligner().align_continuous_narration(beats, wav, use_whisper=False)
+    assert len(aligned) == 2
+    assert aligned[0].start_sec == 0.0
+    assert aligned[-1].end_sec == 2.0
+    assert len(aligned[0].words) + len(aligned[1].words) == 11
+
+
+@respx.mock
+def test_expressive_gemini_tts_writes_wav(tmp_path: Path) -> None:
+    pcm = (np.sin(2 * np.pi * 440 * np.linspace(0, 0.5, 12000)) * 16000).astype(np.int16).tobytes()
+    b64 = base64.b64encode(pcm).decode("ascii")
+    respx.post(url__startswith="https://generativelanguage.googleapis.com/").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [{"inlineData": {"mimeType": "audio/L16;codec=pcm;rate=24000", "data": b64}}]
+                        }
+                    }
+                ]
+            },
+        )
+    )
+    settings = Settings(GEMINI_API_KEY="fake-key")
+    script = VideoScript(
+        topic="Test",
+        title_candidates=["Title"],
+        description="Desc",
+        hook_summary="Hook",
+        beats=[
+            StoryboardBeat(beat_id="b1", narration="One.", scene_type=SceneType.HOOK_CARD),
+            StoryboardBeat(beat_id="b2", narration="Two.", scene_type=SceneType.STAT_CALLOUT),
+            StoryboardBeat(beat_id="b3", narration="Three.", scene_type=SceneType.OUTRO_LOOP),
+        ],
+    )
+    wav, provider = ExpressiveVoiceEngine(settings).synthesize_continuous(script, tmp_path / "audio")
+    assert provider.startswith("gemini-tts:")
+    assert wav.exists() and wav.stat().st_size > 1000
+
+
+def test_cartoon_canvas_renders_cleanly_without_js_errors(tmp_path: Path) -> None:
+    from playwright.sync_api import sync_playwright
+
+    errors: list[str] = []
+    beat_payload = {
+        "beat_id": "b1",
+        "scene_type": "hook_card",
+        "headline": "SOLD THE EIFFEL TOWER",
+        "subtext": "Paris, 1925",
+        "stat_value": "",
+        "stat_label": "",
+        "setting": "paris_street",
+        "camera": "two_shot",
+        "mood": "scheming",
+        "action": "point",
+        "prop": "eiffel_mini",
+        "active_speaker": 0,
+        "cast": [
+            CharacterSpec(name="Lustig", hat="top_hat", outfit_color="#1e293b", shirt_style="suit").model_dump(),
+            CharacterSpec(name="Dealer", hat="bowler", outfit_color="#b45309", shirt_style="vest").model_dump(),
+        ],
+    }
+    import json
+
+    cutaway_payload = dict(beat_payload)
+    cutaway_payload.update(
+        {
+            "setting": "outback_plains",
+            "shot_type": "cutaway_newspaper",
+            "prop_text": "20,000 BIRDS INVADE",
+            "scene_palette": "sunset_gold",
+        }
+    )
+
+    out_png = tmp_path / "frame.png"
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True)
+        pg = b.new_page(viewport={"width": 1080, "height": 1920})
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.set_content(CARTOON_STAGE_HTML, wait_until="load")
+        pg.evaluate(f"window.renderFrame({json.dumps(beat_payload)}, 0.3, 3.0, 0.85, 0.3)")
+        pg.screenshot(path=str(out_png))
+        b64 = pg.evaluate(f"(() => {{ window.renderFrame({json.dumps(cutaway_payload)}, 0.25, 2.5, 0.4, 1.2); return window.captureFrameB64(); }})()")
+        b.close()
+    assert errors == []
+    assert out_png.stat().st_size > 20_000
+    assert len(base64.b64decode(b64)) > 10_000
+
+
+def test_suggest_original_topics_excludes_previous(monkeypatch) -> None:
+    from creatoros.llm import suggest_original_topics
+
+    settings = Settings(GEMINI_API_KEY="", GROQ_API_KEY="", OPENROUTER_API_KEY="")
+    picks = suggest_original_topics(settings, exclude_topics={"Emu War", "Timothy Dexter"}, count=3, story_mode="true_story")
+    assert len(picks) == 3
+    assert "Emu War" not in picks
+    assert "Timothy Dexter" not in picks
+
+    whatif_picks = suggest_original_topics(settings, exclude_topics=set(), count=2, story_mode="whatif")
+    assert len(whatif_picks) == 2
+
+
+def test_word_gated_lip_sync_zeros_between_words(tmp_path: Path) -> None:
+    from creatoros.models import AlignedBeat, WordTimestamp
+
+    sr = 24000
+    t = np.linspace(0, 2.0, sr * 2, endpoint=False)
+    # Continuous tone across whole 2.0s; word only covers [0.0..0.5], gap in [0.6..2.0]
+    wave = (0.4 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
+    wav = tmp_path / "tone.wav"
+    sf.write(str(wav), wave, sr, subtype="PCM_16")
+    beats = [
+        AlignedBeat(
+            beat_id="b1",
+            start_sec=0.0,
+            end_sec=2.0,
+            duration_sec=2.0,
+            audio_path=str(wav),
+            words=[WordTimestamp(word="Hello", start=0.0, end=0.5)],
+        )
+    ]
+    rms = compute_frame_rms(wav, fps=30, total_duration=2.0, aligned_beats=beats)
+    assert max(rms[:15]) > 0.4
+    assert max(rms[25:]) == 0.0
+
+
+def test_hindi_alignment_preserves_devanagari_and_selects_nirmala_font(tmp_path: Path, monkeypatch) -> None:
+    from creatoros.aligner import write_kinetic_ass_subtitles
+
+    sr = 24000
+    wav = tmp_path / "hi.wav"
+    sf.write(str(wav), np.zeros(sr * 4, dtype=np.float32), sr, subtype="PCM_16")
+
+    class _W:
+        def __init__(self, word: str, start: float, end: float) -> None:
+            self.word = word
+            self.start = start
+            self.end = end
+
+    class _Seg:
+        words = [_W("गरिब्", 0.2, 1.5), _W("बकवास", 1.6, 3.7)]
+
+    aligner = AudioAligner()
+    monkeypatch.setattr(aligner, "_transcribe_16k", lambda *a, **kw: [_Seg()])
+    beats = [
+        StoryboardBeat(beat_id="b1", narration="अरे सुनो भाई!", scene_type=SceneType.HOOK_CARD, requires_citation=False),
+        StoryboardBeat(beat_id="b2", narration="सबके घर पैसे का पेड़।", scene_type=SceneType.OUTRO_LOOP, requires_citation=False),
+    ]
+    aligned = aligner.align_continuous_narration(beats, wav, use_whisper=True, language="hi")
+    all_text = " ".join(w.word for b in aligned for w in b.words)
+    assert "अरे" in all_text
+    assert "पेड़।" in all_text
+
+    ass_out = write_kinetic_ass_subtitles(aligned, tmp_path / "hi.ass", words_per_chunk=2)
+    ass_text = ass_out.read_text(encoding="utf-8")
+    assert "Style: Default,Nirmala UI," in ass_text
+
+
+def test_continuous_alignment_rejects_sparse_whisper_output(tmp_path: Path, monkeypatch) -> None:
+    sr = 24000
+    wav = tmp_path / "narration.wav"
+    sf.write(str(wav), np.zeros(sr * 10, dtype=np.float32), sr, subtype="PCM_16")
+
+    class _W:
+        def __init__(self, word: str, start: float, end: float) -> None:
+            self.word = word
+            self.start = start
+            self.end = end
+
+    class _Seg:
+        words = [_W("Only", 0.0, 0.3), _W("two", 0.3, 9.8)]
+
+    aligner = AudioAligner()
+    monkeypatch.setattr(aligner, "_transcribe_16k", lambda *a, **kw: [_Seg()])
+    beats = [
+        StoryboardBeat(beat_id="b1", narration="One two three four five six.", scene_type=SceneType.HOOK_CARD),
+        StoryboardBeat(beat_id="b2", narration="Seven eight nine ten eleven twelve.", scene_type=SceneType.OUTRO_LOOP),
+    ]
+    aligned = aligner.align_continuous_narration(beats, wav, use_whisper=True)
+    # Sparse 2/12 output with a 9.5s single word gap must fall back cleanly to all 12 words
+    assert len(aligned[0].words) + len(aligned[1].words) == 12
+    assert 3.0 < aligned[0].duration_sec < 7.0
+
+
+def test_custom_script_zero_token_director_preserves_exact_words() -> None:
+    from creatoros.llm import build_custom_script_storyboard
+
+    raw = "\n".join(
+        [
+            "रात के दो बजे मेरे पड़ोसी ने फिर से प्लास्टिक के पौधों को पानी दिया।",
+            "मुझे लगा वो पागल हो गया है, इसलिए मैंने छत से वीडियो बनाया।",
+            "पर जब मैंने ज़ूम किया, तो गमले में मिट्टी नहीं, किसी के जूते छिपे थे।",
+            "तभी उसने ऊपर देखा और मुस्कुरा कर बोला — अगली बारी तुम्हारी।",
+        ]
+    )
+    script = build_custom_script_storyboard(
+        raw,
+        "2 AM Neighbour",
+        Settings(GEMINI_API_KEY=""),
+        language="hi",
+        preserve_exact_words=True,
+        use_llm_director=False,
+    )
+    assert script.llm_provider_used == "custom_script_local"
+    assert len(script.beats) == 4
+    assert [b.narration for b in script.beats] == raw.splitlines()
+    assert len({(b.setting, b.camera) for b in script.beats}) >= 3
+    assert any(b.bg_crowd > 0 for b in script.beats)
+
+
+def test_new_worlds_npcs_camera_angles_and_transitions_render_cleanly(tmp_path: Path) -> None:
+    import json
+    from playwright.sync_api import sync_playwright
+
+    errors: list[str] = []
+    scenarios = [
+        {
+            "setting": "apartment_room",
+            "staging": "spy_balcony",
+            "story_objects": ["balcony_railing", "potted_plant", "watering_can", "zoom_reticle_hud"],
+            "camera": "establishing_crane",
+            "transition": "iris_pop",
+            "bg_crowd": 0,
+            "action": "film",
+            "prop": "phone",
+        },
+        {
+            "setting": "apartment_room",
+            "staging": "bed_danger",
+            "story_objects": ["drip_pipe", "bed_frame", "acid_bottle"],
+            "camera": "dutch_tilt",
+            "transition": "whip_left",
+            "bg_crowd": 0,
+            "action": "recoil",
+            "prop": "none",
+        },
+        {
+            "setting": "village_square",
+            "staging": "money_harvest",
+            "story_objects": ["money_tree"],
+            "camera": "orbit_pan",
+            "transition": "zoom_punch",
+            "bg_crowd": 4,
+            "action": "walk",
+            "prop": "cash_stack",
+        },
+        {
+            "setting": "office_desk",
+            "staging": "desk_work",
+            "story_objects": ["coding_desk"],
+            "camera": "over_shoulder",
+            "transition": "fade_black",
+            "bg_crowd": 2,
+            "action": "type",
+            "prop": "coffee",
+        },
+        {
+            "setting": "train_car",
+            "weather": "snow",
+            "speak_mode": "narrator",
+            "custom_props": [
+                {"shape": "cylinder", "color": "#38bdf8", "x": 0.0, "y": 1.4, "z": -1.2, "sx": 1.2, "sy": 1.8, "sz": 1.2, "motion": "spin"},
+                {"shape": "vehicle", "color": "#475569", "x": 0.0, "y": 0.4, "z": -3.0, "sx": 0.9, "sy": 0.9, "sz": 0.9, "motion": "glide"},
+            ],
+            "camera": "tracking_shot",
+            "transition": "whip_right",
+            "bg_crowd": 3,
+            "action": "shiver",
+            "prop": "none",
+        },
+        {
+            "setting": "snowy_rails",
+            "weather": "snow",
+            "speak_mode": "dialogue",
+            "camera": "establishing_crane",
+            "transition": "iris_pop",
+            "bg_crowd": 0,
+            "action": "run",
+            "prop": "megaphone",
+        },
+        {
+            "setting": "train_car",
+            "arch_theme": "luxury_gold",
+            "split_view": {
+                "left_setting": "train_car",
+                "left_theme": "gritty_slum",
+                "left_label": "THE TAIL",
+                "right_setting": "train_car",
+                "right_theme": "luxury_gold",
+                "right_label": "LUXURY",
+            },
+            "weather": "none",
+            "speak_mode": "narrator",
+            "camera": "two_shot",
+            "transition": "whip_left",
+            "bg_crowd": 2,
+            "action": "shiver",
+            "prop": "none",
+        },
+        {
+            "setting": "city_avenue",
+            "staging": "desk_work",
+            "story_objects": ["camera", "laptop", "desk_lamp", "street_lamp", "street_bench", "mirror"],
+            "camera": "close_up",
+            "transition": "zoom_punch",
+            "bg_crowd": 1,
+            "action": "film",
+            "prop": "camera",
+            "mood": "shocked",
+            "speak_mode": "narrator",
+        },
+        {
+            "setting": "apartment_room",
+            "staging": "desk_work",
+            "story_objects": ["laptop", "desk_lamp"],
+            "camera": "over_shoulder",
+            "transition": "cut",
+            "bg_crowd": 0,
+            "action": "type",
+            "prop": "laptop",
+            "mood": "worried",
+            "speak_mode": "dialogue",
+        },
+    ]
+    cast = [
+        CharacterSpec(name="Hero", hat="none", hair_style="short", skin_tone="tan", outfit_color="#2563eb", shirt_style="hoodie", accessory="glasses").model_dump(),
+        CharacterSpec(name="Rival", hat="none", hair_style="bun", skin_tone="warm", outfit_color="#dc2626", shirt_style="casual", accessory="none").model_dump(),
+    ]
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True)
+        pg = b.new_page(viewport={"width": 1080, "height": 1920})
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.set_content(CARTOON_STAGE_HTML, wait_until="load")
+        for idx, sc in enumerate(scenarios):
+            payload = {
+                "beat_id": f"s_{idx}",
+                "scene_type": "timeline_card",
+                "headline": "",
+                "subtext": "",
+                "stat_value": "",
+                "stat_label": "",
+                "shot_type": "character_scene",
+                "prop_text": "",
+                "scene_palette": "sunset_gold" if idx % 2 == 0 else "noir_night",
+                "mood": "shocked" if idx == 2 else "smug",
+                "action": "walk" if idx == 0 else "point",
+                "active_speaker": idx % 2,
+                "cast": cast,
+                **sc,
+            }
+            b64 = pg.evaluate(f"(() => {{ window.renderFrame({json.dumps(payload)}, 0.12, 3.0, 0.72, 1.5); return window.captureFrameB64(); }})()")
+            assert len(base64.b64decode(b64)) > 15_000
+        b.close()
+    assert errors == []
+
+
+def test_resolve_story_voice_adapts_to_story_mood() -> None:
+    comedy_script = VideoScript(
+        topic="What if awkward silence became money?",
+        title_candidates=["Silence Is Bitcoin"],
+        description="Desc",
+        hook_summary="Hook",
+        beats=[
+            StoryboardBeat(
+                beat_id="b1",
+                narration="Introverts accidentally crashed Wall Street with one awkward silence.",
+                scene_type=SceneType.HOOK_CARD,
+            ),
+            StoryboardBeat(
+                beat_id="b2",
+                narration="Nobody spoke a word and Bitcoin dropped to zero.",
+                scene_type=SceneType.TIMELINE_CARD,
+            ),
+            StoryboardBeat(
+                beat_id="b3",
+                narration="Even talk show hosts sat quietly staring at the floor.",
+                scene_type=SceneType.OUTRO_LOOP,
+            ),
+        ],
+    )
+    what_if_voice = resolve_story_voice(comedy_script, story_mode="what_if", requested_voice="auto", language="en")
+    assert what_if_voice["profile"] == "lively_story"
+    assert what_if_voice["gemini_voice"] == "Puck"
+    assert what_if_voice["edge_voice"] == "en-US-RogerNeural"
+    assert what_if_voice["kokoro_voice"] == "am_puck"
+
+    horror_script = VideoScript(
+        topic="What happened outside my window at 3 AM?",
+        title_candidates=["3 AM Shadow"],
+        description="Desc",
+        hook_summary="Hook",
+        beats=[
+            StoryboardBeat(
+                beat_id="b1",
+                narration="At 3:14 AM a pale ghost stood outside the haunted corridor whispering.",
+                scene_type=SceneType.HOOK_CARD,
+            ),
+            StoryboardBeat(
+                beat_id="b2",
+                narration="I froze near the window while footsteps scraped below.",
+                scene_type=SceneType.TIMELINE_CARD,
+            ),
+            StoryboardBeat(
+                beat_id="b3",
+                narration="When I turned around the shadow was inside my room.",
+                scene_type=SceneType.OUTRO_LOOP,
+            ),
+        ],
+    )
+    horror_voice = resolve_story_voice(horror_script, story_mode="horror", requested_voice="auto", language="en")
+    assert horror_voice["profile"] == "horror"
+    assert horror_voice["gemini_voice"] == "Fenrir"
+    assert horror_voice["edge_voice"] == "en-US-ChristopherNeural"
+    assert horror_voice["kokoro_voice"] == "am_fenrir"
+    assert horror_voice["edge_pitch"] == "-12Hz"
+
+    manual_voice = resolve_story_voice(horror_script, story_mode="horror", requested_voice="Puck", language="en")
+    assert manual_voice["gemini_voice"] == "Puck"
+    assert manual_voice["edge_voice"] == "en-US-RogerNeural"
+    assert manual_voice["profile"] == "horror"
+
+    always_on_fable = resolve_story_voice(comedy_script, requested_voice="Fable", language="en")
+    assert always_on_fable["gemini_voice"] == "kokoro:bm_fable"
+    always_on_roger = resolve_story_voice(comedy_script, requested_voice="Roger", language="en")
+    assert always_on_roger["gemini_voice"] == "edge:en-US-RogerNeural"
+
+
+def test_word_anchored_cues_resolve_and_render_cleanly() -> None:
+    import json
+    from playwright.sync_api import sync_playwright
+
+    beat = StoryboardBeat(
+        beat_id="cue_b1",
+        narration="The red king raised his unstoppable spear, then the teal king flashed his shield.",
+        scene_type=SceneType.TIMELINE_CARD,
+        setting="medieval_bridge",
+        cues=[
+            ActionCue(trigger_phrase="unstoppable spear", actor=0, action="raise_weapon", prop="spear", mood="smug", sfx=SFXType.RISER),
+            ActionCue(trigger_phrase="flashed", actor=1, action="block", prop="shield", prop_fx="sparkle", camera="impact_shake", sfx=SFXType.IMPACT),
+        ],
+    )
+    words = [
+        WordTimestamp(word=w, start=round(i * 0.32, 2), end=round((i + 1) * 0.32, 2))
+        for i, w in enumerate(beat.narration.split())
+    ]
+    resolved = resolve_beat_cues(beat, words, beat_start=0.0, beat_dur=4.8)
+    assert len(resolved) == 2
+    assert resolved[0].action == "raise_weapon"
+    assert resolved[0].t_offset_sec == round(5 * 0.32, 2)
+    assert resolved[1].prop_fx == "sparkle"
+    assert resolved[1].sfx == SFXType.IMPACT
+    assert resolved[1].t_offset_sec == round(11 * 0.32, 2)
+
+    raw_payload = {
+        "topic": "Spear vs Shield",
+        "beats": [
+            {
+                "beat_id": "b1",
+                "narration": beat.narration,
+                "setting": "medieval bridge battlefield",
+                "camera": "crane pullback",
+                "action": "throw spear",
+                "cues": [
+                    {"trigger_phrase": "flashed", "actor": 1, "action": "shield block", "prop": "shield", "prop_fx": "sparkle", "sfx": "ding"}
+                ],
+            }
+        ],
+    }
+    _sanitize_storyboard_payload(raw_payload, valid_facts=set(), valid_media=[], visual_style="cartoon", is_creative=True)
+    b0 = raw_payload["beats"][0]
+    assert b0["setting"] == "medieval_bridge"
+    assert b0["camera"] == "crane_pullback"
+    assert b0["action"] == "thrust"
+    assert b0["cues"][0]["action"] == "block"
+    assert b0["cues"][0]["prop_fx"] == "sparkle"
+
+    cast = [
+        CharacterSpec(name="RedKing", hat="crown", skin_tone="cartoon_white", outfit_color="#dc2626", shirt_style="suit", accessory="mustache").model_dump(),
+        CharacterSpec(name="TealKing", hat="crown", skin_tone="cartoon_white", outfit_color="#0f766e", shirt_style="casual", accessory="beard").model_dump(),
+    ]
+    errors: list[str] = []
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True)
+        pg = b.new_page(viewport={"width": 1080, "height": 1920})
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.set_content(CARTOON_STAGE_HTML, wait_until="load")
+        for setting, cam, t_sec, shot in [
+            ("medieval_bridge", "crane_pullback", 3.6, "character_scene"),
+            ("blacksmith_shop", "two_shot", 1.2, "character_scene"),
+            ("royal_tent", "desk_closeup", 0.9, "cutaway_blueprint"),
+        ]:
+            payload = {
+                "beat_id": setting,
+                "scene_type": "timeline_card",
+                "headline": "PIERCES ANYTHING",
+                "subtext": "Spear & Shield",
+                "stat_value": "",
+                "stat_label": "",
+                "setting": setting,
+                "shot_type": shot,
+                "prop_text": "PIERCES: ANYTHING",
+                "scene_palette": "noir_night" if setting == "blacksmith_shop" else "warm_day",
+                "camera": cam,
+                "mood": "sweating" if setting == "medieval_bridge" else "wide_eyed",
+                "action": "raise_weapon",
+                "prop": "spear",
+                "active_speaker": 0,
+                "cast": cast,
+                "cues": [c.model_dump(mode="json") for c in resolved] + [
+                    {"t_offset_sec": 0.4, "actor": 0, "action": "lean_in", "mood": "wide_eyed", "camera": "", "prop": "candle", "prop_fx": "nest", "sfx": "none", "speak_mode": ""},
+                ],
+            }
+            b64 = pg.evaluate(f"(() => {{ window.renderFrame({json.dumps(payload)}, {t_sec}, 4.8, 0.4, {t_sec}); return window.captureFrameB64(); }})()")
+            assert len(base64.b64decode(b64)) > 15_000
+        b.close()
+    assert errors == []
+
+
+def test_cartoon_stage_disposes_ephemeral_webgl_geometries() -> None:
+    import json
+    from playwright.sync_api import sync_playwright
+
+    cast = [
+        CharacterSpec(name="Hero", hat="none", skin_tone="warm", outfit_color="#2563eb", shirt_style="hoodie").model_dump(),
+        CharacterSpec(name="Partner", hat="bowler", skin_tone="fair", outfit_color="#475569", shirt_style="suit").model_dump(),
+    ]
+    payload = {
+        "beat_id": "dispose_check",
+        "scene_type": "timeline_card",
+        "headline": "",
+        "subtext": "",
+        "stat_value": "",
+        "stat_label": "",
+        "setting": "city_avenue",
+        "shot_type": "character_scene",
+        "scene_palette": "tension_red",
+        "camera": "two_shot",
+        "mood": "smug",
+        "action": "walk",
+        "prop": "money",
+        "bg_crowd": 3,
+        "active_speaker": 0,
+        "cast": cast,
+        "story_objects": ["mirror", "clock"],
+        "custom_props": [{"shape": "box", "color": "#f59e0b", "motion": "bob"}],
+        "cues": [],
+    }
+    bj = json.dumps(payload)
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True)
+        pg = b.new_page(viewport={"width": 1080, "height": 1920})
+        pg.set_content(CARTOON_STAGE_HTML, wait_until="load")
+        counts = []
+        for idx in range(12):
+            t = idx / 30.0 + 0.35
+            h = pg.evaluate(
+                f"(() => {{ window.renderFrame({bj}, {t:.3f}, 3.0, 0.5, {t:.3f}); return window.getStageHealth(); }})()"
+            )
+            assert h["lost"] is False
+            counts.append(int(h["geometries"]))
+        b.close()
+    assert abs(counts[-1] - counts[2]) <= 4
+    assert counts[-1] < 250
+
+
+@respx.mock
+def test_gemini_tts_retries_transient_429_instead_of_dropping_to_edge(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("creatoros.tts.time.sleep", lambda _s: None)
+    pcm = (np.sin(2 * np.pi * 440 * np.linspace(0, 0.4, 9600)) * 16000).astype(np.int16).tobytes()
+    b64 = base64.b64encode(pcm).decode("ascii")
+    route = respx.post(url__startswith="https://generativelanguage.googleapis.com/").mock(
+        side_effect=[
+            httpx.Response(429, json={"error": "rate_limited"}),
+            httpx.Response(503, json={"error": "busy"}),
+            httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [{"inlineData": {"mimeType": "audio/L16;codec=pcm;rate=24000", "data": b64}}]
+                            }
+                        }
+                    ]
+                },
+            ),
+        ]
+    )
+    settings = Settings(GEMINI_API_KEY="fake-key")
+    script = VideoScript(
+        topic="What if luck was a battery",
+        title_candidates=["Battery"],
+        description="Desc",
+        hook_summary="Hook",
+        beats=[
+            StoryboardBeat(beat_id="b1", narration="She screamed at my luck meter.", scene_type=SceneType.HOOK_CARD),
+            StoryboardBeat(beat_id="b2", narration="It dropped to zero.", scene_type=SceneType.STAT_CALLOUT),
+            StoryboardBeat(beat_id="b3", narration="Should have taken the stairs.", scene_type=SceneType.OUTRO_LOOP),
+        ],
+    )
+    spec = resolve_story_voice(script, story_mode="auto", requested_voice="auto", language="en")
+    assert spec["gemini_voice"] == "Puck"
+    wav, provider = ExpressiveVoiceEngine(settings).synthesize_continuous(
+        script, tmp_path / "audio", story_mode="auto", voice="auto", language="en"
+    )
+    assert route.call_count == 3
+    assert provider == "gemini-tts:Puck(lively_story)"
+    assert wav.exists()
+
+
+@respx.mock
+def test_voice_preview_synthesizes_and_caches_wav_and_api_serves_audio(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+    from creatoros.web import create_app
+
+    pcm = (np.sin(2 * np.pi * 440 * np.linspace(0, 0.3, 7200)) * 16000).astype(np.int16).tobytes()
+    b64 = base64.b64encode(pcm).decode("ascii")
+    route = respx.post(url__startswith="https://generativelanguage.googleapis.com/").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [{"inlineData": {"mimeType": "audio/L16;codec=pcm;rate=24000", "data": b64}}]
+                        }
+                    }
+                ]
+            },
+        )
+    )
+    settings = Settings(
+        GEMINI_API_KEY="fake-key",
+        db_path=tmp_path / "c.db",
+        cache_dir=tmp_path / ".cache",
+        output_dir=tmp_path / "out",
+    )
+    client = TestClient(create_app(settings))
+    r1 = client.get("/api/voices/preview?voice=Fenrir&language=en&story_mode=horror")
+    assert r1.status_code == 200
+    assert r1.headers["content-type"] == "audio/wav"
+    assert r1.headers["x-voice-engine"] == "gemini-tts:Fenrir(horror)"
+    assert len(r1.content) > 4000
+
+    # Second request for same voice/mode hits disk cache cleanly without calling Gemini again
+    r2 = client.get("/api/voices/preview?voice=Fenrir&language=en&story_mode=horror")
+    assert r2.status_code == 200
+    assert r2.content == r1.content
+    assert route.call_count == 1
+
+
+def test_custom_story_objects_candy_lie_detector_coffee_fridge_pizza_render(tmp_path: Path) -> None:
+    import json
+    from playwright.sync_api import sync_playwright
+
+    errors: list[str] = []
+    beat = {
+        "setting": "office_desk",
+        "scene_palette": "warm_day",
+        "story_objects": ["candy_jar", "lie_detector", "coffee_machine"],
+        "prop": "candy",
+        "action": "point",
+        "camera": "two_shot",
+        "cast": [
+            {"name": "Boss", "hat": "none", "hair_style": "short", "skin_tone": "warm", "outfit_color": "#1e293b", "shirt_style": "suit", "accessory": "glasses"},
+            {"name": "Sam", "hat": "none", "hair_style": "parted", "skin_tone": "tan", "outfit_color": "#2563eb", "shirt_style": "casual", "accessory": "none"},
+        ],
+    }
+    beat2 = {
+        "setting": "apartment_room",
+        "scene_palette": "warm_day",
+        "story_objects": ["fridge", "pizza"],
+        "prop": "pizza",
+        "action": "celebrate",
+        "camera": "wide_shot",
+        "cast": [
+            {"name": "Alex", "hat": "none", "hair_style": "spiky", "skin_tone": "warm", "outfit_color": "#16a34a", "shirt_style": "hoodie", "accessory": "none"},
+        ],
+    }
+    out_png = tmp_path / "story_props.png"
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True)
+        pg = b.new_page(viewport={"width": 1080, "height": 1920})
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.set_content(CARTOON_STAGE_HTML, wait_until="load")
+        pg.evaluate(f"window.renderFrame({json.dumps(beat)}, 0.4, 3.0, 0.7, 0.4)")
+        pg.screenshot(path=str(out_png))
+        b64 = pg.evaluate(f"(() => {{ window.renderFrame({json.dumps(beat2)}, 0.5, 3.0, 0.6, 1.5); return window.captureFrameB64(); }})()")
+        b.close()
+    assert errors == []
+    assert out_png.stat().st_size > 15_000
+    assert len(base64.b64decode(b64)) > 15_000
+
+
+def test_dynamic_voice_direction_reflects_moods_and_dialogue() -> None:
+    from creatoros.tts import build_dynamic_voice_direction
+
+    sc = VideoScript(
+        topic="Secret Vault",
+        title_candidates=["Secret Vault"],
+        description="Desc",
+        hook_summary="Hook",
+        beats=[
+            StoryboardBeat(beat_id="b1", narration="Wait!", scene_type=SceneType.HOOK_CARD, mood="shocked", action="recoil"),
+            StoryboardBeat(beat_id="b2", narration="Quiet...", scene_type=SceneType.TIMELINE_CARD, mood="scheming", action="whisper", speak_mode="dialogue"),
+            StoryboardBeat(beat_id="b3", narration="Oops!", scene_type=SceneType.OUTRO_LOOP, mood="embarrassed", action="facepalm"),
+        ],
+    )
+    cue = build_dynamic_voice_direction(sc, "Base cue.")
+    assert "surprise" in cue.lower()
+    assert "lower tone" in cue.lower()
+    assert "character quotes" in cue.lower()
+
+
+def test_hindi_voice_resolution_never_routes_to_english_kokoro() -> None:
+    from creatoros.tts import resolve_story_voice
+
+    hi_sc = VideoScript(
+        topic="जादुई टॉफ़ी",
+        title_candidates=["जादुई टॉफ़ी"],
+        description="Hindi",
+        hook_summary="Hook",
+        beats=[
+            StoryboardBeat(beat_id="b1", narration="अरे सुनो—क्या हो अगर कैंडी पुरानी यादें लौटा दे!", scene_type=SceneType.HOOK_CARD),
+            StoryboardBeat(beat_id="b2", narration="मीरा ने जार खोला और चौंक गई।", scene_type=SceneType.TIMELINE_CARD),
+            StoryboardBeat(beat_id="b3", narration="आखिर में राज़ खुल गया।", scene_type=SceneType.OUTRO_LOOP),
+        ],
+    )
+    for req_v in ("Puck", "KPuck", "Fable", "Ava", "Fenrir"):
+        sp = resolve_story_voice(hi_sc, requested_voice=req_v, language="hi")
+        assert str(sp["edge_voice"]).startswith("hi-IN-")
+        assert not str(sp["gemini_voice"]).startswith("kokoro:")
+        if req_v == "Ava":
+            assert sp["edge_voice"] == "hi-IN-SwaraNeural"
+
+
+def test_procedural_world_spec_costumes_actions_and_hero_props_render(tmp_path: Path) -> None:
+    import json
+    from playwright.sync_api import sync_playwright
+
+    errors: list[str] = []
+    paint_cell = {
+        "setting": "courtroom",
+        "scene_palette": "noir_night",
+        "camera": "two_shot",
+        "action": "paint_wall",
+        "prop": "paint_roller",
+        "world_spec": {
+            "room_type": "hallway_catwalk",
+            "wall_color": "#38bdf8",
+            "wall_pattern": "brick",
+            "floor_color": "#475569",
+            "floor_pattern": "concrete",
+            "window_bars": True,
+            "light_shaft": True,
+            "ceiling_fixture": "fluorescent",
+            "sign_text": "POD C",
+            "inner_door_color": "#ec4899",
+        },
+        "custom_props": [
+            {"shape": "paint_roller_wall", "color": "#ec4899", "x": -1.4, "y": 0.2, "z": -3.2, "motion": "paint_stroke"},
+            {"shape": "floor_crack", "color": "#64748b", "x": 0.4, "y": 0.05, "z": 0.2},
+            {"shape": "stopwatch_dial", "color": "#ef4444", "x": 1.6, "y": 1.6, "z": 0.1, "motion": "tick"},
+            {"shape": "swatch_card", "color": "#f472b6", "label": "P-618", "x": -1.2, "y": 1.8, "z": 0.4},
+        ],
+        "cast": [
+            {"name": "Guard", "hat": "cap", "hair_style": "short", "skin_tone": "fair", "outfit_color": "#1e3a8a", "shirt_style": "uniform", "accessory": "mustache", "body_build": "average"},
+            {"name": "Inmate", "hat": "none", "hair_style": "bald", "skin_tone": "warm", "outfit_color": "#e2e8f0", "shirt_style": "tank_top", "accessory": "none", "body_build": "heavy"},
+        ],
+    }
+    paint_mix = {
+        "setting": "workshop_lab",
+        "scene_palette": "warm_day",
+        "camera": "top_down",
+        "action": "pour",
+        "prop": "paint_can",
+        "world_spec": {
+            "room_type": "shop_counter",
+            "wall_color": "#cbd5e1",
+            "wall_pattern": "brick",
+            "floor_color": "#64748b",
+            "floor_pattern": "tile",
+            "sign_text": "PAINT SHOP",
+        },
+        "custom_props": [
+            {"shape": "shelf_rack", "color": "#78350f", "x": -1.5, "y": 2.1, "z": -3.5},
+            {"shape": "liquid_pour", "color": "#dc2626", "label": "RED PAINT", "x": 0.0, "y": 1.4, "z": -0.2, "motion": "pour"},
+        ],
+        "cast": [
+            {"name": "Scientist", "hat": "none", "hair_style": "parted", "skin_tone": "fair", "outfit_color": "#f8fafc", "shirt_style": "suit", "accessory": "none", "body_build": "slim"},
+        ],
+    }
+    out_png = tmp_path / "proc_cell.png"
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True)
+        pg = b.new_page(viewport={"width": 1080, "height": 1920})
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.set_content(CARTOON_STAGE_HTML, wait_until="load")
+        pg.evaluate(f"window.renderFrame({json.dumps(paint_cell)}, 0.5, 3.0, 0.4, 0.5)")
+        pg.screenshot(path=str(out_png))
+        b64 = pg.evaluate(f"(() => {{ window.renderFrame({json.dumps(paint_mix)}, 0.6, 3.0, 0.5, 1.8); return window.captureFrameB64(); }})()")
+        b.close()
+    assert errors == []
+    assert out_png.stat().st_size > 20_000
+    assert len(base64.b64decode(b64)) > 20_000
+
+
+def test_expressive_hindi_voice_prosody_mapping_and_per_beat_stitch(monkeypatch, tmp_path: Path) -> None:
+    import numpy as np
+    import soundfile as sf
+    from creatoros.tts import ExpressiveVoiceEngine, _beat_edge_prosody, resolve_story_voice
+
+    hi_script = VideoScript(
+        topic="जादुई कॉफ़ी मशीन",
+        title_candidates=["कॉफ़ी मशीन का राज़"],
+        description="Hindi test",
+        hook_summary="एक कॉफ़ी मशीन ने पूरा ऑफिस हिला दिया।",
+        beats=[
+            StoryboardBeat(
+                beat_id="s1",
+                narration="भाई सुनो! ऑफिस की कॉफ़ी मशीन आज बोल पड़ी!",
+                scene_type=SceneType.HOOK_CARD,
+                mood="excited",
+                action="panic",
+            ),
+            StoryboardBeat(
+                beat_id="s2",
+                narration="धीरे सुनो... डेटाबेस उसी ने उड़ाया था।",
+                scene_type=SceneType.STAT_CALLOUT,
+                mood="worried",
+                action="whisper",
+            ),
+            StoryboardBeat(
+                beat_id="s3",
+                narration="मैं बेगुनाह हूँ, चाय तो बॉस ने गिराई थी!",
+                scene_type=SceneType.OUTRO_LOOP,
+                mood="smug",
+                speak_mode="dialogue",
+                active_speaker=1,
+            ),
+        ],
+    )
+
+    swara_spec = resolve_story_voice(hi_script, requested_voice="Swara", language="hi")
+    madhur_spec = resolve_story_voice(hi_script, requested_voice="Madhur", language="hi")
+    andrew_spec = resolve_story_voice(hi_script, requested_voice="Andrew", language="hinglish")
+    hinglish_spec = resolve_story_voice(hi_script, requested_voice="Ava", language="hinglish")
+    assert swara_spec["edge_voice"] == "hi-IN-SwaraNeural"
+    assert madhur_spec["edge_voice"] == "hi-IN-MadhurNeural"
+    assert andrew_spec["edge_voice"] == "en-US-AndrewMultilingualNeural"
+    assert hinglish_spec["edge_voice"] != "en-IN-NeerjaExpressiveNeural"
+
+    r0, p0, pause0 = _beat_edge_prosody(hi_script.beats[0], 0, 3, "+8%", "+4Hz")
+    r1, p1, pause1 = _beat_edge_prosody(hi_script.beats[1], 1, 3, "+8%", "+4Hz")
+    r2, p2, _ = _beat_edge_prosody(hi_script.beats[2], 2, 3, "+8%", "+4Hz")
+    assert int(r0.rstrip("%")) > int(r1.rstrip("%"))
+    assert int(p0.rstrip("Hz")) > int(p1.rstrip("Hz"))
+    assert pause1 >= pause0
+    assert r2 != r1 or p2 != p1
+
+    engine = ExpressiveVoiceEngine(Settings(GEMINI_API_KEY=""))
+    captured: dict[str, object] = {}
+
+    def _fake_per_beat(self, script_arg, work_dir, *, edge_voice, base_rate, base_pitch, language="hi"):
+        captured["edge_voice"] = edge_voice
+        captured["beat_count"] = len(script_arg.beats)
+        captured["base_rate"] = base_rate
+        captured["base_pitch"] = base_pitch
+        return np.zeros(4800, dtype=np.float32), 24000, edge_voice
+
+    monkeypatch.setattr(ExpressiveVoiceEngine, "_call_edge_story_per_beat", _fake_per_beat)
+    wav_path, used_eng = engine.synthesize_continuous(
+        hi_script,
+        tmp_path / "audio",
+        language="hi",
+        voice="Swara",
+    )
+    assert wav_path.exists()
+    data, sr = sf.read(str(wav_path))
+    assert sr == 24000 and len(data) > 4800
+    assert captured["edge_voice"] == "hi-IN-SwaraNeural"
+    assert captured["beat_count"] == 3
+    assert used_eng.startswith("edge-tts:hi-IN-SwaraNeural")
+
+
+def test_narrator_vs_character_voice_switching_and_upgraded_3d_stage(tmp_path: Path) -> None:
+    import json
+    from playwright.sync_api import sync_playwright
+    from creatoros.models import CharacterSpec
+    from creatoros.tts import _beat_edge_voice, _split_narrator_and_quotes
+
+    female_ch = CharacterSpec(name="Priya", hair_style="bun", outfit_color="#ec4899")
+    male_ch = CharacterSpec(name="Boss", hair_style="short", outfit_color="#1e293b")
+    narr_beat = StoryboardBeat(
+        beat_id="s1",
+        narration='He leaned across the desk and whispered, "Hide the golden jar now!"',
+        scene_type=SceneType.HOOK_CARD,
+        speak_mode="narrator",
+        active_speaker=0,
+        cast=[female_ch, male_ch],
+    )
+    diag_fem = StoryboardBeat(
+        beat_id="s2",
+        narration='"Wait—that jar belongs in the vault!"',
+        scene_type=SceneType.STAT_CALLOUT,
+        speak_mode="dialogue",
+        active_speaker=0,
+        cast=[female_ch, male_ch],
+    )
+    diag_male = StoryboardBeat(
+        beat_id="s3",
+        narration='"Too late, I already ate the glowing mint."',
+        scene_type=SceneType.OUTRO_LOOP,
+        speak_mode="dialogue",
+        active_speaker=1,
+        cast=[female_ch, male_ch],
+    )
+
+    assert _beat_edge_voice(narr_beat, "hi-IN-MadhurNeural", language="hi") == "hi-IN-MadhurNeural"
+    assert _beat_edge_voice(diag_fem, "hi-IN-MadhurNeural", language="hi") == "hi-IN-SwaraNeural"
+    assert _beat_edge_voice(diag_male, "hi-IN-MadhurNeural", language="hi") == "en-US-AndrewMultilingualNeural"
+    assert _beat_edge_voice(diag_fem, "en-US-GuyNeural", language="en") == "en-US-JennyNeural"
+    male_char_voice = _beat_edge_voice(diag_male, "en-US-GuyNeural", language="en")
+    assert male_char_voice == "en-US-SteffanNeural"
+    assert male_char_voice != "en-US-GuyNeural"
+
+    segs = _split_narrator_and_quotes(narr_beat.narration, "narrator")
+    assert segs == [(False, "He leaned across the desk and whispered"), (True, "Hide the golden jar now!")]
+
+    errors: list[str] = []
+    scenes = [
+        {
+            "setting": "apartment_room",
+            "scene_palette": "sunset_gold",
+            "camera": "establishing_crane",
+            "action": "point",
+            "mood": "smug",
+            "prop": "candy",
+            "speak_mode": "dialogue",
+            "active_speaker": 0,
+            "world_spec": {
+                "room_type": "enclosed_room",
+                "wall_color": "#475569",
+                "wall_pattern": "brick",
+                "floor_color": "#78350f",
+                "floor_pattern": "wood",
+                "sign_text": "CANDY VAULT",
+            },
+            "custom_props": [
+                {"shape": "vehicle", "color": "#ef4444", "x": 1.6, "y": 0.0, "z": -1.5},
+                {"shape": "tree", "color": "#16a34a", "x": -2.0, "y": 0.0, "z": -2.5},
+            ],
+            "cast": [female_ch.model_dump(), male_ch.model_dump()],
+        },
+        {
+            "setting": "city_avenue",
+            "scene_palette": "noir_night",
+            "camera": "orbit_pan",
+            "action": "hold_card",
+            "mood": "excited",
+            "prop": "coffee",
+            "speak_mode": "narrator",
+            "world_spec": {"room_type": "outdoor_street", "wall_color": "#334155", "floor_color": "#475569"},
+            "cast": [female_ch.model_dump(), male_ch.model_dump()],
+        },
+        {
+            "setting": "office_desk",
+            "scene_palette": "warm_day",
+            "camera": "tracking_shot",
+            "action": "type",
+            "mood": "worried",
+            "prop": "laptop",
+            "speak_mode": "dialogue",
+            "active_speaker": 1,
+            "cast": [female_ch.model_dump(), male_ch.model_dump()],
+        },
+        {
+            "setting": "vault_bank",
+            "scene_palette": "royal_interior",
+            "camera": "crane_pullback",
+            "action": "celebrate",
+            "mood": "shocked",
+            "prop": "money_bag",
+            "cues": [{"t_offset_sec": 0.2, "prop_fx": "shake"}],
+            "cast": [male_ch.model_dump()],
+        },
+    ]
+
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True)
+        pg = b.new_page(viewport={"width": 1080, "height": 1920})
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.set_content(CARTOON_STAGE_HTML, wait_until="load")
+        for idx, sc in enumerate(scenes):
+            b64 = pg.evaluate(f"(() => {{ window.renderFrame({json.dumps(sc)}, 0.55, 2.5, 0.78, {1.2 + idx}); return window.captureFrameB64(); }})()")
+            assert len(base64.b64decode(b64)) > 15_000
+        b.close()
+    assert errors == []
+
+
+def test_character_actions_stay_grounded_to_narration_instead_of_random_dancing() -> None:
+    from creatoros.llm import _sanitize_storyboard_payload
+
+    payload = {
+        "topic": "Secret Candy Shop",
+        "description": "Test",
+        "hook_summary": "Test",
+        "title_candidates": ["Secret Candy Shop"],
+        "beats": [
+            {
+                "beat_id": "b1",
+                "narration": "He opened the glowing mint jar inside his small apartment room.",
+                "setting": "apartment_room",
+                "action": "celebrate",
+                "speak_mode": "narrator",
+            },
+            {
+                "beat_id": "b2",
+                "narration": "She sat quietly at her desk reading a recipe book.",
+                "setting": "apartment_room",
+                "action": "shiver",
+                "speak_mode": "narrator",
+            },
+            {
+                "beat_id": "b3",
+                "narration": "Suddenly he froze and stared at the hidden note.",
+                "setting": "apartment_room",
+                "action": "panic",
+                "speak_mode": "narrator",
+            },
+        ],
+    }
+    _sanitize_storyboard_payload(
+        payload,
+        valid_facts=set(),
+        valid_media=[],
+        visual_style="cartoon",
+        is_creative=True,
+    )
+    b1, b2, b3 = payload["beats"]
+    assert b1["action"] == "hold_card"
+    assert b1["bg_crowd"] == 0
+    assert all(c["action"] != "celebrate" for c in b1["cues"])
+    assert b2["action"] == "talk"
+    assert b3["action"] == "recoil"
+
+
+
+
+
+
+

@@ -1,0 +1,1773 @@
+"""Provider-agnostic LLM client with fallback chain and grounded fact-check scripting."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from typing import Any
+
+import httpx
+
+from creatoros.config import Settings
+from creatoros.models import (
+    ActionCue,
+    AspectRatio,
+    CharacterSpec,
+    ResearchDossier,
+    SceneType,
+    SFXType,
+    StoryboardBeat,
+    VideoScript,
+)
+
+
+def _extract_json_block(raw: str) -> dict[str, Any]:
+    text = raw.strip()
+    fence = re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.DOTALL)
+    if fence:
+        text = fence.group(1)
+    else:
+        start = text.find("{")
+        end = text.rfind("}")
+        if start != -1 and end != -1 and end > start:
+            text = text[start : end + 1]
+    return json.loads(text)
+
+
+class LLMRouter:
+    """Calls Gemini -> Groq -> OpenRouter -> Ollama in fallback order."""
+
+    def __init__(self, settings: Settings, client: httpx.Client | None = None) -> None:
+        self.settings = settings
+        self._owns_client = client is None
+        self.client = client or httpx.Client(timeout=45.0)
+
+    def close(self) -> None:
+        if self._owns_client:
+            self.client.close()
+
+    def available_providers(self) -> list[str]:
+        providers: list[str] = []
+        if self.settings.gemini_api_key:
+            providers.append("gemini")
+        if self.settings.groq_api_key:
+            providers.append("groq")
+        if self.settings.openrouter_api_key:
+            providers.append("openrouter")
+        return providers
+
+    def _call_gemini(self, system: str, prompt: str) -> str:
+        candidates = list(
+            dict.fromkeys(
+                [
+                    self.settings.gemini_model,
+                    "gemini-3-flash-preview",
+                    "gemini-2.5-flash",
+                    "gemini-2.5-flash-lite",
+                    "gemini-3.1-flash-lite-preview",
+                    "gemini-flash-latest",
+                ]
+            )
+        )
+        last_exc: Exception | None = None
+        for model_name in candidates:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+            for attempt in range(3):
+                try:
+                    resp = self.client.post(
+                        url,
+                        headers={"x-goog-api-key": self.settings.gemini_api_key},
+                        json={
+                            "system_instruction": {"parts": [{"text": system}]},
+                            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                            "generationConfig": {
+                                "temperature": 0.65,
+                                "responseMimeType": "application/json",
+                            },
+                        },
+                        timeout=75.0,
+                    )
+                    if resp.status_code == 404:
+                        last_exc = httpx.HTTPStatusError(
+                            f"Gemini {model_name} returned HTTP {resp.status_code}",
+                            request=resp.request,
+                            response=resp,
+                        )
+                        break
+                    if resp.status_code in (429, 500, 502, 503, 504):
+                        last_exc = httpx.HTTPStatusError(
+                            f"Gemini {model_name} returned HTTP {resp.status_code}",
+                            request=resp.request,
+                            response=resp,
+                        )
+                        if attempt < 2:
+                            time.sleep(1.5 * (attempt + 1))
+                            continue
+                        break
+                    resp.raise_for_status()
+                    data = resp.json()
+                    cand = (data.get("candidates") or [{}])[0]
+                    parts = (cand.get("content") or {}).get("parts") or []
+                    text_out = next((p.get("text") for p in parts if p.get("text")), "")
+                    if not text_out:
+                        last_exc = RuntimeError(f"Gemini {model_name} returned empty content ({cand.get('finishReason', 'unknown')})")
+                        if attempt < 2:
+                            time.sleep(1.0)
+                            continue
+                        break
+                    return text_out
+                except httpx.HTTPError as exc:
+                    last_exc = exc
+                    if attempt < 2:
+                        time.sleep(1.2 * (attempt + 1))
+                        continue
+                    break
+        assert last_exc is not None
+        raise last_exc
+
+    def _call_openai_compat(self, url: str, api_key: str, model: str, system: str, prompt: str) -> str:
+        resp = self.client.post(
+            url,
+            headers={"Authorization": f"Bearer {api_key}"},
+            json={
+                "model": model,
+                "temperature": 0.4,
+                "response_format": {"type": "json_object"},
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": prompt},
+                ],
+            },
+        )
+        resp.raise_for_status()
+        return resp.json()["choices"][0]["message"]["content"]
+
+    def _call_ollama(self, system: str, prompt: str) -> str:
+        resp = self.client.post(
+            f"{self.settings.ollama_base_url.rstrip('/')}/api/chat",
+            json={
+                "model": self.settings.ollama_model,
+                "stream": False,
+                "format": "json",
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": prompt},
+                ],
+            },
+            timeout=60.0,
+        )
+        resp.raise_for_status()
+        return resp.json()["message"]["content"]
+
+    def complete_json(self, system: str, prompt: str) -> tuple[dict[str, Any], str]:
+        """Try configured cloud providers then local Ollama, returning (parsed_json, provider_name)."""
+        errors: list[str] = []
+
+        if self.settings.gemini_api_key:
+            try:
+                return _extract_json_block(self._call_gemini(system, prompt)), "gemini"
+            except Exception as exc:
+                errors.append(f"gemini: {exc}")
+
+        if self.settings.groq_api_key:
+            try:
+                raw = self._call_openai_compat(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    self.settings.groq_api_key,
+                    "llama-3.3-70b-versatile",
+                    system,
+                    prompt,
+                )
+                return _extract_json_block(raw), "groq"
+            except Exception as exc:
+                errors.append(f"groq: {exc}")
+
+        if self.settings.openrouter_api_key:
+            try:
+                raw = self._call_openai_compat(
+                    "https://openrouter.ai/api/v1/chat/completions",
+                    self.settings.openrouter_api_key,
+                    "openrouter/free",
+                    system,
+                    prompt,
+                )
+                return _extract_json_block(raw), "openrouter"
+            except Exception as exc:
+                errors.append(f"openrouter: {exc}")
+
+        try:
+            return _extract_json_block(self._call_ollama(system, prompt)), "ollama"
+        except Exception as exc:
+            errors.append(f"ollama: {exc}")
+
+        raise RuntimeError("All LLM providers failed: " + " | ".join(errors))
+
+
+def _format_dossier_context(dossier: ResearchDossier) -> str:
+    facts_str = "\n".join(
+        f"- [{f.fact_id}] ({f.source_name}): {f.claim}" for f in dossier.facts
+    )
+    media_str = "\n".join(
+        f"- [{m.asset_id}] ({m.provider}, {m.media_type}): {m.title}"
+        for m in dossier.media_candidates
+    ) or "- (none)"
+    return (
+        f"TOPIC: {dossier.topic}\n"
+        f"CANONICAL TITLE: {dossier.canonical_title}\n"
+        f"SUMMARY: {dossier.summary}\n\n"
+        f"VERIFIED FACTS:\n{facts_str}\n\n"
+        f"AVAILABLE MEDIA ASSETS:\n{media_str}"
+    )
+
+
+def _trim_words(text: str, max_words: int = 20) -> str:
+    words = text.split()
+    if len(words) <= max_words:
+        return text
+    clipped = " ".join(words[:max_words]).rstrip(",;:")
+    return clipped if clipped.endswith((".", "!", "?")) else clipped + "."
+
+
+def _build_creative_fallback_script(
+    dossier: ResearchDossier,
+    aspect_ratio: AspectRatio = AspectRatio.SHORTS,
+    language: str = "en",
+) -> VideoScript:
+    """Fallback creative animated storyboard with varied scenes/actions (supports English, Hindi, Hinglish)."""
+    topic_clean = (dossier.canonical_title or dossier.topic or "Unexpected Twist").strip()
+    low = topic_clean.lower()
+    lang = (language or "en").strip().lower()
+    is_office = any(k in low for k in ("boss", "office", "dev", "work", "meeting", "lie detector", "coffee", "बॉस", "ऑफिस", "कॉफ़ी", "मीटिंग"))
+    is_candy = any(k in low for k in ("candy", "mint", "memory", "store", "shop", "sweet", "chef", "टॉफ़ी", "कैंडी", "मिठाई", "याद"))
+    is_horror = any(k in low for k in ("3 am", "3:14", "horror", "ghost", "fridge", "mirror", "closet", "locked door", "भूत", "डराव", "फ्रिज", "आईना", "कमरे"))
+
+    if is_office:
+        setting = "office_desk"
+        cast_a = CharacterSpec(name="Alex" if lang == "en" else "राहुल", hat="none", hair_style="curly", skin_tone="warm", outfit_color="#2563eb", shirt_style="hoodie")
+        cast_b = CharacterSpec(name="Boss" if lang == "en" else "बॉस", hat="none", hair_style="parted", skin_tone="fair", outfit_color="#334155", shirt_style="suit")
+        objs = ["lie_detector", "coffee_machine", "laptop"]
+        if lang == "hi":
+            b_lines = [
+                f"अरे सुनो—{topic_clean}!",
+                "जैसे ही टेबल पर लाल बत्ती जली, मीटिंग रूम में हर कोई बुत बन गया!",
+                "मैंने फटाफट कॉफ़ी मशीन की तरफ़ इशारा किया—लेकिन मशीन ने पूरा सच उगल दिया।",
+                "बॉस ने घूरकर मीटर देखा... और सुई सीधे मेरी कुर्सी की तरफ़ घूम गई!",
+                "तभी मेरे फ़ोन से प्रैंक ऐप का साउंड बज गया—और मैं रंगे हाथ पकड़ा गया!",
+            ]
+        elif lang == "hinglish":
+            b_lines = [
+                f"Arre suno—{topic_clean}!",
+                "Jaise hi table pe red light jali, poora meeting room ekdum freeze ho gaya!",
+                "Maine turant office coffee machine pe ilzaam daala, par boss ne needle dekh li.",
+                "Boss ne meri chair ki taraf point kiya aur sabki hawa tight ho gayi!",
+                "Aur tabhi mere phone ka prank app unmute ho gaya—sabne mera sach sun liya!",
+            ]
+        else:
+            b_lines = [
+                f"{_trim_words(topic_clean, 18)}",
+                "Everyone in the room froze the second that glowing red buzzer lit up on the table.",
+                "So naturally I tried blaming the office coffee machine before anyone asked me a question.",
+                "My boss calmly pointed right at the detector needle—it did not move an inch.",
+                "Turns out the prank app on my phone wasn't muted, and everyone just heard me confess.",
+            ]
+    elif is_candy:
+        setting = "cafe_street"
+        cast_a = CharacterSpec(name="Leo" if lang == "en" else "आरव", hat="beret", hair_style="short", skin_tone="tan", outfit_color="#2563eb", shirt_style="casual")
+        cast_b = CharacterSpec(name="Mia" if lang == "en" else "मीरा", hat="none", hair_style="bun", skin_tone="warm", outfit_color="#e11d48", shirt_style="casual")
+        objs = ["candy_jar", "candy", "desk"]
+        if lang == "hi":
+            b_lines = [
+                f"सोचो अगर {topic_clean}!",
+                "काउंटर के पीछे रखे इस चमकते जार पर किसी की नज़र नहीं गई—जब तक मैंने ढक्कन नहीं खोला।",
+                "बस एक कैंडी चखते ही मुझे वो पूरा दिन याद आ गया जो दुनिया ने भुला दिया था!",
+                "तभी दरवाज़े से मीरा अंदर आई—और उसके हाथ में बिल्कुल वैसा ही सुनहरा रैपर था!",
+                "पता चला उस गायब हुई शादी की याद सिर्फ़ हम दोनों के पास बची थी!",
+            ]
+        elif lang == "hinglish":
+            b_lines = [
+                f"Socho agar {topic_clean}!",
+                "Counter ke peeche rakhe glowing jar pe kisi ne dhyan nahi diya—jab tak maine lid khola.",
+                "Ek mint khate hi mujhe woh poora din yaad aa gaya jo sab bhool chuke the!",
+                "Tabhi gate se Mia andar aayi—aur uske haath mein wahi same golden wrapper tha!",
+                "Turns out poori duniya mein sirf hum dono ko asli kahani yaad thi!",
+            ]
+        else:
+            b_lines = [
+                f"{_trim_words(topic_clean, 18)}",
+                "Nobody else noticed the glowing jar sitting behind the counter until I opened the lid.",
+                "One taste brought back an entire day everyone swore never happened.",
+                "Then Mia walked through the door holding the exact same golden wrapper.",
+                "Turns out she was the only other person who remembered how the story actually ended.",
+            ]
+    elif is_horror:
+        setting = "apartment_room"
+        cast_a = CharacterSpec(name="Rohan" if lang != "en" else "Sam", hat="none", hair_style="short", skin_tone="warm", outfit_color="#1e293b", shirt_style="hoodie")
+        cast_b = CharacterSpec(name="Shadow" if lang == "en" else "साया", hat="none", hair_style="bald", skin_tone="fair", outfit_color="#0f172a", shirt_style="casual")
+        objs = ["mirror", "fridge", "door"]
+        if lang == "hi":
+            b_lines = [
+                f"रात के ठीक तीन बजे—{topic_clean}!",
+                "कमरे की सारी लाइटें बंद थीं, लेकिन आईने के पीछे से हल्की-सी खटखट आ रही थी।",
+                "मैंने डरते-डरते टॉर्च जलाई और जैसे ही पास गया—ताला अपने आप खुल गया!",
+                "अंदर दीवार पर मेरी ही फोटो लगी थी... और नीचे लिखा था 'कल रात की बारी तुम्हारी'!",
+                "तभी पीछे से ठंडी साँस आई—और आईने में मेरा अक्स मेरी तरफ़ देख कर मुस्कुरा रहा था!",
+            ]
+        elif lang == "hinglish":
+            b_lines = [
+                f"Raat ke theek 3 baje—{topic_clean}!",
+                "Kamre ki saari lights band thi, par mirror ke peeche se ajeeb aawaz aa rahi thi.",
+                "Jaise hi maine flashlight jalayi, band lock apne aap khul gaya!",
+                "Andar deewar pe meri hi photo lagi thi—aur uspar likha tha 'Agli baari tumhari!'",
+                "Tabhi peeche se sargoshi aayi—aur mirror mein meri reflection khud muskura rahi thi!",
+            ]
+        else:
+            b_lines = [
+                f"{_trim_words(topic_clean, 18)}",
+                "The house was dead silent, yet something kept tapping from behind the glass.",
+                "I shined my phone light closer—and the heavy brass lock clicked open by itself!",
+                "Inside hung photos taken from my own window five minutes ago.",
+                "Then I looked back at the mirror, and my reflection blinked first.",
+            ]
+    else:
+        setting = "city_avenue"
+        cast_a = CharacterSpec(name="Sam" if lang == "en" else "अमन", hat="none", hair_style="curly", skin_tone="warm", outfit_color="#2563eb", shirt_style="hoodie")
+        cast_b = CharacterSpec(name="Jordan" if lang == "en" else "कबीर", hat="none", hair_style="spiky", skin_tone="tan", outfit_color="#0f766e", shirt_style="casual")
+        objs = ["clock", "phone"]
+        if lang == "hi":
+            b_lines = [
+                f"अरे सुनो—{topic_clean}!",
+                "शुरू में तो सबको लगा ये बस एक छोटा-सा मज़ाक़ है—सब हँस कर टाल रहे थे।",
+                "लेकिन दस मिनट बाद, सड़क पर चलते हर इंसान ने एक साथ पलटकर मेरी तरफ़ देखा!",
+                "मैंने घबराकर अपना फ़ोन चेक किया... और स्क्रीन पर लाल अलर्ट चमक रहा था!",
+                "पता चला नियम तोड़ने वाला सिर्फ़ मैं अकेला था—अब भागने का टाइम भी खत्म हो चुका था!",
+            ]
+        elif lang == "hinglish":
+            b_lines = [
+                f"Arre suno—{topic_clean}!",
+                "Shuru mein toh sabko laga bas chhota sa joke hai—sab hans rahe the.",
+                "Par das minute baad, sadak par har banda ruk kar sirf mujhe ghoorta reh gaya!",
+                "Maine apna phone check kiya... screen pe red alert blink kar raha tha!",
+                "Turns out rule todne wala akela main hi tha—ab bhaagne ka bhi mauka nahi bacha!",
+            ]
+        else:
+            b_lines = [
+                f"{_trim_words(topic_clean, 18)}",
+                "At first it seemed harmless, like one small glitch everyone just laughed off.",
+                "Ten minutes later, every single bystander stopped dead in their tracks and stared right at me.",
+                "I checked the screen in my hand, hoping it was just a mistake—nope, it was flashing red.",
+                "So yeah, maybe next time I should read the warning label first.",
+            ]
+
+    cams = ["establishing_crane", "two_shot", "close_up", "over_shoulder", "dramatic_zoom"]
+    acts = ["walk", "panic", "point", "sweat", "facepalm"]
+    moods = ["excited", "shocked", "worried", "smug", "embarrassed"]
+    trans = ["iris_pop", "whip_left", "whip_right", "zoom_punch", "fade_black"]
+    sfx_list = [SFXType.POP, SFXType.RISER, SFXType.IMPACT, SFXType.DING, SFXType.BOING]
+    beats = []
+    for idx, line in enumerate(b_lines):
+        beats.append(
+            StoryboardBeat(
+                beat_id=f"beat_{idx + 1}",
+                narration=line,
+                scene_type=SceneType.HOOK_CARD if idx == 0 else (SceneType.OUTRO_LOOP if idx == len(b_lines) - 1 else SceneType.TIMELINE_CARD),
+                headline=topic_clean[:42] if idx == 0 else "",
+                sfx=sfx_list[idx],
+                requires_citation=False,
+                setting=setting,
+                arch_theme="spooky_haunted" if is_horror else "default",
+                scene_palette="noir_night" if is_horror else ("sunset_gold" if idx == 3 else "warm_day"),
+                camera=cams[idx],
+                mood=moods[idx],
+                action=acts[idx],
+                story_objects=objs,
+                transition=trans[idx],
+                cast=[cast_a, cast_b],
+                cues=[ActionCue(trigger_phrase=line.split()[-1].strip(".,!?'\"।"), actor=0, action=acts[idx], mood=moods[idx], camera=cams[idx])],
+            )
+        )
+    return VideoScript(
+        topic=dossier.topic,
+        title_candidates=[topic_clean[:60]],
+        description=topic_clean,
+        hashtags=["#hindistories", "#animation", "#shorts"] if lang in ("hi", "hinglish") else ["#storytime", "#animation", "#shorts"],
+        hook_summary=b_lines[0],
+        loop_bridge=b_lines[-1],
+        llm_provider_used="creative_fallback",
+        fact_check_notes=["Creative fallback storyboard assembled without LLM."],
+        beats=beats,
+    )
+
+
+def build_grounded_template_script(
+    dossier: ResearchDossier,
+    aspect_ratio: AspectRatio = AspectRatio.SHORTS,
+    language: str = "en",
+) -> VideoScript:
+    """Deterministic fallback script assembled directly from retrieved ResearchDossier facts."""
+    facts = dossier.facts
+    if len(facts) == 1 and facts[0].fact_id == "premise":
+        return _build_creative_fallback_script(dossier, aspect_ratio=aspect_ratio, language=language)
+    media = [m for m in dossier.media_candidates if m.local_path]
+    f1 = facts[0] if len(facts) > 0 else None
+    f2 = facts[1] if len(facts) > 1 else f1
+    f3 = facts[2] if len(facts) > 2 else f2
+    f4 = facts[3] if len(facts) > 3 else f3
+
+    m1 = media[0].asset_id if len(media) > 0 else None
+    m2 = media[1].asset_id if len(media) > 1 else m1
+
+    title_clean = dossier.canonical_title or dossier.topic
+    c1 = _trim_words(f1.claim, 20) if f1 else f"{title_clean} pushed physics and engineering to their limit."
+    c2 = _trim_words(f2.claim, 20) if f2 else "Under extreme forces, tiny tolerances quickly become catastrophic."
+    c3 = _trim_words(f3.claim, 20) if f3 else "Engineers had to rethink every margin of safety from the ground up."
+    c4 = _trim_words(f4.claim, 18) if f4 else ""
+
+    beats = [
+        StoryboardBeat(
+            beat_id="beat_1",
+            narration=f"One hidden engineering detail behind {title_clean} changed everything.",
+            scene_type=SceneType.HOOK_CARD,
+            headline=title_clean[:55],
+            subtext="The engineering story most people miss",
+            sfx=SFXType.IMPACT,
+            source_fact_ids=[f1.fact_id] if f1 else [],
+            requires_citation=bool(f1),
+        ),
+        StoryboardBeat(
+            beat_id="beat_2",
+            narration=c1,
+            scene_type=SceneType.ARCHIVAL_MEDIA if m1 else SceneType.TIMELINE_CARD,
+            headline="THE SETUP",
+            subtext=(f1.source_name if f1 else "Verified Source")[:90],
+            media_asset_id=m1,
+            sfx=SFXType.WHOOSH,
+            source_fact_ids=[f1.fact_id] if f1 else [],
+            requires_citation=bool(f1),
+        ),
+        StoryboardBeat(
+            beat_id="beat_3",
+            narration=c2,
+            scene_type=SceneType.STAT_CALLOUT,
+            headline="CRITICAL POINT",
+            stat_value="HIGH STAKES",
+            stat_label=title_clean[:40],
+            subtext="Verified engineering record",
+            sfx=SFXType.RISER,
+            source_fact_ids=[f2.fact_id] if f2 else [],
+            requires_citation=bool(f2),
+        ),
+        StoryboardBeat(
+            beat_id="beat_4",
+            narration=c3,
+            scene_type=SceneType.ARCHIVAL_MEDIA if m2 else SceneType.DIAGRAM_SPLIT,
+            headline="THE TURNING POINT",
+            subtext=(f3.source_name if f3 else "Primary Record")[:90],
+            media_asset_id=m2,
+            sfx=SFXType.POP,
+            source_fact_ids=[f3.fact_id] if f3 else [],
+            requires_citation=bool(f3),
+        ),
+        StoryboardBeat(
+            beat_id="beat_5",
+            narration=(f"{c4} " if c4 else "") + f"And that is why {title_clean} remains a defining engineering lesson.",
+            scene_type=SceneType.OUTRO_LOOP,
+            headline="KEY TAKEAWAY",
+            subtext="Follow for the next engineering breakdown",
+            sfx=SFXType.WHOOSH,
+            source_fact_ids=[f4.fact_id] if f4 else [],
+            requires_citation=bool(f4),
+        ),
+    ]
+
+    return VideoScript(
+        topic=dossier.topic,
+        title_candidates=[
+            f"The Hidden Engineering Behind {title_clean}",
+            f"Why {title_clean} Changed Engineering Forever",
+            f"How {title_clean} Actually Worked",
+        ],
+        description=(
+            f"A quick engineering breakdown of {title_clean}.\n\n"
+            + "\n".join(f"Source: {f.source_name} ({f.source_url})" for f in facts[:3] if f.source_url)
+        ),
+        hashtags=["#engineering", "#science", "#history", "#shorts"] if aspect_ratio == AspectRatio.SHORTS else ["#engineering", "#documentary"],
+        hook_summary=beats[0].narration,
+        loop_bridge=beats[-1].narration,
+        llm_provider_used="grounded_template",
+        fact_check_notes=["Deterministic grounded template assembled directly from retrieved facts."],
+        beats=beats,
+    )
+
+
+def is_whatif_topic(topic: str) -> bool:
+    """Detect imaginative 'What If / High-Concept Thought-Experiment' story topics."""
+    t = topic.strip().lower()
+    prefixes = (
+        "what if ", "in a world ", "in a city ", "in a village ", "everyone ", "only i ", "imagine ",
+        "क्या हो अगर", "सोचो अगर", "मान लो", "एक गाँव", "एक शहर", "agar ", "socho ",
+    )
+    keywords = (
+        "what if", "vibecod", "money tree", "net worth", "richer you are", "simulation", "only person",
+        "क्या हो अगर", "पैसों का पेड़", "paise ka ped",
+    )
+    return t.startswith(prefixes) or any(k in t for k in keywords)
+
+
+_CREATIVE_STORY_MODES = {"whatif", "twist_story", "comedy_skit", "horror", "mystery", "movie_series", "custom"}
+
+_HORROR_MODE_PAT = re.compile(r"\b(horror|ghost|haunt|scary|coffin|creepy|stalker|shadow|cursed|demon|nightmare|whisper|3\s*am|3:14\s*am)\b")
+_COMEDY_MODE_PAT = re.compile(r"\b(comedy|funny|skit|intern|coffee\s+machine|awkward|prank|meme|npc|boss|fired|vendor|chai|vibecod)\b")
+_MOVIE_MODE_PAT = re.compile(r"\b(snowpiercer|severance|parasite|squid\s+game|inception|interstellar|movie|series|episode|tail\s+section)\b")
+_MYSTERY_MODE_PAT = re.compile(r"\b(mystery|detective|vanish|disappear|secret\s+door|clue|missing|locked\s+room|elevator)\b")
+
+
+def classify_story_mode(topic: str, requested_mode: str = "auto", *, has_custom_script: bool = False) -> str:
+    """Resolve effective story genre without collapsing Comedy/Horror/Movies into generic twist stories."""
+    req = (requested_mode or "auto").strip().lower()
+    if req != "auto" and req in (_CREATIVE_STORY_MODES | {"true_story"}):
+        return req
+    low = (topic or "").strip().lower()
+    if is_whatif_topic(topic):
+        return "whatif"
+    if _MOVIE_MODE_PAT.search(low):
+        return "movie_series"
+    if _HORROR_MODE_PAT.search(low):
+        return "horror"
+    if _COMEDY_MODE_PAT.search(low):
+        return "comedy_skit"
+    if _MYSTERY_MODE_PAT.search(low):
+        return "mystery"
+    if has_custom_script or len(low.split()) >= 6:
+        return "twist_story"
+    return "true_story"
+
+_STORY_STYLE_GUIDES = {
+    "whatif": (
+        "GENRE: Viral 'What If / Imagined World' Thought-Experiment. "
+        "Beat 1 (<12 words): State the absurd world rule clearly. "
+        "Beats 2-3: Show how everyday people and the protagonist exploit that exact rule. "
+        "Beats 4-6: Cause-and-effect escalation where the rule backfires comically or chaotically. "
+        "Beats 7+: Ironic payoff ending that connects cleanly back to Beat 1."
+    ),
+    "twist_story": (
+        "GENRE: Cohesive Plot-Twist Micro-Story (grounded, gripping, NOT a 'what-if'). "
+        "Beat 1 (<12 words): Clear hook introducing who, where, and one bizarre detail. "
+        "Beats 2-4: Step-by-step connected escalation (every beat follows directly from the beat before it). "
+        "Beats 5-6: A concrete clue reveals what is actually happening. "
+        "Beats 7+: Jaw-dropping ending twist that re-explains Beat 1 with zero plot holes!"
+    ),
+    "comedy_skit": (
+        "GENRE: Laugh-Out-Loud Comedy Skit / Banter Story. "
+        "Write genuinely funny relatable situations, deadpan setups, escalating misunderstandings, and sharp punchlines. "
+        "Include real back-and-forth spoken lines (`speak_mode: 'dialogue'` with flipping `active_speaker`: 0 and 1) alongside snappy narrator punchlines (`speak_mode: 'narrator'`). "
+        "Use `over_shoulder`, `reaction_cut`, exaggerated expressions (`smug`, `deadpan`, `shocked`, `embarrassed`), and a hilarious final callback!"
+    ),
+    "horror": (
+        "GENRE: Spine-Chilling Short Horror Story. "
+        "Beat 1 (<12 words): Eerie immediate hook (late at night / creepy rule / chilling alert). "
+        "Beats 2-5: Connected dread building step by step in the same dark setting (`arch_theme: 'spooky_haunted'`, `scene_palette: 'noir_night'` or `'tension_red'`, `dutch_tilt` & `handheld_shake`, `sneak` / `recoil` / `sweat`, `wide_eyed`). NEVER turn horror into random goofy jokes or jump to sunny offices! "
+        "Beats 6-8: Unforgettable chilling ending reveal!"
+    ),
+    "mystery": (
+        "GENRE: Gripping Suspense Mystery with a Smart Payoff. "
+        "Beat 1 (<12 words): Unsettling puzzle or impossible disappearance. "
+        "Beats 2-5: Tightly connected clues and suspicious reactions (`close_up`, `dutch_tilt`, `peek`, `magnifying_glass`) leading logically toward the truth. "
+        "Beats 6-8: Clever detective reveal explaining every clue cleanly!"
+    ),
+    "movie_series": (
+        "GENRE: High-Retention Movie / Series Story Breakdown & Survival/Plot Insight. "
+        "Tell the gripping central conflict, survival stakes, or hidden plot brilliance clearly so even someone who hasn't watched it understands every step. "
+        "GROUND character names, rules, and lore in STORY CONTEXT if provided! "
+        "Match `arch_theme` to each location (`gritty_slum` for poor tail, `luxury_gold` for dining/front, `lush_greenhouse` for garden, `industrial_engine` for engine). "
+        "Whenever contrasting two sides/classes (e.g. Tail vs Luxury), set `split_view` so BOTH sides appear side by side!"
+    ),
+}
+
+
+def _split_custom_script_lines(raw_text: str) -> list[str]:
+    """Split user-supplied script text into speakable 1-2 sentence visual beats without losing words."""
+    lines = [ln.strip() for ln in raw_text.replace("\r\n", "\n").split("\n") if ln.strip()]
+    if len(lines) >= 4:
+        chunks: list[str] = []
+        for ln in lines:
+            if len(ln.split()) > 26:
+                parts = [p.strip() for p in re.split(r"(?<=[।.!?])\s+", ln) if p.strip()]
+                chunks.extend(parts or [ln])
+            else:
+                chunks.append(ln)
+    else:
+        single = " ".join(lines)
+        chunks = [p.strip() for p in re.split(r"(?<=[।.!?])\s+", single) if p.strip()]
+
+    if not chunks:
+        return []
+    # Merge tiny (<4 word) fragments with neighbor so FFmpeg clips stay smooth (>=1.5s)
+    merged: list[str] = []
+    for seg in chunks:
+        if merged and len(seg.split()) < 4 and len(merged[-1].split()) < 16:
+            merged[-1] = f"{merged[-1]} {seg}"
+        else:
+            merged.append(seg)
+    while len(merged) > 12:
+        merged[-2] = f"{merged[-2]} {merged[-1]}"
+        merged.pop()
+    if len(merged) == 1:
+        words = merged[0].split()
+        third = max(1, len(words) // 3)
+        merged = [
+            " ".join(words[:third]),
+            " ".join(words[third : 2 * third]),
+            " ".join(words[2 * third :]),
+        ]
+        merged = [m for m in merged if m.strip()]
+    while len(merged) < 3:
+        merged.append("...")
+    return merged
+
+
+def build_custom_script_storyboard(
+    custom_script: str,
+    topic: str,
+    settings: Settings,
+    *,
+    language: str = "en",
+    preserve_exact_words: bool = True,
+    use_llm_director: bool = True,
+) -> VideoScript:
+    """Turn user's raw script into a multi-angle 3D animated storyboard (optionally 0-token local)."""
+    lines = _split_custom_script_lines(custom_script)
+    clean_title = (topic.strip() if topic.strip() and topic.strip().lower() != "auto" else lines[0][:48]).strip()
+
+    settings_cycle = ["village_square", "city_avenue", "cafe_street", "apartment_room", "office_desk", "grand_hall", "vault_bank"]
+    cameras_cycle = ["establishing_crane", "two_shot", "over_shoulder", "close_up", "reaction_cut", "dutch_tilt", "orbit_pan", "dramatic_zoom"]
+    palettes_cycle = ["warm_day", "sunset_gold", "noir_night", "tension_red", "ocean_breeze", "royal_interior"]
+    trans_cycle = ["iris_pop", "whip_left", "zoom_punch", "whip_right", "fade_black", "whip_left"]
+    moods_cycle = ["excited", "deadpan", "smug", "worried", "shocked", "scheming"]
+    actions_cycle = ["point", "talk", "whisper", "walk", "panic", "celebrate"]
+    props_cycle = ["none", "phone", "coffee", "cash_stack", "document", "magnifying_glass"]
+
+    default_cast = [
+        CharacterSpec(name="Hero", hat="none", outfit_color="#2563eb", shirt_style="suit", accessory="glasses"),
+        CharacterSpec(name="Friend", hat="bowler", outfit_color="#ea580c", shirt_style="vest", accessory="none"),
+    ]
+
+    if use_llm_director:
+        router = LLMRouter(settings)
+        try:
+            lang_block = _language_directive(language)
+            dir_sys = (
+                "You are a 3D Animation Scene & Camera Director for YouTube Shorts. "
+                "Given a user's exact script beats, assign rich varied 3D worlds, animated crowd counts (`bg_crowd`: 0-6), "
+                "dynamic camera angles, transitions, expressive character poses, props, and occasional cutaway cards.\n"
+                f"{lang_block}"
+            )
+            mode_rule = (
+                "STRICTLY preserve each beat's exact `narration` text unchanged — do NOT rewrite the user's words!"
+                if preserve_exact_words
+                else "Keep the user's exact story and meaning while lightly smoothing phrasing for spoken Shorts rhythm."
+            )
+            dir_prompt = (
+                f"TITLE/PREMISE: {clean_title}\n"
+                f"{mode_rule}\n"
+                f"SCRIPT LINES ({len(lines)} beats):\n"
+                + "\n".join(f"{i+1}. {ln}" for i, ln in enumerate(lines))
+                + "\n\nValid `setting`: medieval_bridge, blacksmith_shop, royal_tent, village_square, city_avenue, cafe_street, apartment_room, office_desk, grand_hall, courtroom, workshop_lab, outback_plains, ocean_ship, vault_bank, space_cosmos (ONLY pick settings matching the real story location!).\n"
+                "Valid `staging`: dialogue_pair, hero_solo, spy_balcony, desk_work, bed_danger, money_harvest, center_object.\n"
+                "Valid `story_objects` (0-3 items per beat matching THAT beat's action!): potted_plant, plastic_plant, watering_can, balcony_railing, zoom_reticle_hud, acid_bottle, drip_pipe, bed_frame, money_tree, coding_desk, dual_monitors, skyscraper_floors, vault_safe, treasure_chest.\n"
+                "Valid `camera`: establishing_crane, crane_pullback, desk_closeup, impact_shake, two_shot, over_shoulder, close_up, reaction_cut, dramatic_zoom, dutch_tilt, orbit_pan, low_angle, wide_shot.\n"
+                "Valid `transition`: whip_left, whip_right, zoom_punch, iris_pop, fade_black, cut.\n"
+                "Valid `shot_type`: mostly `character_scene`; use `cutaway_blueprint`, `cutaway_newspaper`, or `cutaway_document` ONLY when showing plans/documents.\n"
+                "Valid `scene_palette`: warm_day, sunset_gold, noir_night, tension_red, royal_interior, ocean_breeze.\n"
+                "Valid `action`: talk, walk, run, raise_weapon, thrust, block, sweat, lean_in, peek, drop, nod, sneak, film, water_plant, type, recoil, whisper, shush, point, celebrate, panic, facepalm, stamp.\n"
+                "Valid `prop`: none, spear, shield, sword, candle, crown, phone, coffee, microphone, money_bag, cash_stack, blueprint, document, trophy, wrench, magnifying_glass, megaphone, briefcase.\n"
+                "Include 1-3 `cues` per beat (`{\"trigger_phrase\": \"...\", \"actor\": 0, \"action\": \"...\", \"mood\": \"...\", \"camera\": \"...\", \"prop\": \"...\", \"prop_fx\": \"sparkle|flash|shake|web|nest|sweat|glow\", \"sfx\": \"none|whoosh|pop|riser|impact|ding|cash\"}`) anchored to exact spoken words!\n"
+                "Give cast distinct `hair_style` (short|spiky|parted|curly|bun|hoodie|bald) and `skin_tone` (warm|tan|fair|deep).\n"
+                "Never repeat the same (setting, camera) on consecutive beats!\n"
+                "Return JSON matching schema: title_candidates (list of 3), description, hashtags, hook_summary, loop_bridge, beats (matching exact beat count)."
+            )
+            data, provider = router.complete_json(dir_sys, dir_prompt)
+            raw_beats = data.get("beats", [])
+            if len(raw_beats) == len(lines):
+                for i, b in enumerate(raw_beats):
+                    b["beat_id"] = f"beat_{i+1}"
+                    if preserve_exact_words:
+                        b["narration"] = lines[i]
+                    b["requires_citation"] = False
+                    b["source_fact_ids"] = []
+                data["topic"] = clean_title
+                data["llm_provider_used"] = provider
+                _sanitize_storyboard_payload(data, valid_facts=set(), valid_media=[], visual_style="cartoon", is_creative=True)
+                return VideoScript.model_validate(data)
+        except Exception:
+            pass
+        finally:
+            router.close()
+
+    # Zero-token deterministic 3D scene & camera director
+    beats: list[StoryboardBeat] = []
+    for i, text in enumerate(lines):
+        st = SceneType.HOOK_CARD if i == 0 else (SceneType.OUTRO_LOOP if i == len(lines) - 1 else SceneType.TIMELINE_CARD)
+        beats.append(
+            StoryboardBeat(
+                beat_id=f"beat_{i+1}",
+                narration=text,
+                scene_type=st,
+                headline=clean_title[:40] if i == 0 else "",
+                subtext="",
+                sfx=SFXType.POP if i == 0 else (SFXType.IMPACT if i == len(lines) - 2 else SFXType.WHOOSH),
+                requires_citation=False,
+                source_fact_ids=[],
+                setting=settings_cycle[i % len(settings_cycle)],
+                camera=cameras_cycle[i % len(cameras_cycle)],
+                transition=trans_cycle[i % len(trans_cycle)] if i > 0 else "iris_pop",
+                staging="center_object" if i % 2 == 1 else "dialogue_pair",
+                story_objects=["dual_monitors"] if "code" in text.lower() else (["money_tree"] if "money" in text.lower() or "पैस" in text else []),
+                bg_crowd=3 if settings_cycle[i % len(settings_cycle)] in ("village_square", "city_avenue", "cafe_street") else 1,
+                mood=moods_cycle[i % len(moods_cycle)],
+                action=actions_cycle[i % len(actions_cycle)],
+                prop=props_cycle[i % len(props_cycle)],
+                shot_type="character_scene",
+                prop_text="",
+                scene_palette=palettes_cycle[i % len(palettes_cycle)],
+                active_speaker=i % 2,
+                cast=default_cast,
+            )
+        )
+    return VideoScript(
+        topic=clean_title,
+        title_candidates=[clean_title[:60], f"{clean_title[:45]} 😱", "Wait Until The End!"],
+        description=custom_script.strip()[:300],
+        hashtags=["#storytime", "#animation", "#shorts"],
+        hook_summary=lines[0],
+        loop_bridge=lines[-1],
+        llm_provider_used="custom_script_local",
+        fact_check_notes=["User-provided custom script directed with local 3D multi-camera engine (0 LLM tokens)."],
+        beats=beats,
+    )
+
+
+def _language_directive(language: str) -> str:
+    """Return crisp natural-speech language rules for script generation and critic passes."""
+    lang = (language or "en").strip().lower()
+    if lang == "hi":
+        return (
+            "LANGUAGE RULE (CRITICAL): Write ALL spoken narration (`narration`, `hook_summary`, `loop_bridge`, `title_candidates`, `description`) "
+            "in ULTRA-NATURAL everyday spoken Indian Hindi (Devanagari script: हिंदी) — exactly how popular Indian YouTube Shorts creators talk! "
+            "Use casual Hinglish loanwords written cleanly in Devanagari (like बिल्डिंग, बॉस, कोड, वाइब-कोडिंग, इंटरनेट, बिलियनेयर) instead of stiff textbook Sanskritized Hindi. "
+            "Add natural spoken hooks like 'अरे सुनो!', 'सोचो अगर...', 'तभी एक दिन...', 'और पता है क्या हुआ?'. "
+            "Keep JSON keys, `setting`, `camera`, `mood`, `action`, `prop`, `shot_type`, `scene_palette` in exact English enum values, "
+            "and keep short visual `headline` / `prop_text` punchy (2-4 words in English or simple Hindi/numbers like '₹10 CRORE TREE' or 'सिस्टम क्रैश').\n"
+        )
+    if lang == "hinglish":
+        return (
+            "LANGUAGE RULE (CRITICAL): Write ALL spoken narration (`narration`, `hook_summary`, `loop_bridge`, `title_candidates`, `description`) "
+            "in natural conversational Romanized Hinglish (Latin script, e.g. 'Arre suno! Socho agar is shehar mein jitna paisa, utni oonchi building pe ghar mile...'). "
+            "Sound 100% like a sharp Indian friend telling a crazy story—zero stiff English or robotic phrasing. "
+            "Keep JSON keys and enum fields (`setting`, `camera`, `mood`, `action`, `prop`, `shot_type`, `scene_palette`) in exact English enum values.\n"
+        )
+    return "LANGUAGE RULE: Write narration, titles, and captions in crisp, conversational everyday English.\n"
+
+
+def _sanitize_storyboard_payload(
+    payload: dict[str, Any],
+    *,
+    valid_facts: set[str],
+    valid_media: list[str],
+    visual_style: str,
+    is_creative: bool,
+    fallback_facts: list[str] | None = None,
+) -> None:
+    """Normalize LLM storyboard JSON fields against supported enum & 3D stage values."""
+    valid_media_set = set(valid_media)
+    used_media: set[str] = set()
+    alt_scenes = [SceneType.TIMELINE_CARD.value, SceneType.STAT_CALLOUT.value, SceneType.DIAGRAM_SPLIT.value]
+    alt_idx = 0
+
+    valid_hats = {"none", "top_hat", "bowler", "beret", "hard_hat", "captain", "detective", "crown", "cap"}
+    valid_hair = {"short", "spiky", "parted", "curly", "bun", "hoodie", "bald"}
+    valid_skin = {"warm", "tan", "fair", "deep", "cartoon_white"}
+    valid_shirts = {"suit", "vest", "stripes", "lab_coat", "overalls", "hoodie", "casual", "uniform", "tank_top", "apron"}
+    valid_builds = {"slim", "average", "heavy", "muscular"}
+    valid_acc = {"none", "mustache", "glasses", "monocle", "beard"}
+    valid_staging = {"dialogue_pair", "hero_solo", "spy_balcony", "desk_work", "bed_danger", "money_harvest", "center_object"}
+    valid_shots = {
+        "character_scene",
+        "cutaway_newspaper",
+        "cutaway_document",
+        "cutaway_tag",
+        "cutaway_sign",
+        "cutaway_blueprint",
+    }
+    valid_palettes = {"warm_day", "sunset_gold", "noir_night", "tension_red", "royal_interior", "ocean_breeze"}
+    valid_weather = {"auto", "clear", "clouds", "snow", "rain", "night_stars", "embers", "none"}
+    valid_trans = {"whip_left", "whip_right", "zoom_punch", "iris_pop", "fade_black", "cut"}
+    valid_prop_shapes = {
+        "box", "cylinder", "sphere", "cone", "torus", "arch", "screen", "plant", "tree", "vehicle",
+        "sign_board", "shelf_rack", "liquid_pour", "paint_roller_wall", "stopwatch_dial",
+        "swatch_card", "floor_crack", "bucket_bowl", "table_counter", "cell_bars",
+    }
+    valid_prop_motions = {"static", "spin", "bob", "pour", "drip", "glide", "sway", "pulse", "paint_stroke", "tick", "grow"}
+    valid_sfx = {s.value for s in SFXType}
+    valid_scenes = {s.value for s in SceneType}
+
+    def _map_setting(raw: str) -> str:
+        s = (raw or "").strip().lower()
+        toks = set(re.findall(r"[a-z0-9]+", s))
+        exact_known = {
+            "blacksmith_shop", "royal_tent", "medieval_bridge", "space_cosmos", "snowy_rails",
+            "train_car", "village_square", "cafe_street", "apartment_room", "office_desk",
+            "workshop_lab", "courtroom", "vault_bank", "ocean_ship", "grand_hall", "outback_plains", "city_avenue",
+        }
+        if s in exact_known:
+            return s
+        if toks & {"blacksmith", "forge", "anvil", "smithy"}:
+            return "blacksmith_shop"
+        if toks & {"tent", "pavilion", "campsite"}:
+            return "royal_tent"
+        if toks & {"medieval", "battlefield", "kingdom", "warfront"} or ("bridge" in toks and not (toks & {"city", "brooklyn", "golden"})):
+            return "medieval_bridge"
+        if toks & {"space", "cosmos", "planet", "orbit", "mars", "moon"}:
+            return "space_cosmos"
+        if toks & {"arctic", "snow", "snowy", "ice", "frozen", "tundra", "blizzard", "glacier", "rails", "railway"}:
+            return "snowy_rails"
+        if toks & {"train", "trains", "subway", "locomotive", "wagon", "carriage", "boxcar", "railcar"} or ("tail" in toks and "train" in toks):
+            return "train_car"
+        if toks & {"apartment", "room", "bedroom", "kitchen", "balcony", "home", "house", "basement", "library", "attic", "living"}:
+            return "apartment_room"
+        if toks & {"hall", "hallway", "corridor", "luxury", "palace", "hotel", "mansion", "ballroom", "lobby", "dining"}:
+            return "grand_hall"
+        if toks & {"office", "desk", "cubicle", "corp", "boardroom"}:
+            return "office_desk"
+        if toks & {"lab", "workshop", "factory", "reactor", "server"}:
+            return "workshop_lab"
+        if toks & {"greenhouse", "garden", "village", "forest", "farm", "park", "backyard", "yard"}:
+            return "village_square"
+        if toks & {"cafe", "coffee", "bistro", "diner", "restaurant"}:
+            return "cafe_street"
+        if toks & {"court", "courtroom", "judge", "trial"}:
+            return "courtroom"
+        if toks & {"vault", "bank"}:
+            return "vault_bank"
+        if toks & {"ocean", "sea", "ship", "boat", "deck", "yacht"}:
+            return "ocean_ship"
+        if toks & {"outback", "desert", "canyon", "plains", "mesa"}:
+            return "outback_plains"
+        return "city_avenue"
+
+    def _map_camera(raw: str) -> str:
+        c = (raw or "").strip().lower()
+        if "top_down" in c or "overhead" in c:
+            return "top_down"
+        if "prop_zoom" in c or "card_zoom" in c or "swatch" in c:
+            return "prop_zoom"
+        if "pullback" in c or "aerial" in c:
+            return "crane_pullback"
+        if "desk" in c or "blueprint" in c:
+            return "desk_closeup"
+        if "impact" in c:
+            return "impact_shake"
+        if "crane" in c or "drone" in c or "fly" in c:
+            return "establishing_crane"
+        if "shoulder" in c:
+            return "over_shoulder"
+        if "dutch" in c or "tilt" in c:
+            return "dutch_tilt"
+        if "orbit" in c or "pan" in c:
+            return "orbit_pan"
+        if "track" in c:
+            return "tracking_shot"
+        if "handheld" in c or "shake" in c:
+            return "handheld_shake"
+        if "zoom" in c or "push" in c:
+            return "dramatic_zoom"
+        if "reaction" in c:
+            return "reaction_cut"
+        if "close" in c:
+            return "close_up"
+        if "low" in c:
+            return "low_angle"
+        if "wide" in c or "static" in c:
+            return "wide_shot"
+        return "two_shot"
+
+    def _map_action(raw: str) -> str:
+        a = (raw or "").strip().lower()
+        valid_actions = (
+            "talk", "walk", "run", "raise_weapon", "thrust", "block", "recoil", "sweat",
+            "whisper", "lean_in", "peek", "point", "celebrate", "panic", "shiver", "sneak",
+            "film", "water_plant", "type", "facepalm", "stamp", "drop", "nod",
+            "paint_wall", "pour", "hold_card", "drag", "land_heavy",
+        )
+        for valid_a in valid_actions:
+            if valid_a == a:
+                return valid_a
+        if any(k in a for k in ("paint", "brush", "roller")):
+            return "paint_wall"
+        if any(k in a for k in ("pour", "mix", "stir", "splash")):
+            return "pour"
+        if any(k in a for k in ("hold_card", "show_card", "swatch", "present", "stopwatch")):
+            return "hold_card"
+        if any(k in a for k in ("drag", "escort", "haul", "pull_in", "carry")):
+            return "drag"
+        if any(k in a for k in ("stomp", "slam", "land_heavy", "thud", "crack")):
+            return "land_heavy"
+        if any(k in a for k in ("thrust", "throw", "hurl", "pierce", "stab", "strike", "lunge")):
+            return "thrust"
+        if any(k in a for k in ("raise", "swing", "aim", "lift", "brandish")):
+            return "raise_weapon"
+        if any(k in a for k in ("block", "shield", "defend", "brace", "guard")):
+            return "block"
+        if any(k in a for k in ("sweat", "nervous", "trembl")):
+            return "sweat"
+        if any(k in a for k in ("lean", "conspir")):
+            return "lean_in"
+        if any(k in a for k in ("peek", "spy", "peer")):
+            return "peek"
+        if any(k in a for k in ("drop", "toss", "fall")):
+            return "drop"
+        if any(k in a for k in ("nod", "agree")):
+            return "nod"
+        if any(k in a for k in ("run", "rush", "sprint", "chase")):
+            return "run"
+        if any(k in a for k in ("walk", "march", "patrol")):
+            return "walk"
+        if any(k in a for k in ("cold", "freez", "shiver")):
+            return "shiver"
+        if any(k in a for k in ("fight", "collaps", "scream", "crash", "panic")):
+            return "panic"
+        if any(k in a for k in ("star", "observ", "shock", "recoil")):
+            return "recoil"
+        if any(k in a for k in ("whisper", "huddle")):
+            return "whisper"
+        return "talk"
+
+    def _map_arch_theme(raw_theme: str, raw_setting: str, narration_txt: str) -> str:
+        t = (raw_theme or "").strip().lower()
+        combo = f"{t} {raw_setting} {narration_txt}".lower()
+        valid_themes = {"default", "luxury_gold", "gritty_slum", "lush_greenhouse", "industrial_engine", "spooky_haunted", "cyber_tech", "royal_palace"}
+        if t in valid_themes and t != "default":
+            return t
+        if any(k in combo for k in ("luxury", "rich", "gold", "champagne", "banquet", "vip", "mansion", "dining")):
+            return "luxury_gold"
+        if any(k in combo for k in ("tail", "slum", "starv", "dirty", "rust", "prison", "cage", "poor")):
+            return "gritty_slum"
+        if any(k in combo for k in ("greenhouse", "garden", "jungle", "green")):
+            return "lush_greenhouse"
+        if any(k in combo for k in ("engine", "turbine", "reactor", "machin", "boiler")):
+            return "industrial_engine"
+        if any(k in combo for k in ("haunt", "ghost", "creepy", "horror", "blood", "curse", "demon")):
+            return "spooky_haunted"
+        if any(k in combo for k in ("cyber", "hacker", "ai ", "code", "server", "neon")):
+            return "cyber_tech"
+        return "default"
+
+    def _safe_float(val: Any, default: float, lo: float, hi: float) -> float:
+        try:
+            num = float(val) if val is not None else default
+        except (TypeError, ValueError):
+            num = default
+        return float(max(lo, min(hi, num)))
+
+    payload["description"] = str(payload.get("description") or payload.get("topic") or "Animated YouTube Short.")
+    payload["hook_summary"] = str(payload.get("hook_summary") or "Hook beat")
+    payload["loop_bridge"] = str(payload.get("loop_bridge") or "")
+    titles = [str(t).strip() for t in (payload.get("title_candidates") or []) if str(t).strip()]
+    payload["title_candidates"] = titles[:5] or [str(payload.get("topic") or "Animated Short")[:60]]
+    payload["hashtags"] = [str(h).strip() for h in (payload.get("hashtags") or []) if str(h).strip()]
+    payload["fact_check_notes"] = [str(n).strip() for n in (payload.get("fact_check_notes") or []) if str(n).strip()]
+
+    for i, beat in enumerate(payload.get("beats", [])):
+        beat["beat_id"] = str(beat.get("beat_id") or f"beat_{i + 1}")
+        narr = str(beat.get("narration") or beat.get("headline") or "Watch closely.").strip()
+        if len(narr) < 3:
+            narr = (narr + "...")[:10]
+        beat["narration"] = narr
+        if is_creative:
+            beat["requires_citation"] = False
+            beat["source_fact_ids"] = []
+        else:
+            filtered = [fid for fid in (beat.get("source_fact_ids") or []) if fid in valid_facts]
+            beat["source_fact_ids"] = filtered or (fallback_facts or [])
+        beat["headline"] = str(beat.get("headline") or "")[:70]
+        beat["subtext"] = str(beat.get("subtext") or "")[:140]
+        beat["stat_value"] = str(beat.get("stat_value") or "")[:32]
+        beat["stat_label"] = str(beat.get("stat_label") or "")[:48]
+        beat["visual_query"] = str(beat.get("visual_query") or "")[:120]
+        beat["visual_focus"] = str(beat.get("visual_focus") or "")[:48]
+        beat["prop_text"] = str(beat.get("prop_text") or "")[:40]
+        beat["prop"] = str(beat.get("prop") or "none")[:32]
+        beat["mood"] = str(beat.get("mood") or "deadpan")[:24]
+        raw_set = str(beat.get("setting") or "")
+        beat["setting"] = _map_setting(raw_set)
+        beat["arch_theme"] = _map_arch_theme(str(beat.get("arch_theme") or ""), raw_set, str(beat.get("narration") or ""))
+        beat["camera"] = _map_camera(str(beat.get("camera") or ""))
+        beat["action"] = _map_action(str(beat.get("action") or ""))
+        sv = beat.get("split_view")
+        if isinstance(sv, dict) and sv.get("left_setting") and sv.get("right_setting"):
+            beat["split_view"] = {
+                "left_setting": _map_setting(str(sv.get("left_setting") or "")),
+                "left_theme": _map_arch_theme(str(sv.get("left_theme") or ""), str(sv.get("left_setting") or ""), str(sv.get("left_label") or "")),
+                "left_label": str(sv.get("left_label") or "SIDE A")[:22],
+                "right_setting": _map_setting(str(sv.get("right_setting") or "")),
+                "right_theme": _map_arch_theme(str(sv.get("right_theme") or ""), str(sv.get("right_setting") or ""), str(sv.get("right_label") or "")),
+                "right_label": str(sv.get("right_label") or "SIDE B")[:22],
+            }
+        else:
+            beat["split_view"] = None
+
+        ws = beat.get("world_spec")
+        if isinstance(ws, dict):
+            valid_rooms = {"enclosed_room", "hallway_catwalk", "shop_counter", "outdoor_street", "lab_stage"}
+            valid_wpats = {"brick", "tile", "wood", "concrete", "plaster", "none"}
+            valid_fpats = {"concrete", "wood", "tile", "grass", "cobble", "grid"}
+            valid_fix = {"fluorescent", "chandelier", "spotlight", "none"}
+            rt = str(ws.get("room_type") or "enclosed_room").strip().lower()
+            wp = str(ws.get("wall_pattern") or "brick").strip().lower()
+            fp = str(ws.get("floor_pattern") or "concrete").strip().lower()
+            cf = str(ws.get("ceiling_fixture") or "fluorescent").strip().lower()
+            beat["world_spec"] = {
+                "room_type": rt if rt in valid_rooms else "enclosed_room",
+                "wall_color": str(ws.get("wall_color") or "#334155")[:16],
+                "wall_pattern": wp if wp in valid_wpats else "brick",
+                "floor_color": str(ws.get("floor_color") or "#475569")[:16],
+                "floor_pattern": fp if fp in valid_fpats else "concrete",
+                "window_bars": bool(ws.get("window_bars", False)),
+                "light_shaft": bool(ws.get("light_shaft", True)),
+                "ceiling_fixture": cf if cf in valid_fix else "fluorescent",
+                "sign_text": str(ws.get("sign_text") or "")[:28],
+                "inner_door_color": str(ws.get("inner_door_color") or "")[:16],
+            }
+        else:
+            beat["world_spec"] = None
+        if beat.get("shot_type") not in valid_shots:
+            beat["shot_type"] = "character_scene"
+        if beat.get("staging") not in valid_staging:
+            beat["staging"] = "dialogue_pair"
+        if beat.get("speak_mode") not in ("narrator", "dialogue"):
+            beat["speak_mode"] = "narrator"
+        raw_nar = str(beat.get("narration") or "").strip()
+        if beat["speak_mode"] == "narrator" and re.match(r'^["“].+["”!?.,]*$', raw_nar):
+            beat["speak_mode"] = "dialogue"
+        if beat.get("weather") not in valid_weather:
+            beat["weather"] = "auto"
+        beat["story_objects"] = [str(x).strip()[:32] for x in (beat.get("story_objects") or []) if str(x).strip()][:4]
+        clean_props = []
+        for cp in (beat.get("custom_props") or [])[:5]:
+            if not isinstance(cp, dict):
+                continue
+            sh = cp.get("shape", "box")
+            mo = cp.get("motion", "static")
+            clean_props.append(
+                {
+                    "shape": sh if sh in valid_prop_shapes else "box",
+                    "color": str(cp.get("color") or "#64748b")[:16],
+                    "label": str(cp.get("label") or "")[:24],
+                    "x": _safe_float(cp.get("x"), 0.0, -3.5, 3.5),
+                    "y": _safe_float(cp.get("y"), 0.6, 0.0, 4.5),
+                    "z": _safe_float(cp.get("z"), 0.0, -4.5, 2.5),
+                    "sx": _safe_float(cp.get("sx"), 1.0, 0.2, 4.0),
+                    "sy": _safe_float(cp.get("sy"), 1.0, 0.2, 4.0),
+                    "sz": _safe_float(cp.get("sz"), 1.0, 0.2, 4.0),
+                    "motion": mo if mo in valid_prop_motions else "static",
+                }
+            )
+        beat["custom_props"] = clean_props
+        if beat.get("scene_palette") not in valid_palettes:
+            beat["scene_palette"] = "warm_day"
+        if beat.get("transition") not in valid_trans:
+            beat["transition"] = "iris_pop" if i == 0 else "whip_left"
+        private_rooms = {"apartment_room", "workshop_lab", "blacksmith_shop", "vault_bank", "royal_tent", "space_cosmos"}
+        default_crowd = 0 if beat.get("setting") in private_rooms else 2
+        try:
+            raw_crowd = beat.get("bg_crowd")
+            beat["bg_crowd"] = max(0, min(6, int(raw_crowd))) if raw_crowd is not None else default_crowd
+        except (TypeError, ValueError):
+            beat["bg_crowd"] = default_crowd
+        try:
+            raw_sp = beat.get("active_speaker")
+            beat["active_speaker"] = max(0, min(5, int(raw_sp))) if raw_sp is not None else 0
+        except (TypeError, ValueError):
+            beat["active_speaker"] = 0
+        if beat.get("scene_type") not in valid_scenes:
+            beat["scene_type"] = SceneType.TIMELINE_CARD.value
+        if beat.get("sfx") not in valid_sfx:
+            beat["sfx"] = SFXType.POP.value
+
+        sanitized_cast = []
+        for ch in beat.get("cast") or []:
+            if not isinstance(ch, dict):
+                continue
+            hat = ch.get("hat", "none")
+            hair = ch.get("hair_style", "short")
+            skin = ch.get("skin_tone", "warm")
+            shirt = ch.get("shirt_style", "casual")
+            acc = ch.get("accessory", "none")
+            build = str(ch.get("body_build") or "average").strip().lower()
+            sanitized_cast.append(
+                {
+                    "name": str(ch.get("name") or "Character")[:32],
+                    "hat": hat if hat in valid_hats else "none",
+                    "hair_style": hair if hair in valid_hair else "short",
+                    "skin_tone": skin if skin in valid_skin else "warm",
+                    "outfit_color": str(ch.get("outfit_color") or "#334155")[:16],
+                    "shirt_style": shirt if shirt in valid_shirts else "casual",
+                    "accessory": acc if acc in valid_acc else "none",
+                    "body_build": build if build in valid_builds else "average",
+                }
+            )
+        beat["cast"] = sanitized_cast
+
+        valid_prop_fx = {"", "none", "sparkle", "flash", "shake", "web", "nest", "sweat", "dust", "glow"}
+        clean_cues = []
+        for qc in (beat.get("cues") or [])[:4]:
+            if not isinstance(qc, dict):
+                continue
+            q_fx = str(qc.get("prop_fx") or "").strip().lower()
+            q_sfx = str(qc.get("sfx") or "none").strip().lower()
+            q_spk = str(qc.get("speak_mode") or "").strip().lower()
+            q_cam = str(qc.get("camera") or "").strip()
+            q_act = str(qc.get("action") or "").strip()
+            try:
+                q_actor = max(-1, min(5, int(qc.get("actor", 0))))
+            except (TypeError, ValueError):
+                q_actor = 0
+            clean_cues.append(
+                {
+                    "trigger_phrase": str(qc.get("trigger_phrase") or "")[:40],
+                    "actor": q_actor,
+                    "action": _map_action(q_act) if q_act else "",
+                    "mood": str(qc.get("mood") or "")[:24],
+                    "camera": _map_camera(q_cam) if q_cam else "",
+                    "prop": str(qc.get("prop") or "")[:32],
+                    "prop_fx": q_fx if q_fx in valid_prop_fx else "",
+                    "sfx": q_sfx if q_sfx in valid_sfx else SFXType.NONE.value,
+                    "speak_mode": q_spk if q_spk in ("narrator", "dialogue") else "",
+                }
+            )
+        beat["cues"] = clean_cues
+
+        # Ground action tightly to actual story text so characters never randomly dance/panic/shiver when calm
+        n_low_act = narr.lower()
+        cur_act = str(beat.get("action") or "talk")
+        if cur_act == "celebrate" and not re.search(r"\b(win|wins|won|winner|jackpot|victory|party|cheer\w*|celebrat\w*)\b|जीत|जश्न|पार्टी", n_low_act):
+            beat["action"] = "hold_card" if re.search(r"\b(candy|mint|jar|gold|show|card|gift)\b|कैंडी|टॉफ़ी", n_low_act) else ("point" if beat["speak_mode"] == "dialogue" else "talk")
+        elif cur_act == "shiver" and not re.search(r"\b(cold|freez\w*|snow\w*|ice|icy|shiver\w*|chill\w*|scared|ghost\w*)\b|ठंड|बर्फ|डर|कांप", n_low_act):
+            beat["action"] = "talk"
+        elif cur_act == "panic" and not re.search(r"\b(scream\w*|yell\w*|panic\w*|crash\w*|fire|alarm\w*|run|running|emergency)\b|चिल्ला|चीख|हड़कंप", n_low_act):
+            beat["action"] = "recoil" if re.search(r"\b(shock\w*|froze|gasp\w*|stare\w*|saw)\b|देखा|दंग|हैरान", n_low_act) else "talk"
+
+        if not beat.get("cues"):
+            n_low = narr.lower()
+            cue_rules = [
+                (("scream", "shout", "yell", "roar", "चिल्ला", "चीख"), "recoil", "shocked", "impact_shake", "shake"),
+                (("won", "winner", "jackpot", "victory", "party", "जीत", "जश्न"), "celebrate", "excited", "two_shot", "sparkle"),
+                (("point", "look", "stare", "saw", "freeze", "froze", "देखा", "इशारा", "सन्न"), "point", "wide_eyed", "reaction_cut", ""),
+                (("whisper", "secret", "quiet", "sneak", "चुपके", "राज़", "फुसफुस"), "whisper", "scheming", "close_up", ""),
+                (("run", "sprint", "chase", "dash", "escape", "भाग", "दौड़"), "run", "sweating", "handheld_shake", "dust"),
+                (("flash", "glow", "spark", "candy", "mint", "treasure", "gold", "चमक", "टॉफ़ी", "कैंडी"), "hold_card", "excited", "dramatic_zoom", "sparkle"),
+                (("fail", "crash", "broke", "oops", "delete", "wrong", "गड़बड़", "फँस", "पकड़"), "facepalm", "embarrassed", "dutch_tilt", "sweat"),
+            ]
+            for words_tup, c_act, c_mood, c_cam, c_fx in cue_rules:
+                hit_tok = next((tok for tok in narr.split() if any(re.sub(r"[^\w\u0900-\u097f]", "", tok.lower()).startswith(w) for w in words_tup)), None)
+                if hit_tok:
+                    beat["cues"].append(
+                        {
+                            "trigger_phrase": hit_tok.strip(".,!?'\"।")[:24],
+                            "actor": 0,
+                            "action": c_act,
+                            "mood": c_mood,
+                            "camera": c_cam,
+                            "prop": "",
+                            "prop_fx": c_fx,
+                            "sfx": "pop",
+                            "speak_mode": "",
+                        }
+                    )
+                    break
+
+        # Auto-attach recognizable 3D story objects / hand props if narration mentions concrete items
+        n_low = narr.lower()
+        obj_hints = [
+            (("candy", "mint", "sweet", "sugar", "कैंडी", "टॉफ़ी", "मिठाई", "जार"), "candy_jar", "candy"),
+            (("lie detector", "polygraph", "सच बोलने वाली मशीन", "डिटेक्टर"), "lie_detector", "document"),
+            (("coffee machine", "espresso", "coffee", "latte", "कॉफ़ी"), "coffee_machine", "coffee"),
+            (("fridge", "refrigerator", "freezer", "फ्रिज"), "fridge", ""),
+            (("pizza", "burger", "food", "slice", "पिज़्ज़ा", "बर्गर"), "pizza", "pizza"),
+            (("mirror", "reflection", "आईना", "शीशा"), "mirror", ""),
+            (("elevator", "lift", "लिफ्ट"), "skyscraper_floors", ""),
+            (("phone", "text", "call", "फ़ोन", "मोबाइल"), "", "phone"),
+            (("laptop", "server", "code", "database", "screen", "लैपटॉप", "सर्वर"), "coding_desk", "laptop"),
+            (("money", "cash", "billion", "dollar", "पैस", "रुपये", "करोड़"), "", "cash_stack"),
+        ]
+        for kws, so_name, p_name in obj_hints:
+            if any(k in n_low for k in kws):
+                if so_name and so_name not in beat["story_objects"] and len(beat["story_objects"]) < 4:
+                    beat["story_objects"].append(so_name)
+                if p_name and beat["prop"] == "none":
+                    beat["prop"] = p_name
+
+        mid = beat.get("media_asset_id")
+        if mid not in valid_media_set:
+            mid = None
+        if beat.get("scene_type") == SceneType.HOOK_CARD.value:
+            if mid is None and valid_media and visual_style != "cartoon":
+                mid = valid_media[0]
+        elif beat.get("scene_type") in (SceneType.ARCHIVAL_MEDIA.value, SceneType.STOCK_CLIP.value):
+            if mid is None:
+                mid = next((m for m in valid_media if m not in used_media), None)
+            if mid is None:
+                beat["scene_type"] = alt_scenes[alt_idx % len(alt_scenes)]
+                alt_idx += 1
+        else:
+            mid = None
+        if mid:
+            used_media.add(mid)
+        beat["media_asset_id"] = mid
+
+
+def generate_grounded_script(
+    dossier: ResearchDossier,
+    settings: Settings,
+    aspect_ratio: AspectRatio = AspectRatio.SHORTS,
+    allow_template_fallback: bool = True,
+    playbook_guidance: list[str] | None = None,
+    visual_style: str = "cartoon",
+    story_mode: str = "auto",
+    language: str = "en",
+) -> VideoScript:
+    """Two-pass script generation (What-If / Plot-Twist / Comedy / Mystery OR true-story) + critic."""
+    router = LLMRouter(settings)
+    context = _format_dossier_context(dossier)
+    lang_block = _language_directive(language)
+    guidance_block = ""
+    if playbook_guidance:
+        guidance_block = "\nPLAYBOOK STYLE RULES (learned from niche winners):\n" + "\n".join(
+            f"- {g}" for g in playbook_guidance[:5]
+        ) + "\n"
+
+    resolved_genre = classify_story_mode(dossier.topic, story_mode)
+    is_creative = resolved_genre in _CREATIVE_STORY_MODES
+
+    lang_norm = (language or "en").strip().lower()
+    if lang_norm == "hi":
+        lang_voice_rule = "- Speak ONLY in ultra-natural everyday conversational Indian Hindi (Devanagari: हिंदी, mixed with casual spoken words like बॉस, कॉफ़ी, फ़ोन written in Devanagari). NEVER write narration sentences in English!\n"
+        example_block = (
+            "QUALITY EXAMPLE (THIS IS HOW NATURAL & FUN THE HINDI STORY SHOULD SOUND):\n"
+            "  Beat 1: 'अरे सुनो! रात के दो बजे मेरा पड़ोसी नकली पौधों को पानी दे रहा था।'\n"
+            "  Beat 2: 'हर रात वह चुपचाप बालकनी पर आकर ऐसे ही खड़ा रहता था जैसे कुछ हुआ ही ना हो।'\n"
+            "  Beat 3: 'तो मैंने कैमरे से ज़ूम करके देखा... और मेरे होश उड़ गए!'\n"
+        )
+    elif lang_norm == "hinglish":
+        lang_voice_rule = "- Speak ONLY in natural conversational Romanized Hinglish (Latin script, e.g. 'Arre suno! Raat ke do baje mera padosi...'). NEVER output pure textbook English!\n"
+        example_block = (
+            "QUALITY EXAMPLE (THIS IS HOW NATURAL & FUN THE HINGLISH STORY SHOULD SOUND):\n"
+            "  Beat 1: 'Arre suno! Raat ke do baje mera padosi plastic ke paudhon ko paani de raha tha.'\n"
+            "  Beat 2: 'Roz woh chupchap balcony pe aata tha jaise bilkul normal baat ho.'\n"
+            "  Beat 3: 'Phir maine camera zoom kiya... aur meri bolti band ho gayi!'\n"
+        )
+    else:
+        lang_voice_rule = "- Speak in plain, everyday human English (simple conversational words, NO confusing sci-fi jargon, NO stiff literary sentences like 'the flavor remains', NO vague poetry).\n"
+        example_block = (
+            "QUALITY EXAMPLE (THIS IS HOW NATURAL & FUN THE WRITING SHOULD SOUND):\n"
+            "  Beat 1: 'My entire apartment is quiet—except for the neighbor across from me watering plastic plants at 2 AM.'\n"
+            "  Beat 2: 'Every single night he steps onto the balcony with a watering can like it is totally normal.'\n"
+            "  Beat 3: 'So I zoomed in with my camera... and froze.' -> (Wait, simple, relatable, instantly interesting!)\n"
+            "  AVOID BAD STIFF WRITING LIKE: 'I ate a forbidden mint and saw history erased. The flavor remains.'\n"
+        )
+
+    if is_creative and visual_style == "cartoon" and aspect_ratio == AspectRatio.SHORTS:
+        target_words = "75 to 105 words total STRICTLY (26-38 seconds spoken)"
+        beat_count = "7 to 10 fast punchy scenes (2.5-4.0 seconds per scene!)"
+        genre_guide = _STORY_STYLE_GUIDES.get(resolved_genre, _STORY_STYLE_GUIDES["twist_story"])
+        draft_system = (
+            "You are a master viral YouTube Shorts 3D animation storyteller whose videos get millions of views because "
+            "EVERYONE understands the story on the first listen and stays hooked to the very last second.\n"
+            "Write ONE crystal-clear, relatable, easy-to-follow 30-42 second story strictly matching the requested GENRE and LANGUAGE.\n"
+            "STORYTELLING CLARITY & HOOK RULES (MOST IMPORTANT PART!):\n"
+            "- BEAT 1 MUST STOP THE SCROLL IN 3 SECONDS: Start mid-conflict, mid-mistake, or with a shocking curiosity gap in <= 14 simple words! NEVER open with slow intros.\n"
+            f"{lang_voice_rule}"
+            "- NEVER repeat the same idea or sentence across beats! Tell ONE escalating step-by-step story: Instant Hook -> Rising Mistake/Clue -> Comedic or Terrifying Twist -> Sharp Payoff Punchline.\n"
+            "- Every beat MUST flow cleanly from the previous beat using natural conversational story connectors.\n"
+            "- Use natural vocal contrast (`!`, `?`, `—`, and spoken `speak_mode: dialogue` lines) so the voice actor sounds genuinely excited, panicked, whispering, or deadpan—never monotone!\n"
+            "- Keep character feelings concrete and visual (what are they looking at, hiding, holding, or reacting to RIGHT NOW?).\n"
+            f"{genre_guide}\n{lang_block}"
+        )
+        draft_prompt = (
+            f"Create an original 3D animated YouTube Short storyboard strictly in genre [{resolved_genre.upper()}] for PREMISE: {dossier.topic}\n"
+            f"{genre_guide}\n{lang_block}"
+            f"Length constraint: {target_words} across {beat_count} (AIM FOR ~90 words total across 8-9 connected beats so the story feels complete, funny/thrilling, and never rushed!).\n"
+            f"{example_block}"
+            "STORY CONTINUITY & COHERENCE RULES (CRITICAL — VIEWERS MUST UNDERSTAND EVERY BEAT!):\n"
+            "- Write ONE continuous, connected story from Beat 1 to the final beat: every beat must pick up directly from the beat before it using natural story bridges.\n"
+            "- Keep character names, roles, hair/hats, and outfit colors CONSISTENT across beats! NEVER rename characters mid-story.\n"
+            "- Keep the SAME `setting` on consecutive beats whenever characters are still in the same room/location (e.g., an apartment story stays in `apartment_room` until someone actually leaves!). Create visual variety by switching `camera`, `action`, `mood`, `speak_mode`, and `cues` rather than teleporting locations.\n"
+            "NARRATOR vs CHARACTER SPEAKING RULE (CRITICAL — DO NOT LIP-FLAP DURING COMMENTARY!):\n"
+            "- Use `speak_mode: 'narrator'` whenever the line is 3rd-person narrator OR internal thoughts describing what happens ('Every night he crept out...', 'I rushed home to check...'). Characters perform silent expressive `action` (`walk|run|shiver|type|sneak|film|water_plant|recoil`) with reactive faces and CLOSED mouths!\n"
+            "- Use `speak_mode: 'dialogue'` (AND pick the talking character index in `active_speaker`: 0, 1, or 2) whenever a character actually speaks out loud or confronts someone (e.g. 'Stop the engine!', 'Who are you?!', 'I did it because...'). Mix narrator setup + character dialogue naturally when characters converse or react vocally!\n"
+            "- ALWAYS include at least 1 character in `cast` on story beats where a person acts or reacts (`cast: []` ONLY for pure wide vehicle/machine establishing shots).\n"
+            "STORY-SPECIFIC IMMERSIVE PROCEDURAL WORLD & ACTION RULES (NEVER USE GENERIC REPEATED BACKDROPS!):\n"
+            "- Design a custom `world_spec` object whenever a story takes place in a specific environment (prison cell, hallway catwalk, paint shop, hospital, kitchen, classroom, alley, vault, etc.) instead of forcing every beat into plain streets:\n"
+            "  `world_spec`: `{\"room_type\": \"enclosed_room|hallway_catwalk|shop_counter|outdoor_street|lab_stage\", \"wall_color\": \"#hex\", \"wall_pattern\": \"brick|tile|wood|concrete|plaster\", \"floor_color\": \"#hex\", \"floor_pattern\": \"concrete|wood|tile|grass|cobble|grid\", \"window_bars\": false, \"light_shaft\": true, \"ceiling_fixture\": \"fluorescent|chandelier|spotlight|none\", \"sign_text\": \"SHORT LABEL\", \"inner_door_color\": \"#hex or ''\"}`\n"
+            "- Match `arch_theme` (`luxury_gold|gritty_slum|lush_greenhouse|industrial_engine|spooky_haunted|cyber_tech|royal_palace|default`) to the mood.\n"
+            "- WHENEVER a beat contrasts two worlds or sides ('starving in the tail vs luxury in the front', 'before vs after'), set `split_view`: `{\"left_setting\":\"train_car\",\"left_theme\":\"gritty_slum\",\"left_label\":\"THE TAIL\",\"right_setting\":\"train_car\",\"right_theme\":\"luxury_gold\",\"right_label\":\"LUXURY\"}` with 2 contrasting characters!\n"
+            "- NEVER use boring abstract text cards — use `shot_type: 'character_scene'` showing LIVE physical interaction + custom props, OR use `cutaway_document` / `cutaway_tag` ONLY when reading a handwritten note/recipe!\n"
+            "- Populate BOTH `story_objects` AND rich labeled `custom_props` (`shape`: box|cylinder|sphere|cone|torus|arch|screen|plant|tree|vehicle|sign_board|shelf_rack|liquid_pour|paint_roller_wall|stopwatch_dial|swatch_card|floor_crack|bucket_bowl|table_counter|cell_bars, `label`: crisp readable label like 'P-618' or 'PAINT SHOP', `color` hex, `x/y/z`, `sx/sy/sz`, `motion`: static|spin|bob|pour|drip|glide|sway|pulse|paint_stroke|tick|grow) so the exact props described in that beat appear and animate on screen!\n"
+            "- Match `prop` (`none|paint_roller|stopwatch|swatch_card|paint_can|spear|shield|sword|candle|crown|camera|laptop|phone|flashlight|key|book|knife|plate|box|bottle|flower|coffee|microphone|money_bag|cash_stack|blueprint|document|trophy|wrench|magnifying_glass|megaphone|briefcase`) whenever a character holds something!\n"
+            "- Give characters distinct silhouettes & costumes (`body_build`: slim|average|heavy|muscular, `hat`: none|cap|top_hat|bowler|beret|hard_hat|captain|detective|crown, `shirt_style`: hoodie|casual|suit|vest|lab_coat|overalls|uniform|tank_top|apron, `hair_style`: short|spiky|parted|curly|bun|hoodie|bald, `skin_tone`: warm|tan|fair|deep).\n"
+            "- Use expressive choreographed `action` (`paint_wall|pour|hold_card|drag|land_heavy|talk|walk|run|raise_weapon|thrust|block|sweat|lean_in|peek|drop|nod|shiver|sneak|film|water_plant|type|recoil|whisper|shush|point|celebrate|panic|facepalm|stamp`) & `camera` (`top_down|prop_zoom|establishing_crane|crane_pullback|desk_closeup|impact_shake|over_shoulder|two_shot|close_up|dramatic_zoom|reaction_cut|dutch_tilt|orbit_pan|tracking_shot|handheld_shake|low_angle|wide_shot`)!\n"
+            "- ACTION FIDELITY RULE (CRITICAL): Match `action` strictly to what happens in that beat's `narration`—use calm grounded poses (`talk|nod|lean_in|point|hold_card|type|film|whisper`) unless the line literally says someone is cheering (`celebrate`), screaming (`panic`), running (`run`), or shivering (`shiver`)!\n"
+            "- WORD-ANCHORED ACTION SYNC (`cues` — CRITICAL SO ACTIONS HAPPEN EXACTLY WHEN SPOKEN!):\n"
+            "  Include 2 to 3 `cues` per beat tied to exact 1-3 word phrases inside `narration`! Each cue triggers right when the narrator speaks `trigger_phrase`:\n"
+            "  `{\"trigger_phrase\": \"sparkled\", \"actor\": 1, \"action\": \"block\", \"mood\": \"smug\", \"camera\": \"dramatic_zoom\", \"prop\": \"shield\", \"prop_fx\": \"sparkle\", \"sfx\": \"ding\"}`.\n"
+            "  Use `prop_fx` (`sparkle|flash|shake|web|nest|sweat|dust|glow`) for visual comedy/impact moments (e.g. `web`+`nest` when waiting a long time, `sweat` when nervous, `sparkle` on gleaming shields/gold, `flash`+`shake` on strikes)!\n"
+            "- Pick `weather` matching scenario: `snow` (blizzard/winter), `rain` (storm), `night_stars` (outdoor night), `embers` (danger/fire), `clouds` (daytime outdoor sky only — NEVER clouds inside rooms!), `clear`, or `none`.\n"
+            "- Pick `staging`: `spy_balcony`, `bed_danger`, `desk_work`, `money_harvest`, `center_object`, `dialogue_pair`, or `hero_solo`.\n"
+            "- ONLY choose a `setting` that matches the real story location (`medieval_bridge|blacksmith_shop|royal_tent|train_car|snowy_rails|apartment_room|city_avenue|cafe_street|village_square|office_desk|grand_hall|courtroom|workshop_lab|outback_plains|ocean_ship|vault_bank|space_cosmos`) — do NOT teleport characters to unrelated places!\n"
+            "- NEVER repeat the exact same `camera` on two consecutive beats!\n"
+            "- Vary `scene_palette` (warm_day|sunset_gold|noir_night|tension_red|royal_interior|ocean_breeze), `transition` (iris_pop|whip_left|whip_right|zoom_punch|fade_black|cut), `bg_crowd` (0 to 6), and `mood` (deadpan|smug|shocked|wide_eyed|sweating|worried|excited|scheming|embarrassed).\n"
+            "Set `requires_citation`: false and `source_fact_ids`: [] on beats.\n"
+            "Valid scene_type: hook_card, stat_callout, timeline_card, diagram_split, outro_loop.\n"
+            "Valid sfx: none, whoosh, pop, riser, impact, tick, boing, ding, cash.\n"
+            f"{guidance_block}"
+            + (f"STORY CONTEXT / USER DIRECTION:\n{context}\n\n" if context else "")
+            + "Return strict JSON matching:\n"
+            "{\n"
+            '  "title_candidates": ["...", "...", "..."],\n'
+            '  "description": "...",\n'
+            '  "hashtags": ["#storytime", "#plottwist", "#animation", "#shorts"],\n'
+            '  "hook_summary": "...",\n'
+            '  "loop_bridge": "...",\n'
+            '  "beats": [\n'
+            "    {\n"
+            '      "beat_id": "beat_1",\n'
+            '      "narration": "...",\n'
+            '      "scene_type": "hook_card",\n'
+            '      "headline": "...",\n'
+            '      "subtext": "...",\n'
+            '      "stat_value": "",\n'
+            '      "stat_label": "",\n'
+            '      "visual_query": "",\n'
+            '      "media_asset_id": null,\n'
+            '      "sfx": "pop",\n'
+            '      "source_fact_ids": [],\n'
+            '      "requires_citation": false,\n'
+            '      "setting": "apartment_room",\n'
+            '      "shot_type": "character_scene",\n'
+            '      "staging": "spy_balcony",\n'
+            '      "story_objects": ["balcony_railing", "potted_plant", "watering_can"],\n'
+            '      "prop_text": "",\n'
+            '      "scene_palette": "noir_night",\n'
+            '      "transition": "iris_pop",\n'
+            '      "bg_crowd": 0,\n'
+            '      "camera": "establishing_crane",\n'
+            '      "mood": "worried",\n'
+            '      "action": "film",\n'
+            '      "prop": "phone",\n'
+            '      "active_speaker": 0,\n'
+            '      "cast": [\n'
+            '        {"name": "Hero", "hat": "none", "hair_style": "curly", "skin_tone": "warm", "outfit_color": "#2563eb", "shirt_style": "hoodie", "accessory": "glasses"},\n'
+            '        {"name": "Neighbor", "hat": "none", "hair_style": "spiky", "skin_tone": "tan", "outfit_color": "#0f172a", "shirt_style": "casual", "accessory": "none"}\n'
+            "      ]\n"
+            "    }\n"
+            "  ]\n"
+            "}"
+        )
+    elif visual_style == "cartoon" and aspect_ratio == AspectRatio.SHORTS:
+        target_words = "85 to 118 words total (28-40 seconds spoken)"
+        beat_count = "8 to 11 fast visual beats (1.8-3.8 seconds per beat!)"
+        draft_system = (
+            "You are an original comedy & curiosity YouTube Shorts creator. Write punchy, witty, slightly absurd, "
+            "conversational true-story narration that makes viewers laugh or say 'wait, seriously?!'. "
+            "CRITICAL: Never copy scripts or phrasings from other YouTube channels. Write 100% fresh comedic rhythm, "
+            "sharp setups, and deadpan punchlines. Every factual claim MUST come strictly from VERIFIED FACTS provided "
+            "(never invent dates, names, or numbers) and list valid source_fact_ids.\n"
+            f"{lang_block}"
+        )
+        draft_prompt = (
+            f"Create a fast-cut 3D cartoon storytelling JSON storyboard for aspect_ratio={aspect_ratio.value}.\n"
+            f"{lang_block}"
+            f"Length constraint: {target_words}, split across {beat_count}.\n"
+            "STORYTELLING RULES:\n"
+            "- Beat 1 MUST open with an unexpected, funny or jaw-dropping factual hook (<12 words) — zero 'Today we look at' filler.\n"
+            "- Write every middle beat like a sharp comedian telling a true story to a friend, ending beats on comedic contrast or irony.\n"
+            "- Final beat MUST deliver a hilarious closing twist/realization that loops cleanly back into Beat 1.\n\n"
+            "VISUAL VARIETY RULES (CRITICAL — NEVER look repetitive or static!):\n"
+            "- NEVER use the same (setting, shot_type, camera) on two consecutive beats! Change location, camera framing, or cutaway shot EVERY beat.\n"
+            "- Include 2 or 3 cutaway insert shots (`shot_type`: 'cutaway_newspaper', 'cutaway_document', 'cutaway_tag', 'cutaway_sign', 'cutaway_blueprint') "
+            "with short punchy `prop_text` (e.g. '20,000 BIRDS', 'OFFICIAL ORDER', '0 SURVIVORS', 'DECLARED WAR') matching that beat!\n"
+            "- On `character_scene` beats, populate `cast` with 2 or 3 distinct characters (Protagonist + Rival/Crowd/Official) wearing contrasting "
+            "`hat` (none|top_hat|bowler|beret|hard_hat|captain|detective|crown), `outfit_color` (distinct vibrant hex), `shirt_style` (suit|vest|stripes|lab_coat|overalls), "
+            "and `accessory` (none|mustache|glasses|monocle|beard).\n"
+            "- Vary `setting` (village_square|apartment_room|city_avenue|cafe_street|grand_hall|courtroom|office_desk|workshop_lab|outback_plains|ocean_ship|vault_bank|space_cosmos), "
+            "`scene_palette` (warm_day|sunset_gold|noir_night|tension_red|royal_interior|ocean_breeze), "
+            "`camera` (establishing_crane|over_shoulder|wide_shot|two_shot|close_up|dramatic_zoom|reaction_cut|dutch_tilt|orbit_pan|low_angle), "
+            "`transition` (iris_pop|whip_left|whip_right|zoom_punch|fade_black|cut), `bg_crowd` (0 to 6 background NPCs), "
+            "`mood` (deadpan|smug|shocked|worried|excited|scheming|embarrassed), "
+            "`action` (talk|walk|whisper|shush|point|celebrate|panic|facepalm|stamp), "
+            "`prop` (none|phone|coffee|microphone|money_bag|cash_stack|blueprint|document|trophy|wrench|magnifying_glass|megaphone|crown|briefcase), and `active_speaker`.\n"
+            "Valid scene_type: hook_card, archival_media, stat_callout, timeline_card, diagram_split, outro_loop.\n"
+            "Valid sfx: none, whoosh, pop, riser, impact, tick, boing, ding, cash.\n"
+            f"{guidance_block}"
+            "Return strict JSON matching:\n"
+            "{\n"
+            '  "title_candidates": ["...", "...", "..."],\n'
+            '  "description": "...",\n'
+            '  "hashtags": ["#storytime", "#history", "#comedy", "#shorts"],\n'
+            '  "hook_summary": "...",\n'
+            '  "loop_bridge": "...",\n'
+            '  "beats": [\n'
+            "    {\n"
+            '      "beat_id": "beat_1",\n'
+            '      "narration": "...",\n'
+            '      "scene_type": "hook_card",\n'
+            '      "headline": "...",\n'
+            '      "subtext": "...",\n'
+            '      "stat_value": "",\n'
+            '      "stat_label": "",\n'
+            '      "visual_query": "",\n'
+            '      "media_asset_id": null,\n'
+            '      "sfx": "pop",\n'
+            '      "source_fact_ids": ["f1"],\n'
+            '      "requires_citation": true,\n'
+            '      "setting": "outback_plains",\n'
+            '      "shot_type": "character_scene",\n'
+            '      "prop_text": "",\n'
+            '      "scene_palette": "warm_day",\n'
+            '      "camera": "wide_shot",\n'
+            '      "mood": "smug",\n'
+            '      "action": "point",\n'
+            '      "prop": "megaphone",\n'
+            '      "active_speaker": 0,\n'
+            '      "cast": [\n'
+            '        {"name": "Major", "hat": "captain", "outfit_color": "#1e293b", "shirt_style": "suit", "accessory": "mustache"},\n'
+            '        {"name": "Soldier", "hat": "hard_hat", "outfit_color": "#15803d", "shirt_style": "overalls", "accessory": "glasses"}\n'
+            "      ]\n"
+            "    }\n"
+            "  ]\n"
+            "}\n\n"
+            f"SOURCE DOSSIER:\n{context}"
+        )
+    else:
+        target_words = "105 to 130 words total (40-52 seconds spoken)" if aspect_ratio == AspectRatio.SHORTS else "450 to 700 words"
+        beat_count = "6 to 7 beats" if aspect_ratio == AspectRatio.SHORTS else "10 to 16 beats"
+
+        draft_system = (
+            "You are an elite YouTube documentary scriptwriter in the Extreme Engineering & History niche "
+            "(style: high tension, visceral clarity, zero fluff). "
+            "CRITICAL: Every factual claim MUST strictly come from VERIFIED FACTS provided. Never invent numbers, dates, or events. "
+            "Every beat with factual claims must list valid source_fact_ids.\n"
+            f"{lang_block}"
+        )
+
+        draft_prompt = (
+            f"Create a high-retention storyboard JSON for aspect_ratio={aspect_ratio.value}.\n"
+            f"{lang_block}"
+            f"Length constraint: {target_words}, split across {beat_count}.\n"
+            "Beat 1 MUST be a gripping hook_card (<18 words) with immediate stakes/curiosity — never say 'Today we will learn'. You may attach the most relevant media_asset_id to hook_card as a moody background.\n"
+            "Final beat MUST be outro_loop (media_asset_id=null) with a concise punchy closing line (no repeated phrases) that loops cleanly back to Beat 1.\n"
+            "Valid scene_type values: hook_card, archival_media, stock_clip, stat_callout, timeline_card, diagram_split, outro_loop.\n"
+            "Include 2 to 3 archival_media/stock_clip beats when matching assets exist in AVAILABLE MEDIA ASSETS (pick the best title match; avoid modern photos for historical collapse beats if an older photo exists); "
+            "for other middle beats, vary across stat_callout (include stat_value & stat_label), timeline_card, and diagram_split (set media_asset_id=null on those cards).\n"
+            "Valid sfx values: none, whoosh, pop, riser, impact, tick.\n\n"
+            f"{guidance_block}"
+            "Return strict JSON matching:\n"
+            "{\n"
+            '  "title_candidates": ["...", "...", "..."],\n'
+            '  "description": "...",\n'
+            '  "hashtags": ["#engineering", "#shorts"],\n'
+            '  "hook_summary": "...",\n'
+            '  "loop_bridge": "...",\n'
+            '  "beats": [\n'
+            "    {\n"
+            '      "beat_id": "beat_1",\n'
+            '      "narration": "...",\n'
+            '      "scene_type": "hook_card",\n'
+            '      "headline": "...",\n'
+            '      "subtext": "...",\n'
+            '      "stat_value": "",\n'
+            '      "stat_label": "",\n'
+            '      "visual_query": "...",\n'
+            '      "media_asset_id": null,\n'
+            '      "sfx": "impact",\n'
+            '      "source_fact_ids": ["fact_1"],\n'
+            '      "requires_citation": true\n'
+            "    }\n"
+            "  ]\n"
+            "}\n\n"
+            f"SOURCE DOSSIER:\n{context}"
+        )
+
+    try:
+        draft_json, provider = router.complete_json(draft_system, draft_prompt)
+
+        draft_beats = draft_json.get("beats") if isinstance(draft_json, dict) else None
+        needs_critic = True
+        if is_creative and isinstance(draft_beats, list) and len(draft_beats) >= 6:
+            unique_narrs = {str(b.get("narration") or "").strip().lower() for b in draft_beats if isinstance(b, dict)}
+            unique_cams = {str(b.get("camera") or "two_shot").strip() for b in draft_beats if isinstance(b, dict)}
+            unique_acts = {str(b.get("action") or "talk").strip() for b in draft_beats if isinstance(b, dict)}
+            hook_wc = len(str((draft_beats[0] or {}).get("narration") or "").split()) if isinstance(draft_beats[0], dict) else 0
+            if (
+                len(unique_narrs) >= len(draft_beats) - 1
+                and len(unique_cams) >= 3
+                and len(unique_acts) >= 3
+                and 4 <= hook_wc <= 20
+            ):
+                needs_critic = False
+
+        if not needs_critic:
+            payload = draft_json
+            payload.setdefault("fact_check_notes", ["Validated cohesive creative storyboard on primary LLM pass."])
+        else:
+            if is_creative:
+                critic_system = (
+                    f"You are an elite YouTube Shorts story editor for genre [{resolved_genre.upper()}]. "
+                    "Verify the story is CRYSTAL CLEAR, logically connected beat-to-beat, stays faithfully in its requested genre "
+                    "(e.g. Horror stays eerie/scary; Comedy stays witty/funny), and NEVER randomly teleports characters to unrelated settings. "
+                    "Keep character outfits consistent, preserve/update `cues` trigger_phrases so every cue still matches exact words inside `narration`, "
+                    "and vary `camera` shots & `transition` across consecutive beats.\n"
+                    f"{lang_block}"
+                )
+                critic_prompt = (
+                    "Tighten and upgrade this animated story JSON while keeping the exact schema, exact language, and adding 'fact_check_notes' list of strings:\n\n"
+                    f"DRAFT JSON:\n{json.dumps(draft_json, ensure_ascii=False)}"
+                )
+            else:
+                critic_system = (
+                    "You are a strict fact-checker and comedy pacing editor. Verify every date, number, and causal claim in the draft "
+                    "against VERIFIED FACTS. Keep the narration funny, witty, and original while removing any unsupported claim. "
+                    "Preserve all visual direction fields (cast, setting, camera, transition, bg_crowd, mood, action, prop, shot_type, prop_text, scene_palette, active_speaker).\n"
+                    f"{lang_block}"
+                )
+                critic_prompt = (
+                    "Audit and return the corrected JSON in the exact same schema and language, adding a 'fact_check_notes' list of strings.\n\n"
+                    f"VERIFIED DOSSIER:\n{context}\n\nDRAFT JSON:\n{json.dumps(draft_json, ensure_ascii=False)}"
+                )
+            try:
+                checked_json, provider = router.complete_json(critic_system, critic_prompt)
+                payload = checked_json
+            except Exception:
+                payload = draft_json
+                payload.setdefault("fact_check_notes", ["Critic pass skipped; validated against schema."])
+
+        payload["topic"] = dossier.topic
+        payload["llm_provider_used"] = provider
+
+        valid_facts = {f.fact_id for f in dossier.facts}
+        valid_media = [m.asset_id for m in dossier.media_candidates if m.local_path]
+        fallback_facts = [dossier.facts[0].fact_id] if dossier.facts else []
+        _sanitize_storyboard_payload(
+            payload,
+            valid_facts=valid_facts,
+            valid_media=valid_media,
+            visual_style=visual_style,
+            is_creative=is_creative,
+            fallback_facts=fallback_facts,
+        )
+
+        return VideoScript.model_validate(payload)
+    except Exception:
+        if allow_template_fallback:
+            return build_grounded_template_script(dossier, aspect_ratio=aspect_ratio, language=language)
+        raise
+    finally:
+        router.close()
+
+
+_FALLBACK_TOPICS_BY_MODE = {
+    "whatif": [
+        "What if everyone in your village grew a real money tree in their backyard",
+        "What if the whole planet only did AI vibecoding except one person who wrote manual code",
+        "What if your bank balance decided which floor of a skyscraper you lived on",
+        "What if you could sell your embarrassing memories for cash",
+    ],
+    "comedy_skit": [
+        "A junior developer accidentally deletes production and blames the office coffee machine",
+        "A strict boss installs an AI lie detector in the meeting room on April Fools Day",
+        "Two rival food stall vendors try to steal the same one billionaire customer",
+        "A nervous roommate tries to hide eating the last pizza slice using a PowerPoint presentation",
+    ],
+    "horror": [
+        "Every night at 3:14 AM my smart fridge displays my own front door camera feed",
+        "A house-sitter discovers a hidden locked door behind the library mirror that opens at midnight",
+        "The night-shift security guard notices every mannequin in the mall slowly turns toward his booth",
+        "My upstairs neighbor waters plastic plants every night at 2 AM until I zoomed in",
+    ],
+    "mystery": [
+        "An elevator stopped between floors for 60 seconds with three strangers carrying identical red briefcases",
+        "A chai vendor offered free chai to only one billionaire every Sunday — here is why",
+        "Every clock in one small train station stops at 11:47 PM except the stationmaster's pocket watch",
+        "Why a famous museum thief left a folded paper crane inside an empty glass display case",
+    ],
+    "movie_series": [
+        "Snowpiercer tail section starvation vs the luxury dining car front of the train",
+        "Why the Severance office floor employees never know what happens after the elevator doors close",
+        "How an unstoppable spear craftsman outsmarted two rival kings at once",
+    ],
+    "twist_story": [
+        "A polite bank robber handed the teller a note asking only for the manager's lost dog",
+        "A struggling street photographer realized every photo he took showed what happened five minutes later",
+        "A delivery driver returned a dropped wallet only to find his own house key taped inside",
+    ],
+    "true_story": [
+        "Emu War",
+        "Timothy Dexter",
+        "1904 Summer Olympics marathon",
+        "Great Molasses Flood",
+        "Tarrare",
+    ],
+}
+
+_FALLBACK_MIXED_STORY_TOPICS = (
+    _FALLBACK_TOPICS_BY_MODE["comedy_skit"][:2]
+    + _FALLBACK_TOPICS_BY_MODE["horror"][:2]
+    + _FALLBACK_TOPICS_BY_MODE["mystery"][:1]
+    + _FALLBACK_TOPICS_BY_MODE["whatif"][:1]
+)
+
+
+_FALLBACK_TOPICS_BY_MODE_HI = {
+    "whatif": [
+        "क्या हो अगर हर किसी के घर के पीछे असली पैसों का पेड़ उग आए",
+        "क्या हो अगर आपके बैंक बैलेंस से तय हो कि आप बिल्डिंग के किस फ्लोर पर रहेंगे",
+        "क्या हो अगर दुनिया की हर मीठी कैंडी किसी और की पुरानी यादें दिखा दे",
+    ],
+    "comedy_skit": [
+        "बॉस ने अप्रैल फूल पर मीटिंग रूम में सच बोलने वाली AI मशीन लगा दी",
+        "एक जूनियर डेवलपर ने गलती से सर्वर उड़ा दिया और इल्ज़ाम कॉफ़ी मशीन पर डाल दिया",
+        "आखिरी पिज़्ज़ा स्लाइस बचाने के लिए रूममेट ने पूरा प्रेजेंटेशन बना डाला",
+    ],
+    "horror": [
+        "रात तीन बजते ही मेरे कमरे के आईने के पीछे वाला बंद दरवाज़ा अपने आप खुल जाता है",
+        "हर रात ठीक 3:14 बजे मेरा स्मार्ट फ्रिज मेरे ही घर के दरवाज़े का लाइव वीडियो दिखाने लगा",
+        "रात के दो बजे मेरे पड़ोसी ने फिर से प्लास्टिक के पौधों को पानी दिया जब तक मैंने ज़ूम नहीं किया",
+    ],
+    "mystery": [
+        "लिफ्ट दो फ्लोर के बीच 60 सेकंड के लिए रुकी और अंदर तीन अजनबियों के पास एक जैसा लाल बैग था",
+        "स्टेशन मास्टर की घड़ी को छोड़कर पूरे शहर की हर घड़ी 11:47 पर क्यों रुक गई",
+    ],
+}
+
+_FALLBACK_MIXED_HI = (
+    _FALLBACK_TOPICS_BY_MODE_HI["comedy_skit"][:2]
+    + _FALLBACK_TOPICS_BY_MODE_HI["horror"][:2]
+    + _FALLBACK_TOPICS_BY_MODE_HI["whatif"][:1]
+)
+
+
+def suggest_original_topics(
+    settings: Settings,
+    *,
+    niche: str = "viral plot-twist stories, relatable comedy skits, gripping mysteries, and wild What-If scenarios",
+    exclude_topics: set[str] | None = None,
+    count: int = 5,
+    story_mode: str = "auto",
+    language: str = "en",
+) -> list[str]:
+    """Generate fresh, scroll-stopping YouTube Shorts story premises across genres avoiding past runs."""
+    blocked = {t.strip().lower() for t in (exclude_topics or set()) if t.strip()}
+    router = LLMRouter(settings)
+    lang_note = (
+        "Write the premise titles STRICTLY in natural everyday Devanagari Hindi script (हिंदी, e.g. 'बॉस ने मीटिंग रूम में सच बोलने वाली AI मशीन लगा दी')."
+        if language == "hi"
+        else (
+            "Write the premise titles in conversational Romanized Hinglish for Indian audiences."
+            if language == "hinglish"
+            else "Write crisp engaging English story premises."
+        )
+    )
+    try:
+        if story_mode == "true_story":
+            sys_msg = (
+                "You are a viral YouTube Shorts showrunner who finds weird, funny true stories in history and science "
+                "with real English Wikipedia articles."
+            )
+            usr_msg = (
+                f"NICHE: {niche}\n"
+                f"AVOID PAST TOPICS: {sorted(blocked)[:40]}\n"
+                f"Return strict JSON with {count} concise Wikipedia article titles:\n"
+                '{"topics": ["Emu War", "1904 Summer Olympics marathon"]}'
+            )
+        else:
+            mode_desc = {
+                "whatif": "imaginative 'What If...' thought experiments",
+                "twist_story": "shocking plot-twist micro-stories (not 'What If')",
+                "comedy_skit": "hilarious relatable comedy/banter skits (workplace, friend, coding mishap, awkward misunderstandings)",
+                "horror": "chilling short horror stories (late-night dread, cursed objects, creepy twists)",
+                "mystery": "unsettling 30-second suspense mysteries with a clever reveal",
+                "movie_series": "gripping story breakdowns or hidden twists of famous movies/series (e.g. Snowpiercer, Severance, Parasite, Dark, Inception, Squid Game)",
+            }.get(
+                story_mode,
+                "a fresh DIVERSE MIX across Funny Comedy Skits, Horror Stories, Movie/Series Breakdowns, Plot Twists, Mysteries, and occasional 'What If' scenarios (never repeat similar themes!)",
+            )
+            sys_msg = (
+                f"You are an inventive YouTube Shorts showrunner. Invent fresh, fun, SUPER EASY-TO-UNDERSTAND story premises: {mode_desc}. "
+                "CRITICAL RULES FOR TOPICS:\n"
+                "- Keep every premise short and clear: 8 to 20 simple words that ANY viewer understands in 2 seconds.\n"
+                "- Ground stories in relatable situations people recognize (roommates, jobs, money, luck meters, weird neighbors, 3 AM knocks, clever heists, hidden secrets, famous survival shows).\n"
+                "- NEVER write overly complicated sci-fi paragraphs full of abstract concepts (like 'memory-chef mints' or 'temporal janitors deleting timelines'). Keep it crisp, visual, and fun!\n"
+                f"{lang_note}"
+            )
+            usr_msg = (
+                f"STYLE/NICHE: {niche}\n"
+                f"LANGUAGE: {language}\n"
+                f"AVOID PAST TOPICS: {sorted(blocked)[:40]}\n"
+                f"Return strict JSON with {count} distinct gripping story premises:\n"
+                '{"topics": ["..."]}'
+            )
+        data, _ = router.complete_json(sys_msg, usr_msg)
+        picks = [str(t).strip() for t in data.get("topics", []) if str(t).strip()]
+        fresh = [t for t in picks if t.lower() not in blocked]
+        if fresh:
+            return fresh[:count]
+    except Exception:
+        pass
+    finally:
+        router.close()
+
+    lang_l = (language or "en").strip().lower()
+    if lang_l in ("hi", "hinglish"):
+        pool = _FALLBACK_TOPICS_BY_MODE_HI.get(story_mode, _FALLBACK_MIXED_HI)
+    else:
+        pool = _FALLBACK_TOPICS_BY_MODE.get(story_mode, _FALLBACK_MIXED_STORY_TOPICS)
+    return [t for t in pool if t.lower() not in blocked][:count] or list(pool[:count])
+
+
+def rewrite_existing_script(
+    existing_script: VideoScript,
+    user_instruction: str,
+    settings: Settings,
+    *,
+    language: str = "en",
+) -> VideoScript:
+    """Apply a user prompt/instruction to edit scenes, visuals, or dialogue of an existing VideoScript."""
+    router = LLMRouter(settings)
+    lang_block = _language_directive(language)
+    sys_msg = (
+        "You are the Lead Story & Visual Director for an animated YouTube Shorts studio. "
+        "The user is giving you a direct edit instruction to modify an existing storyboard JSON. "
+        "Apply ONLY the changes the user requested cleanly across narration, `speak_mode` ('narrator' vs 'dialogue'), "
+        "`setting`, `arch_theme`, `split_view`, `weather`, `camera`, `mood`, `action`, `cues` (word-anchored trigger phrases!), `cast`, and `custom_props`, "
+        "while preserving untouched beats smoothly and keeping the exact valid JSON schema.\n"
+        f"{lang_block}"
+    )
+    usr_msg = (
+        f"USER EDIT INSTRUCTION:\n{user_instruction}\n\n"
+        f"CURRENT STORYBOARD JSON:\n{existing_script.model_dump_json(indent=2)}\n\n"
+        "Return the complete updated VideoScript JSON matching the exact schema."
+    )
+    try:
+        updated_json, provider = router.complete_json(sys_msg, usr_msg)
+        updated_json["topic"] = existing_script.topic
+        updated_json["llm_provider_used"] = provider
+        _sanitize_storyboard_payload(
+            updated_json,
+            valid_facts=set(),
+            valid_media=[],
+            visual_style="cartoon",
+            is_creative=True,
+        )
+        return VideoScript.model_validate(updated_json)
+    finally:
+        router.close()

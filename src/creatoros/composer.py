@@ -1,0 +1,208 @@
+"""FFmpeg video/audio composer, subtitle burner, and 9:16 thumbnail generator."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+from creatoros.config import Settings
+from creatoros.ffmpeg_utils import escape_ffmpeg_filter_path, h264_encoder_args
+from creatoros.models import AlignedBeat, AspectRatio, MediaCandidate, SFXType, VideoScript
+from creatoros.sfx import ensure_sfx_pack
+
+
+class VideoComposer:
+    """Assembles beat visuals, narration, SFX, ambient bed, and kinetic ASS subtitles."""
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self.ffmpeg = settings.resolve_ffmpeg()
+
+    def _video_encoder_args(self) -> list[str]:
+        return h264_encoder_args(self.ffmpeg, cq=20)
+
+    def compose(
+        self,
+        *,
+        script: VideoScript,
+        aligned_beats: list[AlignedBeat],
+        narration_wav: Path,
+        ass_path: Path,
+        out_video_path: Path,
+        work_dir: Path,
+    ) -> Path:
+        """Assemble final MP4 with loudness-normalized narration + SFX + burned ASS subtitles."""
+        out_video_path.parent.mkdir(parents=True, exist_ok=True)
+        sfx_map = ensure_sfx_pack(self.settings.sfx_dir)
+        ambient_path = self.settings.sfx_dir / "ambient_pad.wav"
+
+        # 1. Concatenate beat clips via FFmpeg concat demuxer
+        concat_file = work_dir / "concat_beats.txt"
+        concat_lines: list[str] = []
+        for ab in aligned_beats:
+            if not ab.visual_path or not Path(ab.visual_path).exists():
+                raise FileNotFoundError(f"Missing visual clip for beat {ab.beat_id}: {ab.visual_path}")
+            escaped = Path(ab.visual_path).resolve().as_posix().replace("'", "'\\''")
+            concat_lines.append(f"file '{escaped}'\n")
+        concat_file.write_text("".join(concat_lines), encoding="utf-8")
+
+        stitched_video = work_dir / "stitched_silent.mp4"
+        concat_cmd = [
+            str(self.ffmpeg),
+            "-y",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            str(concat_file),
+            "-c",
+            "copy",
+            str(stitched_video),
+        ]
+        res = subprocess.run(concat_cmd, capture_output=True, text=True, check=False)
+        if res.returncode != 0:
+            raise RuntimeError(f"FFmpeg concat failed: {res.stderr[-800:]}")
+
+        # 2. Mix narration + music bed + timestamped SFX + burn ASS subtitles
+        music_dir = self.settings.cache_dir / "music"
+        custom_tracks = (
+            sorted(list(music_dir.glob("*.mp3")) + list(music_dir.glob("*.wav")))
+            if music_dir.exists()
+            else []
+        )
+        music_path = custom_tracks[0] if custom_tracks else ambient_path
+
+        inputs: list[str] = ["-i", str(stitched_video), "-i", str(narration_wav)]
+        filter_parts: list[str] = [
+            "[1:a]aresample=44100,aformat=channel_layouts=stereo[voice]"
+        ]
+        mix_labels: list[str] = ["[voice]"]
+        input_idx = 2
+
+        if music_path.exists():
+            inputs.extend(["-stream_loop", "-1", "-i", str(music_path)])
+            filter_parts.append(
+                f"[{input_idx}:a]aresample=44100,aformat=channel_layouts=stereo,"
+                f"volume={self.settings.ambient_volume_db}dB[amb]"
+            )
+            mix_labels.append("[amb]")
+            input_idx += 1
+
+        # Add SFX cues at beat boundaries and word-anchored sub-beat cue timings
+        sfx_events: list[tuple[float, SFXType]] = []
+        for ab in aligned_beats:
+            if ab.sfx != SFXType.NONE:
+                sfx_events.append((ab.start_sec, ab.sfx))
+            for rc in getattr(ab, "cues", []) or []:
+                if rc.sfx != SFXType.NONE:
+                    sfx_events.append((ab.start_sec + rc.t_offset_sec, rc.sfx))
+
+        for t_sec, sfx_kind in sfx_events[:28]:
+            wav = sfx_map.get(sfx_kind)
+            if not wav or not wav.exists():
+                continue
+            delay_ms = max(0, int(round(t_sec * 1000)))
+            inputs.extend(["-i", str(wav)])
+            filter_parts.append(
+                f"[{input_idx}:a]aresample=44100,aformat=channel_layouts=stereo,"
+                f"adelay={delay_ms}|{delay_ms},volume=-10dB[sfx_{input_idx}]"
+            )
+            mix_labels.append(f"[sfx_{input_idx}]")
+            input_idx += 1
+
+        amix_inputs = "".join(mix_labels)
+        filter_parts.append(
+            f"{amix_inputs}amix=inputs={len(mix_labels)}:duration=first:dropout_transition=0:normalize=0,"
+            f"loudnorm=I={self.settings.target_lufs}:TP=-1.0:LRA=9[aout]"
+        )
+
+        ass_escaped = escape_ffmpeg_filter_path(ass_path)
+        filter_parts.append(f"[0:v]ass='{ass_escaped}'[vout]")
+
+        cmd = [
+            str(self.ffmpeg),
+            "-y",
+            *inputs,
+            "-filter_complex",
+            ";".join(filter_parts),
+            "-map",
+            "[vout]",
+            "-map",
+            "[aout]",
+            *self._video_encoder_args(),
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-shortest",
+            "-movflags",
+            "+faststart",
+            str(out_video_path),
+        ]
+        mix_res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        if mix_res.returncode != 0:
+            raise RuntimeError(f"FFmpeg final compose failed: {mix_res.stderr[-1000:]}")
+        return out_video_path
+
+    def render_thumbnail(
+        self,
+        *,
+        script: VideoScript,
+        media_candidates: list[MediaCandidate],
+        out_path: Path,
+        aspect_ratio: AspectRatio = AspectRatio.SHORTS,
+    ) -> Path:
+        """Render a bold, high-contrast thumbnail PNG via Playwright."""
+        import base64
+        import html as html_lib
+        from playwright.sync_api import sync_playwright
+
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        width, height = self.settings.dimensions(aspect_ratio.value)
+        headline = html_lib.escape(script.title_candidates[0][:56])
+        has_devanagari = any("\u0900" <= ch <= "\u097f" for b in script.beats for ch in b.narration)
+        badge_label = "हिंदी स्टोरी" if has_devanagari else "3D ANIMATED SHORT"
+        local_img = next(
+            (m.local_path for m in media_candidates if m.local_path and m.media_type == "image" and Path(m.local_path).exists()),
+            None,
+        )
+        bg_style = "background: radial-gradient(circle at 30% 25%, #1e3a5f 0%, #090d16 70%);"
+        if local_img:
+            b64 = base64.b64encode(Path(local_img).read_bytes()).decode("ascii")
+            bg_style = (
+                f"background-image: linear-gradient(180deg, rgba(5,7,12,0.35) 0%, rgba(5,7,12,0.92) 78%), "
+                f"url('data:image/jpeg;base64,{b64}'); background-size: cover; background-position: center;"
+            )
+        html_doc = f"""<!DOCTYPE html>
+<html><head><meta charset="utf-8" />
+<style>
+  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  body {{
+    width: {width}px; height: {height}px; {bg_style}
+    font-family: 'Nirmala UI', 'Segoe UI', Arial, sans-serif; color: #fff;
+    display: flex; flex-direction: column; justify-content: flex-end;
+    padding: 96px 76px 140px 76px;
+  }}
+  .tag {{
+    width: fit-content; padding: 12px 24px; border-radius: 10px;
+    background: #f59e0b; color: #090d16; font-weight: 900;
+    font-size: 28px; letter-spacing: 2px; margin-bottom: 28px;
+  }}
+  h1 {{
+    font-size: 86px; line-height: 1.05; font-weight: 900;
+    text-shadow: 0 8px 32px rgba(0,0,0,0.9);
+  }}
+</style></head>
+<body>
+  <div class="tag">{badge_label}</div>
+  <h1>{headline}</h1>
+</body></html>"""
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            page = browser.new_page(viewport={"width": width, "height": height})
+            page.set_content(html_doc, wait_until="load")
+            page.screenshot(path=str(out_path))
+            browser.close()
+        return out_path

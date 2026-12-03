@@ -1,0 +1,467 @@
+"""Word-level forced alignment via faster-whisper and kinetic ASS subtitle generator."""
+
+from __future__ import annotations
+
+import logging
+import re
+import threading
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+
+from creatoros.models import (
+    AlignedBeat,
+    AspectRatio,
+    ResolvedCue,
+    SFXType,
+    StoryboardBeat,
+    WordTimestamp,
+)
+
+logger = logging.getLogger(__name__)
+_MODEL_LOCK = threading.Lock()
+_WHISPER_CACHE: dict[str, tuple[object, bool]] = {}
+
+
+def _format_ass_time(seconds: float) -> str:
+    seconds = max(0.0, seconds)
+    hrs = int(seconds // 3600)
+    mins = int((seconds % 3600) // 60)
+    secs = int(seconds % 60)
+    cs = int(round((seconds - int(seconds)) * 100))
+    if cs >= 100:
+        secs += 1
+        cs -= 100
+    return f"{hrs}:{mins:02d}:{secs:02d}.{cs:02d}"
+
+
+def _proportional_word_timestamps(
+    text: str, start_sec: float, end_sec: float
+) -> list[WordTimestamp]:
+    normalized = text.replace("—", " — ").replace("–", " – ")
+    words = [w.strip() for w in normalized.split() if w.strip()]
+    if not words:
+        return []
+    total_chars = sum(max(1, len(w)) for w in words)
+    dur = max(0.2, end_sec - start_sec)
+    cursor = start_sec
+    out: list[WordTimestamp] = []
+    for w in words:
+        share = dur * (max(1, len(w)) / total_chars)
+        w_end = min(end_sec, cursor + share)
+        out.append(WordTimestamp(word=w, start=round(cursor, 3), end=round(w_end, 3)))
+        cursor = w_end
+    return out
+
+
+def _norm_tok(word: str) -> str:
+    return re.sub(r"[^a-z0-9\u0900-\u097f]+", "", word.lower()).strip()
+
+
+def resolve_beat_cues(
+    beat: StoryboardBeat,
+    beat_words: list[WordTimestamp],
+    beat_start: float,
+    beat_dur: float,
+) -> list[ResolvedCue]:
+    """Map word-anchored `ActionCue` triggers onto real `t_offset_sec` audio timings."""
+    cues = list(getattr(beat, "cues", None) or [])
+    if not cues:
+        return []
+    norm_words = [_norm_tok(w.word) for w in beat_words]
+    narr_tokens = [_norm_tok(w) for w in beat.narration.split() if _norm_tok(w)]
+    resolved: list[ResolvedCue] = []
+    max_off = max(0.05, beat_dur - 0.12)
+
+    for idx, cue in enumerate(cues):
+        phrase_tokens = [_norm_tok(t) for t in cue.trigger_phrase.split() if _norm_tok(t)]
+        t_off: float | None = None
+
+        # 1. Exact sliding match on Whisper audio word timestamps
+        if phrase_tokens and norm_words:
+            plen = len(phrase_tokens)
+            for wi in range(0, len(norm_words) - plen + 1):
+                if norm_words[wi : wi + plen] == phrase_tokens:
+                    t_off = max(0.0, beat_words[wi].start - beat_start)
+                    break
+            # Fallback to single rarest token in phrase
+            if t_off is None:
+                best_tok = max(phrase_tokens, key=len)
+                for wi, nw in enumerate(norm_words):
+                    if nw == best_tok or (len(best_tok) >= 4 and best_tok in nw):
+                        t_off = max(0.0, beat_words[wi].start - beat_start)
+                        break
+
+        # 2. Text-position interpolation fallback if audio token differs slightly
+        if t_off is None and phrase_tokens and narr_tokens:
+            plen = len(phrase_tokens)
+            for ti in range(0, max(1, len(narr_tokens) - plen + 1)):
+                if narr_tokens[ti : ti + plen] == phrase_tokens or (phrase_tokens[0] in narr_tokens[ti]):
+                    t_off = (ti / max(1, len(narr_tokens))) * beat_dur
+                    break
+
+        # 3. Clean sequential fraction fallback
+        if t_off is None:
+            t_off = (idx / max(1, len(cues))) * max_off
+
+        resolved.append(
+            ResolvedCue(
+                t_offset_sec=round(min(max_off, max(0.0, float(t_off))), 3),
+                actor=max(-1, min(5, int(cue.actor))),
+                action=cue.action,
+                mood=cue.mood,
+                camera=cue.camera,
+                prop=cue.prop,
+                prop_fx=cue.prop_fx,
+                sfx=cue.sfx,
+                speak_mode=cue.speak_mode,
+            )
+        )
+
+    resolved.sort(key=lambda c: c.t_offset_sec)
+    return resolved
+
+
+class AudioAligner:
+    """Extracts word-level timestamps using faster-whisper with clean proportional fallback."""
+
+    def __init__(self, model_size: str = "small") -> None:
+        self.model_size = model_size
+        self._model = None
+
+    def _load_model(self):
+        if self._model is not None:
+            return self._model
+        with _MODEL_LOCK:
+            cached = _WHISPER_CACHE.get(self.model_size)
+            if cached is not None:
+                self._model, self._using_cuda = cached
+                return self._model
+
+            from faster_whisper import WhisperModel
+
+            try:
+                import ctranslate2
+
+                if ctranslate2.get_cuda_device_count() > 0:
+                    candidate = WhisperModel(self.model_size, device="cuda", compute_type="float16")
+                    segs, _ = candidate.transcribe(np.zeros(1600, dtype=np.float32), language="en")
+                    list(segs)
+                    self._model = candidate
+                    self._using_cuda = True
+                    _WHISPER_CACHE[self.model_size] = (self._model, True)
+                    return self._model
+            except Exception as exc:
+                logger.info("CUDA faster-whisper unavailable (%s); using CPU int8.", exc)
+
+            self._model = WhisperModel(self.model_size, device="cpu", compute_type="int8")
+            self._using_cuda = False
+            _WHISPER_CACHE[self.model_size] = (self._model, False)
+            return self._model
+
+    @staticmethod
+    def _load_audio_16k(audio_path: Path) -> np.ndarray:
+        """Load WAV via soundfile and resample to 16kHz mono float32 (avoids PyAV metadata_errors)."""
+        data, sr = sf.read(str(audio_path), dtype="float32", always_2d=False)
+        if data.ndim > 1:
+            data = np.mean(data, axis=1)
+        if sr != 16000 and len(data) > 0:
+            duration = len(data) / float(sr)
+            target_len = max(1, int(round(duration * 16000)))
+            x_old = np.linspace(0.0, duration, num=len(data), endpoint=False)
+            x_new = np.linspace(0.0, duration, num=target_len, endpoint=False)
+            data = np.interp(x_new, x_old, data).astype(np.float32)
+        return np.ascontiguousarray(data, dtype=np.float32)
+
+    def _transcribe_16k(
+        self,
+        audio_16k: np.ndarray,
+        *,
+        initial_prompt: str | None = None,
+        condition_on_previous_text: bool = True,
+        language: str = "en",
+    ) -> list:
+        """Run faster-whisper with one-shot CUDA->CPU fallback."""
+        model = self._load_model()
+        whisper_lang = "hi" if (language or "en").strip().lower() in ("hi", "hinglish") else "en"
+        kwargs = {
+            "word_timestamps": True,
+            "vad_filter": False,
+            "language": whisper_lang,
+            "condition_on_previous_text": condition_on_previous_text,
+        }
+        if initial_prompt and whisper_lang == "en":
+            kwargs["initial_prompt"] = initial_prompt
+        try:
+            raw_segs, _ = model.transcribe(audio_16k, **kwargs)
+            return list(raw_segs)
+        except Exception as cuda_exc:
+            if getattr(self, "_using_cuda", False):
+                logger.warning("CUDA Whisper transcribe failed (%s); switching to CPU int8.", cuda_exc)
+                from faster_whisper import WhisperModel
+
+                self._model = WhisperModel(self.model_size, device="cpu", compute_type="int8")
+                self._using_cuda = False
+                raw_segs, _ = self._model.transcribe(audio_16k, **kwargs)
+                return list(raw_segs)
+            raise
+
+    @staticmethod
+    def _extract_proper_noun_hint(text: str) -> str | None:
+        """Build a short proper-noun glossary hint without feeding full script prose into Whisper."""
+        tokens = []
+        seen: set[str] = set()
+        for raw in text.split():
+            clean = raw.strip(".,!?;:\"'()[]")
+            if len(clean) >= 3 and clean[0].isupper() and clean not in seen:
+                seen.add(clean)
+                tokens.append(clean)
+            if len(tokens) >= 8:
+                break
+        return ", ".join(tokens) if tokens else None
+
+    def align_beat_audio(
+        self,
+        beat: StoryboardBeat,
+        audio_path: Path,
+        start_offset: float,
+        duration_sec: float,
+        *,
+        use_whisper: bool = True,
+    ) -> AlignedBeat:
+        """Align narration words for one beat audio file."""
+        words: list[WordTimestamp] = []
+        if use_whisper and audio_path.exists():
+            try:
+                audio_16k = self._load_audio_16k(audio_path)
+                segments = self._transcribe_16k(
+                    audio_16k,
+                    initial_prompt=self._extract_proper_noun_hint(beat.narration),
+                    condition_on_previous_text=False,
+                )
+                for seg in segments:
+                    for w in seg.words or []:
+                        token = w.word.strip()
+                        if not token or (float(w.end) - float(w.start)) < 0.015:
+                            continue
+                        words.append(
+                            WordTimestamp(
+                                word=token,
+                                start=round(start_offset + float(w.start), 3),
+                                end=round(start_offset + float(w.end), 3),
+                            )
+                        )
+                expected_words = max(3, len(beat.narration.split()))
+                if len(words) > int(expected_words * 1.6) + 2 or len(words) < max(1, int(expected_words * 0.55)):
+                    words = []
+            except Exception as exc:
+                logger.warning("Whisper alignment fallback for %s: %s", beat.beat_id, exc)
+                words = []
+
+        if not words:
+            words = _proportional_word_timestamps(
+                beat.narration, start_offset, start_offset + duration_sec
+            )
+
+        return AlignedBeat(
+            beat_id=beat.beat_id,
+            start_sec=round(start_offset, 3),
+            end_sec=round(start_offset + duration_sec, 3),
+            duration_sec=round(duration_sec, 3),
+            audio_path=str(audio_path),
+            sfx=beat.sfx,
+            words=words,
+        )
+
+    def align_script_beats(
+        self,
+        beats: list[StoryboardBeat],
+        preliminary_beats: list[AlignedBeat],
+        *,
+        use_whisper: bool = True,
+    ) -> list[AlignedBeat]:
+        """Align every beat in `preliminary_beats` using Whisper word timestamps."""
+        beat_map = {b.beat_id: b for b in beats}
+        out: list[AlignedBeat] = []
+        for pre in preliminary_beats:
+            sb = beat_map[pre.beat_id]
+            aligned = self.align_beat_audio(
+                sb,
+                Path(pre.audio_path),
+                pre.start_sec,
+                pre.duration_sec,
+                use_whisper=use_whisper,
+            )
+            aligned.visual_path = pre.visual_path
+            out.append(aligned)
+        return out
+
+    def align_continuous_narration(
+        self,
+        beats: list[StoryboardBeat],
+        narration_wav: Path,
+        *,
+        use_whisper: bool = True,
+        language: str = "en",
+    ) -> list[AlignedBeat]:
+        """Align a single continuous `narration.wav` onto `beats` with exact word boundaries."""
+        info = sf.info(str(narration_wav))
+        total_dur = max(0.5, float(info.duration))
+        full_text = " ".join(b.narration for b in beats)
+        all_words: list[WordTimestamp] = []
+        lang_norm = (language or "en").strip().lower()
+
+        if use_whisper and narration_wav.exists():
+            try:
+                audio_16k = self._load_audio_16k(narration_wav)
+                segments = self._transcribe_16k(
+                    audio_16k,
+                    initial_prompt=self._extract_proper_noun_hint(full_text) if lang_norm == "en" else None,
+                    condition_on_previous_text=True,
+                    language=lang_norm,
+                )
+                for seg in segments:
+                    for w in seg.words or []:
+                        token = w.word.strip()
+                        if not token or (float(w.end) - float(w.start)) < 0.015:
+                            continue
+                        all_words.append(
+                            WordTimestamp(
+                                word=token,
+                                start=round(float(w.start), 3),
+                                end=round(float(w.end), 3),
+                            )
+                        )
+            except Exception as exc:
+                logger.warning("Continuous Whisper alignment fallback: %s", exc)
+                all_words = []
+
+        if lang_norm in ("hi", "hinglish"):
+            # Whisper base often transliterates Hindi into Urdu/Tamil scripts; keep real speech boundaries
+            # from Whisper while preserving the clean Hindi/Hinglish script words for captions.
+            speech_start = all_words[0].start if (all_words and all_words[0].start < 2.0) else 0.0
+            speech_end = (
+                all_words[-1].end
+                if (all_words and all_words[-1].end > total_dur * 0.6)
+                else max(0.3, total_dur - 0.15)
+            )
+            all_words = _proportional_word_timestamps(full_text, speech_start, min(total_dur, speech_end))
+        else:
+            expected_total = sum(max(1, len(b.narration.split())) for b in beats)
+            too_few = len(all_words) < max(2, int(expected_total * 0.65))
+            too_many = len(all_words) > int(expected_total * 1.6) + 4
+            has_gap = bool(all_words) and (
+                max((w.end - w.start) for w in all_words) > 2.5 or all_words[0].start > 2.0
+            )
+            if not all_words or too_few or too_many or has_gap:
+                all_words = _proportional_word_timestamps(full_text, 0.0, max(0.3, total_dur - 0.15))
+
+        # Partition global word timestamps cleanly across beats by normalized word count
+        aligned_beats: list[AlignedBeat] = []
+        word_cursor = 0
+        time_cursor = 0.0
+        total_spoken_words = len(all_words)
+
+        for idx, b in enumerate(beats):
+            b_wc = max(1, len(b.narration.split()))
+            if idx == len(beats) - 1:
+                beat_words = all_words[word_cursor:]
+                b_end = total_dur
+            else:
+                remaining_beats_wc = sum(max(1, len(x.narration.split())) for x in beats[idx:])
+                remaining_words = max(0, total_spoken_words - word_cursor)
+                take = max(1, int(round(remaining_words * (b_wc / max(1, remaining_beats_wc)))))
+                take = min(take, max(1, total_words_left := total_spoken_words - word_cursor))
+                beat_words = all_words[word_cursor : word_cursor + take]
+                word_cursor += len(beat_words)
+                if word_cursor < total_spoken_words and beat_words:
+                    next_w = all_words[word_cursor]
+                    b_end = round((beat_words[-1].end + next_w.start) / 2.0, 3)
+                elif beat_words:
+                    b_end = beat_words[-1].end
+                else:
+                    b_end = min(total_dur, time_cursor + (total_dur / len(beats)))
+
+            b_start = round(time_cursor, 3)
+            b_end = round(max(b_start + 0.4, min(total_dur, b_end)), 3)
+            b_dur = round(b_end - b_start, 3)
+            aligned_beats.append(
+                AlignedBeat(
+                    beat_id=b.beat_id,
+                    start_sec=b_start,
+                    end_sec=b_end,
+                    duration_sec=b_dur,
+                    audio_path=str(narration_wav),
+                    sfx=b.sfx,
+                    words=beat_words,
+                    cues=resolve_beat_cues(b, beat_words, b_start, b_dur),
+                )
+            )
+            time_cursor = b_end
+
+        return aligned_beats
+
+
+def write_kinetic_ass_subtitles(
+    aligned_beats: list[AlignedBeat],
+    out_path: Path,
+    *,
+    width: int = 1080,
+    height: int = 1920,
+    aspect_ratio: AspectRatio = AspectRatio.SHORTS,
+    words_per_chunk: int = 3,
+) -> Path:
+    """Generate ASS subtitle file with active-word yellow highlight and safe Shorts margins."""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    all_words = [w for b in aligned_beats for w in b.words]
+    has_devanagari = any("\u0900" <= ch <= "\u097f" for w in all_words for ch in w.word)
+    font_size = (64 if has_devanagari else 74) if aspect_ratio == AspectRatio.SHORTS else (48 if has_devanagari else 54)
+    margin_v = 400 if aspect_ratio == AspectRatio.SHORTS else 95
+    font_name = "Nirmala UI" if has_devanagari else "Arial"
+
+    header = f"""[Script Info]
+Title: CreatorOS Kinetic Subtitles
+ScriptType: v4.00+
+PlayResX: {width}
+PlayResY: {height}
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,{font_name},{font_size},&H00FFFFFF,&H0000D4FF,&H000F172A,&H80000000,-1,0,0,0,100,100,0,0,1,8,3,2,70,70,{margin_v},1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    lines: list[str] = [header]
+
+    for i in range(0, len(all_words), words_per_chunk):
+        chunk = all_words[i : i + words_per_chunk]
+        if not chunk:
+            continue
+        for active_idx, active_word in enumerate(chunk):
+            w_start = active_word.start
+            w_end = max(w_start + 0.08, active_word.end)
+            if active_idx + 1 < len(chunk):
+                w_end = max(w_end, chunk[active_idx + 1].start)
+            elif i + words_per_chunk < len(all_words):
+                next_start = all_words[i + words_per_chunk].start
+                if next_start - w_end < 0.15:
+                    w_end = next_start
+
+            styled_tokens: list[str] = []
+            for j, token_obj in enumerate(chunk):
+                clean_tok = token_obj.word.replace("{", "").replace("}", "")
+                if j == active_idx:
+                    styled_tokens.append(r"{\c&H003CE6FF&\fscx108\fscy108}" + clean_tok + r"{\r}")
+                else:
+                    styled_tokens.append(clean_tok)
+            text = " ".join(styled_tokens)
+            lines.append(
+                f"Dialogue: 0,{_format_ass_time(w_start)},{_format_ass_time(w_end)},Default,,0,0,0,,{text}\n"
+            )
+
+    out_path.write_text("".join(lines), encoding="utf-8")
+    return out_path

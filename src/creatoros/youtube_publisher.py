@@ -1,0 +1,404 @@
+"""Phase 4: YouTube OAuth 2.0 authentication, resumable upload, and Shorts thumbnail application."""
+
+from __future__ import annotations
+
+import http.server
+import threading
+import time
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+from creatoros.config import Settings
+from creatoros.db import JobStore, PublishStore
+from creatoros.models import JobStatus, PublishedVideoRecord, PublishStatus, VideoScript
+
+YOUTUBE_SCOPES = [
+    "https://www.googleapis.com/auth/youtube.upload",
+    "https://www.googleapis.com/auth/youtube.readonly",
+    "https://www.googleapis.com/auth/yt-analytics.readonly",
+]
+
+_PENDING_OAUTH_LOCK = threading.Lock()
+_PENDING_OAUTH_SERVER: http.server.HTTPServer | None = None
+_PENDING_OAUTH_STOP: threading.Event | None = None
+
+
+def stop_pending_oauth_flow() -> None:
+    global _PENDING_OAUTH_SERVER, _PENDING_OAUTH_STOP
+    with _PENDING_OAUTH_LOCK:
+        if _PENDING_OAUTH_STOP is not None:
+            _PENDING_OAUTH_STOP.set()
+            _PENDING_OAUTH_STOP = None
+        if _PENDING_OAUTH_SERVER is not None:
+            try:
+                _PENDING_OAUTH_SERVER.server_close()
+            except Exception:
+                pass
+            _PENDING_OAUTH_SERVER = None
+
+
+def load_youtube_credentials(settings: Settings, *, interactive: bool = False):
+    """Load, refresh, or interactively acquire YouTube OAuth 2.0 user credentials."""
+    from google.auth.transport.requests import Request
+    from google.oauth2.credentials import Credentials
+
+    token_path = settings.youtube_token_file
+    creds = None
+    if token_path.exists():
+        creds = Credentials.from_authorized_user_file(str(token_path), YOUTUBE_SCOPES)
+
+    if creds and creds.valid:
+        return creds
+
+    if creds and creds.expired and creds.refresh_token:
+        creds.refresh(Request())
+        token_path.parent.mkdir(parents=True, exist_ok=True)
+        token_path.write_text(creds.to_json(), encoding="utf-8")
+        return creds
+
+    if not interactive:
+        if _find_valid_secrets_file(settings) is not None:
+            raise RuntimeError(
+                "YouTube channel not signed in yet. Open 'Publish & Automation' -> click 'Connect YouTube Channel' to sign in with Google."
+            )
+        raise RuntimeError(
+            "YouTube OAuth not configured yet. Open 'Publish & Automation', paste/upload your Google Desktop OAuth JSON, and connect your channel."
+        )
+
+    secrets_path = _find_valid_secrets_file(settings)
+    if secrets_path is None:
+        raise FileNotFoundError(
+            f"Missing or incomplete OAuth client secrets file: {settings.youtube_client_secrets_file}. "
+            "Download a Desktop App OAuth 2.0 Client JSON from Google Cloud Console "
+            "and paste/upload it in Publish & Automation (or save to .cache/youtube_client_secret.json)."
+        )
+
+    from google_auth_oauthlib.flow import InstalledAppFlow
+
+    flow = InstalledAppFlow.from_client_secrets_file(str(secrets_path), YOUTUBE_SCOPES)
+    creds = flow.run_local_server(port=0)
+    token_path.parent.mkdir(parents=True, exist_ok=True)
+    token_path.write_text(creds.to_json(), encoding="utf-8")
+    return creds
+
+
+def _normalize_client_secrets(parsed: Any) -> dict[str, Any]:
+    """Validate and normalize a Google OAuth 2.0 client secrets payload."""
+    if not isinstance(parsed, dict):
+        raise ValueError("Invalid OAuth JSON: root must be a JSON object.")
+    key = "installed" if isinstance(parsed.get("installed"), dict) else ("web" if isinstance(parsed.get("web"), dict) else "")
+    if not key:
+        raise ValueError("Invalid OAuth JSON: expected 'installed' (Desktop App) or 'web' client configuration.")
+    cfg = dict(parsed[key])
+    cid = str(cfg.get("client_id") or "").strip()
+    csec = str(cfg.get("client_secret") or "").strip()
+    if len(cid) < 8 or len(csec) < 6:
+        raise ValueError("Invalid OAuth JSON: client_id or client_secret looks incomplete.")
+    cfg.setdefault("auth_uri", "https://accounts.google.com/o/oauth2/auth")
+    cfg.setdefault("token_uri", "https://oauth2.googleapis.com/token")
+    cfg.setdefault("redirect_uris", ["http://localhost"])
+    return {key: cfg}
+
+
+def _find_valid_secrets_file(settings: Settings) -> Path | None:
+    import json
+
+    candidates = [settings.youtube_client_secrets_file] + sorted(settings.cache_dir.glob("client_secret*.json"))
+    for cand in candidates:
+        if not cand.exists() or not cand.is_file():
+            continue
+        try:
+            _normalize_client_secrets(json.loads(cand.read_text(encoding="utf-8")))
+            return cand
+        except Exception:
+            continue
+    return None
+
+
+def oauth_status(settings: Settings) -> dict[str, bool]:
+    """Return non-secret OAuth setup readiness flags."""
+    has_secrets = _find_valid_secrets_file(settings) is not None
+    return {
+        "client_secrets_present": has_secrets,
+        "token_present": settings.youtube_token_file.exists(),
+    }
+
+
+def start_web_oauth_flow(settings: Settings, *, open_browser: bool = False) -> dict[str, Any]:
+    """Start non-blocking localhost OAuth flow and return Google consent `auth_url` immediately."""
+    global _PENDING_OAUTH_SERVER, _PENDING_OAUTH_STOP
+    try:
+        load_youtube_credentials(settings, interactive=False)
+        return {"authorized": True, "auth_url": None}
+    except Exception:
+        pass
+
+    secrets_path = _find_valid_secrets_file(settings)
+    if secrets_path is None:
+        raise FileNotFoundError(
+            f"Missing or incomplete OAuth client secrets file: {settings.youtube_client_secrets_file}. "
+            "Paste or upload a valid Desktop App OAuth JSON first."
+        )
+
+    from google_auth_oauthlib.flow import InstalledAppFlow
+
+    stop_pending_oauth_flow()
+
+    with _PENDING_OAUTH_LOCK:
+        done_flag = threading.Event()
+        token_path = settings.youtube_token_file
+        flow_holder: dict[str, Any] = {}
+
+        class _CallbackHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                parsed = urlparse(self.path)
+                params = parse_qs(parsed.query)
+                code = (params.get("code") or [None])[0]
+                err = (params.get("error") or [None])[0]
+                if code:
+                    try:
+                        flow_holder["flow"].fetch_token(code=code)
+                        creds = flow_holder["flow"].credentials
+                        token_path.parent.mkdir(parents=True, exist_ok=True)
+                        token_path.write_text(creds.to_json(), encoding="utf-8")
+                        body = (
+                            "<html><body style='font-family:sans-serif;background:#070a12;color:#f3f6fc;text-align:center;padding:48px;'>"
+                            "<h2 style='color:#10b981;'>YouTube Channel Connected!</h2>"
+                            "<p>Your OAuth token is saved in CreatorOS. You can close this tab and return to CreatorOS Studio.</p>"
+                            "<script>setTimeout(()=>window.close(),1500);</script></body></html>"
+                        )
+                        self.send_response(200)
+                    except Exception as exc:
+                        body = f"<html><body><h2>OAuth Token Exchange Failed</h2><pre>{exc}</pre></body></html>"
+                        self.send_response(500)
+                    done_flag.set()
+                elif err:
+                    body = f"<html><body><h2>Google OAuth Cancelled / Denied</h2><p>{err}</p></body></html>"
+                    self.send_response(400)
+                    done_flag.set()
+                else:
+                    body = "<html><body>Waiting for Google OAuth code...</body></html>"
+                    self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(body.encode("utf-8"))
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), _CallbackHandler)
+        server.timeout = 0.5
+        port = server.server_address[1]
+        flow = InstalledAppFlow.from_client_secrets_file(
+            str(secrets_path),
+            YOUTUBE_SCOPES,
+            redirect_uri=f"http://localhost:{port}/",
+        )
+        flow_holder["flow"] = flow
+        auth_url, _ = flow.authorization_url(access_type="offline", prompt="consent")
+        _PENDING_OAUTH_SERVER = server
+        _PENDING_OAUTH_STOP = done_flag
+
+        def _serve() -> None:
+            deadline = time.time() + 300.0
+            try:
+                while not done_flag.is_set() and time.time() < deadline:
+                    try:
+                        server.handle_request()
+                    except (OSError, ValueError):
+                        break
+            finally:
+                try:
+                    server.server_close()
+                except Exception:
+                    pass
+
+        threading.Thread(target=_serve, name="creatoros-oauth-callback", daemon=True).start()
+
+    if open_browser:
+        import webbrowser
+
+        webbrowser.open(auth_url)
+
+    return {"authorized": False, "auth_url": auth_url, "redirect_port": port}
+
+
+def save_client_secrets_json(settings: Settings, raw_json: str) -> Path:
+    """Validate and save Google OAuth 2.0 client secret JSON into `.cache`."""
+    import json
+
+    normalized = _normalize_client_secrets(json.loads(raw_json))
+    dest = settings.youtube_client_secrets_file
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(json.dumps(normalized, indent=2), encoding="utf-8")
+    return dest
+
+
+def disconnect_youtube(settings: Settings) -> bool:
+    """Remove stored OAuth token so user can reconnect or switch channels."""
+    if settings.youtube_token_file.exists():
+        settings.youtube_token_file.unlink()
+        return True
+    return False
+
+
+def get_connected_channel_info(settings: Settings, youtube_service: Any | None = None) -> dict[str, Any] | None:
+    """Fetch connected YouTube channel metadata (title, handle, stats) when OAuth is ready."""
+    if youtube_service is None and not settings.youtube_token_file.exists():
+        return None
+    try:
+        if youtube_service is None:
+            from googleapiclient.discovery import build
+
+            creds = load_youtube_credentials(settings, interactive=False)
+            youtube_service = build("youtube", "v3", credentials=creds)
+        resp = youtube_service.channels().list(part="snippet,statistics", mine=True).execute()
+        items = resp.get("items") or []
+        if not items:
+            return None
+        ch = items[0]
+        snip = ch.get("snippet", {})
+        stats = ch.get("statistics", {})
+        thumbs = snip.get("thumbnails", {})
+        avatar = (thumbs.get("default") or thumbs.get("medium") or {}).get("url", "")
+        return {
+            "channel_id": ch.get("id", ""),
+            "title": snip.get("title", "Connected Channel"),
+            "custom_url": snip.get("customUrl", ""),
+            "avatar_url": avatar,
+            "subscriber_count": int(stats.get("subscriberCount", 0) or 0),
+            "video_count": int(stats.get("videoCount", 0) or 0),
+            "view_count": int(stats.get("viewCount", 0) or 0),
+        }
+    except Exception:
+        return None
+
+
+class YouTubePublisher:
+    """Uploads QA-passed videos via YouTube Data API v3 and applies thumbnails safely."""
+
+    def __init__(self, settings: Settings, youtube_service: Any | None = None) -> None:
+        self.settings = settings
+        self.job_store = JobStore(settings.db_path)
+        self.publish_store = PublishStore(settings.db_path)
+        self._service = youtube_service
+
+    def _get_service(self):
+        if self._service is not None:
+            return self._service
+        from googleapiclient.discovery import build
+
+        creds = load_youtube_credentials(self.settings, interactive=False)
+        self._service = build("youtube", "v3", credentials=creds)
+        return self._service
+
+    def upload_job(
+        self,
+        job_id: str,
+        *,
+        privacy_status: PublishStatus = PublishStatus.PRIVATE,
+        scheduled_publish_at: str | None = None,
+        allow_unpassed_qa: bool = False,
+        poll_interval_sec: float = 4.0,
+        max_poll_attempts: int = 12,
+    ) -> PublishedVideoRecord:
+        """Upload `final_video.mp4` for `job_id`, wait for processing, and set thumbnail."""
+        job = self.job_store.get_job(job_id)
+        if job is None:
+            raise KeyError(f"Unknown job_id: {job_id}")
+        if not allow_unpassed_qa and job.status != JobStatus.QA_PASSED:
+            raise ValueError(f"Job {job_id} has status {job.status.value}; QA_PASSED required before upload.")
+
+        work_dir = Path(job.work_dir)
+        video_path = work_dir / "final_video.mp4"
+        script_path = work_dir / "script.json"
+        thumb_path = work_dir / "thumbnail.png"
+        if not video_path.is_file():
+            raise FileNotFoundError(f"Missing final video: {video_path}")
+
+        if script_path.exists():
+            script = VideoScript.model_validate_json(script_path.read_text(encoding="utf-8"))
+            title = script.title_candidates[0][:100]
+            tags = [h.lstrip("#") for h in script.hashtags]
+            desc = f"{script.description}\n\n{' '.join(script.hashtags)}".strip()[:5000]
+        else:
+            title = job.topic[:100]
+            tags = ["engineering", "science", "shorts"]
+            desc = job.topic
+
+        status_body: dict[str, Any] = {
+            "privacyStatus": privacy_status.value,
+            "selfDeclaredMadeForKids": False,
+        }
+        if scheduled_publish_at and privacy_status == PublishStatus.PRIVATE:
+            status_body["publishAt"] = scheduled_publish_at
+
+        body = {
+            "snippet": {
+                "title": title,
+                "description": desc,
+                "tags": tags[:15],
+                "categoryId": self.settings.youtube_category_id,
+            },
+            "status": status_body,
+        }
+
+        from googleapiclient.http import MediaFileUpload
+
+        youtube = self._get_service()
+        media = MediaFileUpload(str(video_path), mimetype="video/mp4", chunksize=8 * 1024 * 1024, resumable=True)
+        req = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
+
+        response = None
+        while response is None:
+            _, response = req.next_chunk()
+
+        yt_id = response["id"]
+        actual_privacy = response.get("status", {}).get("privacyStatus", privacy_status.value)
+
+        thumb_applied = False
+        if thumb_path.is_file():
+            if self._wait_for_processing(
+                youtube,
+                yt_id,
+                poll_interval_sec=poll_interval_sec,
+                max_attempts=max_poll_attempts,
+            ):
+                try:
+                    thumb_media = MediaFileUpload(str(thumb_path), mimetype="image/png")
+                    youtube.thumbnails().set(videoId=yt_id, media_body=thumb_media).execute()
+                    thumb_applied = True
+                except Exception:
+                    thumb_applied = False
+
+        rec = PublishedVideoRecord(
+            youtube_video_id=yt_id,
+            job_id=job.job_id,
+            title=title,
+            privacy_status=PublishStatus(actual_privacy),
+            thumbnail_applied=thumb_applied,
+            scheduled_publish_at=scheduled_publish_at,
+        )
+        return self.publish_store.save_published_video(rec)
+
+    @staticmethod
+    def _wait_for_processing(
+        youtube: Any,
+        video_id: str,
+        *,
+        poll_interval_sec: float,
+        max_attempts: int,
+    ) -> bool:
+        for _ in range(max_attempts):
+            resp = youtube.videos().list(part="processingDetails", id=video_id).execute()
+            items = resp.get("items", [])
+            if items:
+                status = items[0].get("processingDetails", {}).get("processingStatus")
+                if status == "succeeded":
+                    return True
+                if status in ("failed", "terminated"):
+                    return False
+            if poll_interval_sec > 0:
+                time.sleep(poll_interval_sec)
+        return False
