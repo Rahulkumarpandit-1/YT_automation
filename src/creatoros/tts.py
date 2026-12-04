@@ -91,11 +91,12 @@ def resolve_story_voice(
             "gemini_voice": "Fenrir",
             "edge_voice": "hi-IN-MadhurNeural" if lang in ("hi", "hinglish") else "en-US-ChristopherNeural",
             "edge_rate": "-4%",
-            "edge_pitch": "-12Hz" if lang == "en" else "-6Hz",
+            "edge_pitch": "-12Hz" if lang == "en" else "-14Hz",
+            "bass_db": 7.5,
             "kokoro_voice": "am_fenrir",
             "kokoro_speed": 0.98,
             "cue": (
-                "Voice direction (HORROR / SUSPENSE): Speak in a hushed, eerie, slow, chilling storyteller voice—"
+                "Voice direction (HORROR / SUSPENSE): Speak in a hushed, eerie, slow, deep chest-resonance storyteller voice—"
                 "drop lower during dread and shadows, pause briefly before scary reveals, NEVER sound cheerful or peppy."
             ),
         },
@@ -103,36 +104,39 @@ def resolve_story_voice(
             "gemini_voice": "Charon",
             "edge_voice": "hi-IN-MadhurNeural" if lang in ("hi", "hinglish") else "en-US-SteffanNeural",
             "edge_rate": "+4%",
-            "edge_pitch": "-2Hz",
+            "edge_pitch": "-8Hz" if lang in ("hi", "hinglish") else "-2Hz",
+            "bass_db": 6.5,
             "kokoro_voice": "bm_fable",
             "kokoro_speed": 1.05,
             "cue": (
-                "Voice direction (MYSTERY / CINEMA): Perform with gripping dramatic tension, sharp curiosity on clues, "
-                "lower hushed stakes during confrontation, and cinematic authority."
+                "Voice direction (MYSTERY / CINEMA): Perform with deep cinematic bass, gripping dramatic tension, sharp curiosity on clues, "
+                "lower hushed stakes during confrontation, and strong authority."
             ),
         },
         "documentary": {
             "gemini_voice": "Orus",
             "edge_voice": "hi-IN-MadhurNeural" if lang in ("hi", "hinglish") else "en-US-AndrewMultilingualNeural",
             "edge_rate": "+5%",
-            "edge_pitch": "+0Hz",
+            "edge_pitch": "-6Hz" if lang in ("hi", "hinglish") else "+0Hz",
+            "bass_db": 6.5,
             "kokoro_voice": "bm_fable",
             "kokoro_speed": 1.05,
             "cue": (
-                "Voice direction (WILD TRUE STORY): Perform like a sharp, fascinating storytelling host—clear, dynamic, "
-                "incredulous on absurd true facts, never flat or textbook."
+                "Voice direction (WILD TRUE STORY): Perform like a deep, charismatic storytelling host—rich warm low-end, clear, dynamic, "
+                "incredulous on absurd true facts, never flat or thin."
             ),
         },
         "lively_story": {
             "gemini_voice": "Puck",
             "edge_voice": "hi-IN-MadhurNeural" if lang in ("hi", "hinglish") else "en-US-RogerNeural",
             "edge_rate": "+8%" if lang in ("hi", "hinglish") else "+6%",
-            "edge_pitch": "+3Hz" if lang in ("hi", "hinglish") else "+2Hz",
+            "edge_pitch": "-4Hz" if lang in ("hi", "hinglish") else "+2Hz",
+            "bass_db": 5.5,
             "kokoro_voice": "am_puck",
             "kokoro_speed": 1.09,
             "cue": (
-                "Voice direction (LIVELY VIRAL STORYTELLER): Perform with animated human charisma like a top YouTube Shorts narrator—"
-                "urgent punchy hook on sentence 1, playful shifts in pitch, natural whispers on secrets, genuine shock on twists, NEVER robotic."
+                "Voice direction (LIVELY VIRAL STORYTELLER): Perform with warm rich bass and animated human charisma like a top Indian YouTube Shorts narrator—"
+                "urgent punchy hook on sentence 1, playful shifts in cadence, natural whispers on secrets, genuine shock on twists, NEVER robotic or thin."
             ),
         },
     }
@@ -143,50 +147,64 @@ def resolve_story_voice(
         return selected
 
     manual_map = {
-        "puck": ("Puck", "en-US-RogerNeural", "+4%", "+1Hz", "am_puck", 1.08),
-        "zephyr": ("Zephyr", "en-US-AvaMultilingualNeural", "+5%", "+2Hz", "af_bella", 1.06),
-        "fenrir": ("Fenrir", "en-US-ChristopherNeural", "-4%", "-10Hz", "am_fenrir", 0.99),
-        "orus": ("Orus", "en-US-AndrewMultilingualNeural", "+4%", "+0Hz", "bm_fable", 1.05),
-        "charon": ("Charon", "en-US-SteffanNeural", "+3%", "-2Hz", "bm_george", 1.04),
-        "aoede": ("Aoede", "en-US-EmmaMultilingualNeural", "+5%", "+2Hz", "af_aoede", 1.06),
-        "kore": ("Kore", "en-US-AvaMultilingualNeural", "+4%", "+1Hz", "af_heart", 1.05),
-        "roger": ("edge:en-US-RogerNeural", "en-US-RogerNeural", "+4%", "+1Hz", "am_puck", 1.06),
-        "ava": ("edge:en-US-AvaMultilingualNeural", "en-US-AvaMultilingualNeural", "+6%", "+3Hz", "af_heart", 1.05),
-        "swara": ("edge:hi-IN-SwaraNeural", "hi-IN-SwaraNeural", "+8%", "+4Hz", "af_heart", 1.05),
-        "madhur": ("edge:hi-IN-MadhurNeural", "hi-IN-MadhurNeural", "+8%", "+3Hz", "am_puck", 1.06),
-        "andrew": ("edge:en-US-AndrewMultilingualNeural", "en-US-AndrewMultilingualNeural", "+8%", "+2Hz", "am_puck", 1.06),
-        "fable": ("kokoro:bm_fable", "en-GB-RyanNeural", "+3%", "+0Hz", "bm_fable", 1.06),
-        "kpuck": ("kokoro:am_puck", "en-US-RogerNeural", "+4%", "+1Hz", "am_puck", 1.08),
+        "kabir": ("edge:hi-IN-MadhurNeural", "hi-IN-MadhurNeural", "+5%", "-14Hz", "am_fenrir", 1.02, 7.5),
+        "aarav": ("edge:hi-IN-MadhurNeural", "hi-IN-MadhurNeural", "+9%", "-5Hz", "am_puck", 1.07, 5.5),
+        "brian": ("edge:en-US-BrianMultilingualNeural", "en-US-BrianMultilingualNeural", "+5%", "-8Hz", "bm_george", 1.04, 6.5),
+        "neerja": ("edge:en-IN-NeerjaExpressiveNeural", "en-IN-NeerjaExpressiveNeural", "+6%", "-1Hz", "af_bella", 1.05, 4.5),
+        "prabhat": ("edge:en-IN-PrabhatNeural", "en-IN-PrabhatNeural", "+6%", "-6Hz", "bm_fable", 1.05, 6.0),
+        "puck": ("Puck", "en-US-RogerNeural", "+4%", "+1Hz", "am_puck", 1.08, 5.5),
+        "zephyr": ("Zephyr", "en-US-AvaMultilingualNeural", "+5%", "+2Hz", "af_bella", 1.06, 4.5),
+        "fenrir": ("Fenrir", "en-US-ChristopherNeural", "-4%", "-10Hz", "am_fenrir", 0.99, 7.5),
+        "orus": ("Orus", "en-US-AndrewMultilingualNeural", "+4%", "+0Hz", "bm_fable", 1.05, 6.5),
+        "charon": ("Charon", "en-US-SteffanNeural", "+3%", "-2Hz", "bm_george", 1.04, 6.5),
+        "aoede": ("Aoede", "en-US-EmmaMultilingualNeural", "+5%", "+2Hz", "af_aoede", 1.06, 4.5),
+        "kore": ("Kore", "en-US-AvaMultilingualNeural", "+4%", "+1Hz", "af_heart", 1.05, 4.5),
+        "roger": ("edge:en-US-RogerNeural", "en-US-RogerNeural", "+4%", "+1Hz", "am_puck", 1.06, 5.5),
+        "ava": ("edge:en-US-AvaMultilingualNeural", "en-US-AvaMultilingualNeural", "+6%", "+3Hz", "af_heart", 1.05, 4.5),
+        "swara": ("edge:hi-IN-SwaraNeural", "hi-IN-SwaraNeural", "+8%", "-1Hz", "af_heart", 1.05, 4.5),
+        "madhur": ("edge:hi-IN-MadhurNeural", "hi-IN-MadhurNeural", "+8%", "-5Hz", "am_puck", 1.06, 6.0),
+        "andrew": ("edge:en-US-AndrewMultilingualNeural", "en-US-AndrewMultilingualNeural", "+8%", "-3Hz", "am_puck", 1.06, 5.5),
+        "fable": ("kokoro:bm_fable", "en-GB-RyanNeural", "+3%", "+0Hz", "bm_fable", 1.06, 6.0),
+        "kpuck": ("kokoro:am_puck", "en-US-RogerNeural", "+4%", "+1Hz", "am_puck", 1.08, 5.5),
     }
-    gem_v, en_edge, erate, epitch, k_v, k_spd = manual_map.get(
+    gem_v, en_edge, erate, epitch, k_v, k_spd, bass_db = manual_map.get(
         req.lower(),
-        (req, "en-US-GuyNeural", "+8%", "+0Hz", "am_puck", 1.06),
+        (req, "en-US-GuyNeural", "+8%", "+0Hz", "am_puck", 1.06, 5.5),
     )
-    female = gem_v.lower() in ("aoede", "kore", "leda", "zephyr") or req.lower() in ("ava", "swara")
-    if req.lower() in ("andrew", "swara", "madhur"):
+    female = gem_v.lower() in ("aoede", "kore", "leda", "zephyr") or req.lower() in ("ava", "swara", "neerja")
+    hi_curated = req.lower() in ("kabir", "aarav", "brian", "neerja", "prabhat", "andrew", "swara", "madhur")
+    if hi_curated:
         edge_v = en_edge
     elif lang in ("hi", "hinglish"):
         edge_v = "hi-IN-SwaraNeural" if female else "hi-IN-MadhurNeural"
     else:
         edge_v = en_edge
     if lang in ("hi", "hinglish"):
-        # Never route Hindi/Hinglish spoken Hindi to English-only Kokoro; give Hindi Edge neural voices lively expressive pacing
+        # Never route Hindi/Hinglish spoken Hindi to English-only Kokoro; preserve deep pitch & warm bass
         if gem_v.startswith("kokoro:"):
             gem_v = "Puck" if gem_v == "kokoro:am_puck" else "Orus"
-        if mood_profile == "horror":
-            erate, epitch = "-6%", "-10Hz"
-        elif mood_profile == "suspense":
-            erate, epitch = "+3%", "-3Hz"
-        elif female:
-            erate, epitch = "+8%", "+4Hz"
+        if hi_curated:
+            if mood_profile == "horror":
+                base_p = _parse_signed_int(epitch, -5)
+                epitch = f"{max(-18, base_p - 4):+d}Hz"
+                erate = "-4%"
+                bass_db = max(bass_db, 7.5)
         else:
-            erate, epitch = "+9%", "+3Hz"
+            if mood_profile == "horror":
+                erate, epitch, bass_db = "-5%", "-14Hz", 7.5
+            elif mood_profile == "suspense":
+                erate, epitch, bass_db = "+4%", "-8Hz", 6.5
+            elif female:
+                erate, epitch, bass_db = "+8%", "-1Hz", 4.5
+            else:
+                erate, epitch, bass_db = "+8%", "-5Hz", 6.0
     return {
         "profile": mood_profile,
         "gemini_voice": gem_v,
         "edge_voice": edge_v,
         "edge_rate": erate,
         "edge_pitch": epitch,
+        "bass_db": bass_db,
         "kokoro_voice": k_v,
         "kokoro_speed": k_spd,
         "cue": profiles[mood_profile]["cue"],
@@ -300,8 +318,9 @@ def _beat_edge_prosody(
     base_pitch: str,
 ) -> tuple[str, str, float]:
     """Compute per-beat dynamic speaking rate, pitch, and dramatic breath pause for expressive Edge TTS."""
+    base_p = _parse_signed_int(base_pitch, 0)
     r = _parse_signed_int(base_rate, 6)
-    p = _parse_signed_int(base_pitch, 2)
+    p = base_p
     mood = (getattr(beat, "mood", "deadpan") or "deadpan").lower()
     act = (getattr(beat, "action", "talk") or "talk").lower()
     spk_mode = (getattr(beat, "speak_mode", "narrator") or "narrator").lower()
@@ -310,15 +329,15 @@ def _beat_edge_prosody(
 
     if idx == 0 or mood == "excited":
         r += 4
-        p += 3
+        p += 2 if base_p <= -8 else 3
         pause_after = 0.11
     if mood in ("shocked", "panic", "wide_eyed") or act in ("panic", "recoil", "land_heavy") or "!" in txt:
         r += 5
-        p += 4
+        p += 3 if base_p <= -8 else 4
         pause_after = 0.12
     elif mood in ("worried", "scheming") or act in ("whisper", "sneak", "shiver"):
         r -= 11
-        p -= 7
+        p -= 6
         pause_after = 0.16
     elif mood in ("smug", "embarrassed", "deadpan") or act in ("facepalm", "shush"):
         r -= 2
@@ -326,14 +345,47 @@ def _beat_edge_prosody(
         pause_after = 0.14
 
     if spk_mode == "dialogue":
-        p += 4 if (getattr(beat, "active_speaker", 0) % 2 == 1) else -3
+        p += 3 if (getattr(beat, "active_speaker", 0) % 2 == 1) else -3
+    if "..." in txt or "—" in txt or "?" in txt:
+        pause_after = max(pause_after, 0.15)
     if idx == max(0, total - 2):
         # Dramatic beat pause right before final payoff line
         pause_after = 0.18
 
     r = max(-22, min(28, r))
-    p = max(-18, min(18, p))
+    p = max(-20, min(16 if base_p > -8 else 2, p))
     return f"{r:+d}%", f"{p:+d}Hz", pause_after
+
+
+def _master_voice_wav(wav_path: Path, ffmpeg: Path | None, *, bass_db: float = 5.5) -> None:
+    """Apply YouTube studio vocal mastering (deep chest bass, mid-cut warmth, crisp presence, broadcast punch)."""
+    if ffmpeg is None or not wav_path.exists():
+        return
+    import subprocess
+
+    tmp_out = wav_path.with_name(f"_master_{wav_path.name}")
+    g_bass = max(1.0, min(9.0, float(bass_db or 5.5)))
+    af = (
+        f"highpass=f=65,"
+        f"equalizer=f=125:t=q:w=1.0:g={g_bass:.1f},"
+        f"equalizer=f=320:t=q:w=1.2:g=-2.5,"
+        f"equalizer=f=3200:t=q:w=1.1:g=2.5,"
+        f"acompressor=threshold=-16dB:ratio=3.0:attack=12:release=140:makeup=2.5,"
+        f"alimiter=limit=0.95"
+    )
+    try:
+        res = subprocess.run(
+            [str(ffmpeg), "-y", "-loglevel", "error", "-i", str(wav_path), "-af", af, "-ar", "24000", "-ac", "1", str(tmp_out)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode == 0 and tmp_out.exists() and tmp_out.stat().st_size > 1000:
+            tmp_out.replace(wav_path)
+    except Exception:
+        pass
+    finally:
+        tmp_out.unlink(missing_ok=True)
 
 
 _FEMALE_CHAR_HINTS = (
@@ -373,12 +425,12 @@ def _beat_edge_voice(
     female = _is_female_character(beat, sp_idx)
 
     if lang in ("hi", "hinglish"):
-        fem_pool = ["hi-IN-SwaraNeural", "en-US-AvaMultilingualNeural"]
-        male_pool = ["en-US-AndrewMultilingualNeural", "hi-IN-MadhurNeural"]
+        fem_pool = ["hi-IN-SwaraNeural", "en-IN-NeerjaExpressiveNeural", "en-US-AvaMultilingualNeural"]
+        male_pool = ["en-US-BrianMultilingualNeural", "en-US-AndrewMultilingualNeural", "hi-IN-MadhurNeural", "en-IN-PrabhatNeural"]
         pool = fem_pool if female else male_pool
         alts = [v for v in pool if v != narrator_voice]
         if not alts:
-            all_hi = ["hi-IN-SwaraNeural", "en-US-AndrewMultilingualNeural", "hi-IN-MadhurNeural", "en-US-AvaMultilingualNeural"]
+            all_hi = ["en-US-BrianMultilingualNeural", "hi-IN-SwaraNeural", "en-US-AndrewMultilingualNeural", "hi-IN-MadhurNeural", "en-IN-NeerjaExpressiveNeural"]
             alts = [v for v in all_hi if v != narrator_voice]
         return alts[sp_idx % len(alts)]
 
@@ -451,6 +503,11 @@ class ExpressiveVoiceEngine:
         narration_path.parent.mkdir(parents=True, exist_ok=True)
         chosen_gem = str(spec["gemini_voice"])
         cue = str(spec["cue"])
+        bass_db = float(spec.get("bass_db", 5.5) or 5.5)
+        try:
+            ffmpeg_bin = self.settings.resolve_ffmpeg()
+        except Exception:
+            ffmpeg_bin = None
         lang_norm = (language or "en").strip().lower()
         prefer_kokoro = chosen_gem.startswith("kokoro:") and lang_norm == "en"
         prefer_edge = chosen_gem.startswith("edge:")
@@ -471,6 +528,7 @@ class ExpressiveVoiceEngine:
                 tail = np.zeros(int(0.22 * sr), dtype=np.float32)
                 final_wave = np.concatenate([trimmed, tail])
                 sf.write(str(narration_path), final_wave, sr, subtype="PCM_16")
+                _master_voice_wav(narration_path, ffmpeg_bin, bass_db=bass_db)
                 return narration_path, f"gemini-tts:{chosen_gem}({spec['profile']})"
             except Exception as exc:
                 logger.warning("Gemini TTS failed (%s); falling back to Edge Neural TTS (%s).", exc, spec["edge_voice"])
@@ -504,6 +562,7 @@ class ExpressiveVoiceEngine:
                     tail = np.zeros(int(0.20 * sr), dtype=np.float32)
                     final_wave = np.concatenate([trimmed, tail])
                 sf.write(str(narration_path), final_wave, sr, subtype="PCM_16")
+                _master_voice_wav(narration_path, ffmpeg_bin, bass_db=bass_db)
                 return narration_path, f"edge-tts:{edge_voice}({spec['profile']})"
             except Exception as exc:
                 logger.warning("Edge Neural TTS failed (%s); falling back to Kokoro-82M (%s).", exc, spec["kokoro_voice"])
@@ -587,6 +646,11 @@ class ExpressiveVoiceEngine:
             "kore": "Every morning, the cafe owner left one steaming cup on the corner table before a single customer woke up.",
         }
         samples_hi_dev = {
+            "kabir": "दो घंटे लेट आने के बाद मैंने बॉस से झूठ बोला—पर उनका कॉफ़ी मग अचानक लाल जल उठा!",
+            "aarav": "अरे रुको! क्या आपको पता है, ऑफिस के इस कमरे में लगा छोटा-सा सेंसर हर झूठ पकड़ लेता है?!",
+            "brian": "रात के ठीक तीन बजकर चौदह मिनट पर, सामने वाले आईने ने पहले पलक झपकी और मेरा नाम पुकारा!",
+            "neerja": "अरे सुनो! जैसे ही मैंने चमकती टॉफ़ी का ढक्कन खोला, पूरा कमरा एक सेकंड में बदल गया!",
+            "prabhat": "साल उन्नीस सौ बत्तीस में एक पूरे देश की आर्मी ने पक्षियों से जंग लड़ी—और शर्मनाक हार गई!",
             "puck": "अरे सुनो—इस दुनिया में हर किसी के दिमाग की बात सिर के ऊपर दिखती है, लेकिन ये आदमी बिल्कुल खामोश था!",
             "swara": "अरे सुनो! जैसे ही मैंने चमकती टॉफ़ी का ढक्कन खोला, पूरा कमरा एक सेकंड में बदल गया!",
             "madhur": "बॉस ने मीटिंग रूम में सच बोलने वाली मशीन लगा दी—और सुई सीधे मेरी तरफ़ घूम गई!",
@@ -601,6 +665,11 @@ class ExpressiveVoiceEngine:
             "kore": "हर सुबह कैफ़े में एक गरम कॉफ़ी अपने आप टेबल पर इंतज़ार करती मिलती थी।",
         }
         samples_hinglish = {
+            "kabir": "दो घंटे लेट आने पर मैंने बॉस से झूठ बोला—पर उनका कॉफ़ी मग अचानक लाल जल उठा!",
+            "aarav": "अरे सुनो! बॉस ने मीटिंग में झूठ पकड़ने वाली मशीन लगा दी—और सुई सीधे मेरी तरफ़ घूम गई!",
+            "brian": "रात के ठीक तीन बजकर चौदह मिनट पर, मेरी स्मार्ट घंटी ने मुझे ही सीढ़ियाँ चढ़ते दिखा दिया!",
+            "neerja": "एक सेकंड रुको! जैसे ही उसने वो पुराना ताला खोला, कमरे के अंदर से किसी ने उसका नाम पुकारा!",
+            "prabhat": "क्या आप जानते हैं, इतिहास में एक पूरा देश बीस हज़ार पक्षियों से असली जंग हार गया था?!",
             "puck": "अरे सुनो—इस दुनिया में हर किसी के दिमाग की बात सिर के ऊपर दिखती है, लेकिन ये आदमी बिल्कुल खामोश था!",
             "zephyr": "एक सेकंड रुको—तुमने सच में चुप रहने के एक लाख रुपये ले लिए?! तभी वो हँस रहा था!",
             "swara": "अरे सुनो! काउंटर के पीछे रखे चमकते जार पर किसी ने ध्यान नहीं दिया जब तक मैंने ढक्कन नहीं खोला!",
@@ -644,7 +713,7 @@ class ExpressiveVoiceEngine:
 
         root = cache_dir or (self.settings.cache_dir / "voice_previews")
         root.mkdir(parents=True, exist_ok=True)
-        safe_key = re.sub(r"[^a-zA-Z0-9_-]+", "_", f"{req_voice}_{resolved_gem}_{spec['profile']}_{lang}").lower()
+        safe_key = re.sub(r"[^a-zA-Z0-9_-]+", "_", f"{req_voice}_{resolved_gem}_{spec['profile']}_{lang}_v2bass").lower()
         out_wav = root / f"{safe_key}.wav"
         meta_path = root / f"{safe_key}.txt"
         if out_wav.exists() and out_wav.stat().st_size > 4000 and meta_path.exists():

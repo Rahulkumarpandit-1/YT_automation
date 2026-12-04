@@ -1279,6 +1279,54 @@ def test_sanitizer_upgrades_poster_cutaways_and_fixes_farm_setting() -> None:
     assert len(b2["cast"]) == 1
 
 
+def test_popular_hindi_voices_preserve_deep_pitch_and_studio_bass_mastering(tmp_path: Path) -> None:
+    from creatoros.tts import _beat_edge_prosody, _master_voice_wav
+
+    base_script = VideoScript(
+        topic="Office Mystery",
+        title_candidates=["Office Mystery"],
+        description="Desc",
+        hook_summary="Hook",
+        beats=[
+            StoryboardBeat(beat_id="b1", narration="बॉस का मग लाल जल उठा!", scene_type=SceneType.HOOK_CARD, mood="shocked"),
+            StoryboardBeat(beat_id="b2", narration="सब सन्न रह गए...", scene_type=SceneType.TIMELINE_CARD, mood="worried"),
+            StoryboardBeat(beat_id="b3", narration="यही सच था!", scene_type=SceneType.OUTRO_LOOP, mood="smug"),
+        ],
+    )
+
+    kabir = resolve_story_voice(base_script, requested_voice="Kabir", language="hinglish")
+    assert kabir["edge_voice"] == "hi-IN-MadhurNeural"
+    assert kabir["edge_pitch"] == "-14Hz"
+    assert float(kabir["bass_db"]) >= 7.0
+
+    brian = resolve_story_voice(base_script, requested_voice="Brian", language="hinglish")
+    assert brian["edge_voice"] == "en-US-BrianMultilingualNeural"
+    assert brian["edge_pitch"] == "-8Hz"
+
+    neerja = resolve_story_voice(base_script, requested_voice="Neerja", language="hi")
+    assert neerja["edge_voice"] == "en-IN-NeerjaExpressiveNeural"
+
+    # Deep baritone beat prosody keeps rich low pitch instead of shifting thin/squeaky
+    _, p_hook, _ = _beat_edge_prosody(base_script.beats[0], 0, 3, "+5%", "-14Hz")
+    _, p_whisper, pause_ell = _beat_edge_prosody(base_script.beats[1], 1, 3, "+5%", "-14Hz")
+    assert int(p_hook.replace("Hz", "")) <= 2
+    assert int(p_whisper.replace("Hz", "")) == -20
+    assert pause_ell >= 0.15
+
+    # Real FFmpeg vocal bass & warmth mastering produces valid boosted mono 24kHz WAV
+    sr = 24000
+    t = np.linspace(0, 1.0, sr, endpoint=False)
+    tone = (0.15 * np.sin(2 * np.pi * 125 * t) + 0.10 * np.sin(2 * np.pi * 320 * t)).astype(np.float32)
+    wav_p = tmp_path / "voice.wav"
+    sf.write(str(wav_p), tone, sr, subtype="PCM_16")
+    ffmpeg_bin = Settings().resolve_ffmpeg()
+    _master_voice_wav(wav_p, ffmpeg_bin, bass_db=7.5)
+    out_samples, out_sr = sf.read(str(wav_p), dtype="float32")
+    assert out_sr == 24000
+    assert float(np.sqrt(np.mean(out_samples ** 2))) > 0.10
+
+
+
 
 
 

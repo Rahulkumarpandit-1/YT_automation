@@ -1765,15 +1765,20 @@ STUDIO_HTML = """<!DOCTYPE html>
             <label>Voice Actor</label>
             <div style="display:flex;gap:6px;align-items:stretch;">
               <select id="voice-input" onchange="resetVoicePreview()" style="min-width:0;flex:1;margin-bottom:0;">
+                <option value="Kabir">Kabir (Hindi Deep YouTube Bass • Unlimited)</option>
+                <option value="Aarav">Aarav (Viral Hindi Host • Warm Bass)</option>
+                <option value="Brian">Brian (Hinglish Deep Baritone • Unlimited)</option>
+                <option value="Andrew">Andrew (Hinglish Smooth Pro • Unlimited)</option>
+                <option value="Swara">Swara (Hindi Expressive Female • Unlimited)</option>
+                <option value="Neerja">Neerja (Indian Expressive Female • Unlimited)</option>
+                <option value="Prabhat">Prabhat (Hindi Crisp Documentary • Unlimited)</option>
+                <option value="Madhur">Madhur (Hindi Classic Bass • Unlimited)</option>
                 <option value="Puck" selected>Puck (Default Viral Storyteller)</option>
                 <option value="Zephyr">Zephyr (Upbeat Expressive)</option>
                 <option value="Roger">Roger (Lively Always-On)</option>
                 <option value="Fable">Fable (British Storyteller • Unlimited)</option>
                 <option value="KPuck">Cartoon Puck (Snappy • Unlimited)</option>
                 <option value="Ava">Ava (Expressive Female)</option>
-                <option value="Swara">Swara (Hindi Vibrant Female • Unlimited)</option>
-                <option value="Madhur">Madhur (Hindi Expressive Male • Unlimited)</option>
-                <option value="Andrew">Andrew (Hindi + English Expressive • Unlimited)</option>
                 <option value="auto">Auto (Adapt to Horror / Cinema)</option>
                 <option value="Fenrir">Fenrir (Suspense / Deep)</option>
                 <option value="Orus">Orus (Calm Cinema)</option>
@@ -2043,15 +2048,20 @@ STUDIO_HTML = """<!DOCTYPE html>
             <div>
               <label>Voice Actor</label>
               <select id="auto-voice">
+                <option value="Kabir">Kabir (Hindi Deep YouTube Bass • Unlimited)</option>
+                <option value="Aarav">Aarav (Viral Hindi Host • Warm Bass)</option>
+                <option value="Brian">Brian (Hinglish Deep Baritone • Unlimited)</option>
+                <option value="Andrew">Andrew (Hinglish Smooth Pro • Unlimited)</option>
+                <option value="Swara">Swara (Hindi Expressive Female • Unlimited)</option>
+                <option value="Neerja">Neerja (Indian Expressive Female • Unlimited)</option>
+                <option value="Prabhat">Prabhat (Hindi Crisp Documentary • Unlimited)</option>
+                <option value="Madhur">Madhur (Hindi Classic Bass • Unlimited)</option>
                 <option value="Puck">Puck (Default Viral)</option>
                 <option value="Zephyr">Zephyr (Upbeat Expressive)</option>
                 <option value="Roger">Roger (Lively Always-On)</option>
                 <option value="Fable">Fable (British • Unlimited)</option>
                 <option value="KPuck">Cartoon Puck (Unlimited)</option>
                 <option value="Ava">Ava (Expressive Female)</option>
-                <option value="Swara">Swara (Hindi Vibrant Female • Unlimited)</option>
-                <option value="Madhur">Madhur (Hindi Expressive Male • Unlimited)</option>
-                <option value="Andrew">Andrew (Hindi + English Expressive • Unlimited)</option>
                 <option value="auto">Auto (Match Mood)</option>
                 <option value="Fenrir">Fenrir (Horror Deep)</option>
                 <option value="Orus">Orus (Calm Cinema)</option>
