@@ -524,36 +524,36 @@ def classify_story_mode(topic: str, requested_mode: str = "auto", *, has_custom_
 
 _STORY_STYLE_GUIDES = {
     "whatif": (
-        "GENRE: Viral 'What If / Imagined World' Thought-Experiment. "
-        "Beat 1 (<12 words): State the absurd world rule clearly. "
-        "Beats 2-3: Show how everyday people and the protagonist exploit that exact rule. "
-        "Beats 4-6: Cause-and-effect escalation where the rule backfires comically or chaotically. "
-        "Beats 7+: Ironic payoff ending that connects cleanly back to Beat 1."
+        "GENRE: Viral 'What If / High-Stakes Thought Experiment'. "
+        "Beat 1 (8-15 words): NEVER open like a textbook ('Your boss's mug detects lies'). Drop viewers straight INTO someone caught in an urgent moment WITH that rule ('Two hours late, I lied straight to my boss—not knowing his coffee mug flashes neon red at every lie!'). "
+        "Beats 2-3: Protagonist or people test the rule with escalating stakes & clever bluffing. "
+        "Beats 4-6: Cause-and-effect chaos where the lie/rule backfires publicly in front of everyone. "
+        "Final Beat: Sharp ironic reversal (e.g. the boss lies too and exposes himself!) looping cleanly back to Beat 1."
     ),
     "twist_story": (
-        "GENRE: Cohesive Plot-Twist Micro-Story (grounded, gripping, NOT a 'what-if'). "
-        "Beat 1 (<12 words): Clear hook introducing who, where, and one bizarre detail. "
-        "Beats 2-4: Step-by-step connected escalation (every beat follows directly from the beat before it). "
-        "Beats 5-6: A concrete clue reveals what is actually happening. "
-        "Beats 7+: Jaw-dropping ending twist that re-explains Beat 1 with zero plot holes!"
+        "GENRE: Airtight Plot-Twist Micro-Story (ZERO plot holes!). "
+        "Beat 1 (8-15 words): Drop viewers into a gripping, unsettling contradiction (who, where, and one jaw-dropping clue). "
+        "Beats 2-4: Strict cause-and-effect escalation—NO random filler steps like 'he walked in peacefully'. "
+        "Beats 5-6: A physically logical clue reveals what was really happening (technology/objects must obey real logic—audio speakers play sound, cameras record video!). "
+        "Final Beat: Mind-blowing twist that re-explains Beat 1 cleanly with 100% logic!"
     ),
     "comedy_skit": (
-        "GENRE: Laugh-Out-Loud Comedy Skit / Banter Story. "
-        "Write genuinely funny relatable situations, deadpan setups, escalating misunderstandings, and sharp punchlines. "
-        "Include real back-and-forth spoken lines (`speak_mode: 'dialogue'` with flipping `active_speaker`: 0 and 1) alongside snappy narrator punchlines (`speak_mode: 'narrator'`). "
-        "Use `over_shoulder`, `reaction_cut`, exaggerated expressions (`smug`, `deadpan`, `shocked`, `embarrassed`), and a hilarious final callback!"
+        "GENRE: Laugh-Out-Loud Comedy Skit / Relatable Banter. "
+        "Start right in the middle of an awkward crisis—never waste Beat 1 on slow introductions. "
+        "Write authentic natural dialogue (no awkward translations—bosses don't call employees 'भाई', friends banter naturally) using `speak_mode: 'dialogue'` flipping `active_speaker` between 0 and 1! "
+        "Escalate one small excuse/blunder into total hilarious disaster, ending on an ironic callback punchline!"
     ),
     "horror": (
         "GENRE: Spine-Chilling Short Horror Story. "
-        "Beat 1 (<12 words): Eerie immediate hook (late at night / creepy rule / chilling alert). "
-        "Beats 2-5: Connected dread building step by step in the same dark setting (`arch_theme: 'spooky_haunted'`, `scene_palette: 'noir_night'` or `'tension_red'`, `dutch_tilt` & `handheld_shake`, `sneak` / `recoil` / `sweat`, `wide_eyed`). NEVER turn horror into random goofy jokes or jump to sunny offices! "
-        "Beats 6-8: Unforgettable chilling ending reveal!"
+        "Beat 1 (8-15 words): Immediate dread or terrifying anomaly (late at night / cursed rule / impossible reflection on camera). "
+        "Beats 2-5: Tightly connected dread where every action makes logical survival sense (`arch_theme: 'spooky_haunted'`, `scene_palette: 'noir_night'` or `'tension_red'`, `dutch_tilt` & `handheld_shake`, `sneak` / `recoil` / `sweat`, `wide_eyed`). NEVER derail horror into goofy jokes! "
+        "Final Beat: Chilling logical twist revealing who/what was really there!"
     ),
     "mystery": (
-        "GENRE: Gripping Suspense Mystery with a Smart Payoff. "
-        "Beat 1 (<12 words): Unsettling puzzle or impossible disappearance. "
-        "Beats 2-5: Tightly connected clues and suspicious reactions (`close_up`, `dutch_tilt`, `peek`, `magnifying_glass`) leading logically toward the truth. "
-        "Beats 6-8: Clever detective reveal explaining every clue cleanly!"
+        "GENRE: Gripping 30-Second Detective Mystery. "
+        "Beat 1 (8-15 words): Unsettling impossible puzzle with a ticking clock or glaring contradiction. "
+        "Beats 2-5: Tightly connected forensic clues and nervous reactions (`close_up`, `dutch_tilt`, `peek`, `magnifying_glass`)—every clue MUST connect logically! "
+        "Final Beat: Clever 'wait, THAT proves it!' reveal explaining every clue cleanly!"
     ),
     "movie_series": (
         "GENRE: High-Retention Movie / Series Story Breakdown & Survival/Plot Insight. "
@@ -1303,11 +1303,14 @@ def generate_grounded_script(
             "`caption`, `title_candidates`, and `description` (write 2-3 compelling sentences summarizing the stakes without spoiling the ending!) MUST be punchy viral ENGLISH!\n"
         )
         example_block = (
-            "QUALITY EXAMPLE (HINGLISH = ENGLISH TITLE/CAPTION + SPOKEN HINDI AUDIO):\n"
-            "  Title: 'My Neighbor Watered Plastic Plants at 2 AM!'\n"
-            "  Beat 1 narration: 'अरे सुनो! रात के दो बजे मेरा पड़ोसी नकली पौधों को पानी दे रहा था।' | caption: 'My neighbor watered plastic plants at 2 AM!'\n"
-            "  Beat 2 narration: 'हर रात वह चुपचाप बालकनी में आकर खड़ा रहता था।' | caption: 'Every night he stepped onto the balcony silently.'\n"
-            "  Beat 3 narration: 'बॉस ने चिल्लाकर कहा, \"अबे कैमरा ज़ूम करो!\"' (speak_mode: 'dialogue') | caption: '\"Zoom the camera right now!\"'\n"
+            "SCROLL-STOPPER QUALITY EXAMPLES (HINGLISH = PUNCHY ENGLISH TITLES/CAPTIONS + NATURAL SPOKEN HINDI):\n"
+            "  BAD Beat 1 (BLAND SUMMARY — VIEWERS SCROLL PAST!): 'बॉस का मग झूठ पकड़ता है' / 'Your boss has a lie-detector coffee mug.'\n"
+            "  GREAT Beat 1 (INSTANT CONFLICT HOOK!): 'दो घंटे लेट आने पर मैंने बॉस से झूठ बोला—पर उनका कॉफ़ी मग अचानक लाल जल उठा!' | caption: 'Two hours late, I lied to my boss—then his mug glowed neon red!'\n"
+            "  BAD Filler Beat 2 (BORING!): 'राहुल ने आराम से ऑफिस में एंट्री ली' ('Rahul walked in and made an excuse')\n"
+            "  GREAT Beat 2 (STAKES!): 'मग की चमक देख पूरा ऑफिस सन्न रह गया, और बॉस मुस्कुराते हुए पास आए।' | caption: 'The whole floor froze as the boss slowly walked toward my desk.'\n"
+            "  BAD Stiff Dialogue: '\"आप लेट क्यों हो गए भाई?\"' (A boss NEVER calls an employee 'भाई' like that!)\n"
+            "  GREAT Dialogue: 'बॉस ने ताली बजाकर पूछा, \"राहुल, सुबह दस बजे कौन-सा जाम था ज़रा दिखाना?\"' (speak_mode: 'dialogue') | caption: '\"Rahul, show me this 10 AM traffic jam—mug is watching!\"'\n"
+            "  LOGIC RULE: Every twist MUST obey real logic (e.g., if a prank uses a hidden Bluetooth speaker, say it played fake sound—NEVER claim an audio speaker streamed live video!).\n"
         )
     else:
         lang_voice_rule = "- Speak in plain, everyday human English (simple conversational words, NO confusing sci-fi jargon, NO stiff literary sentences like 'the flavor remains', NO vague poetry).\n"
@@ -1324,17 +1327,14 @@ def generate_grounded_script(
         beat_count = "6 to 8 fast punchy scenes (2.5-3.8 seconds per scene!)"
         genre_guide = _STORY_STYLE_GUIDES.get(resolved_genre, _STORY_STYLE_GUIDES["twist_story"])
         draft_system = (
-            "You are a master viral YouTube Shorts 3D animation storyteller whose videos get millions of views because "
-            "EVERYONE understands the story on the first listen and stays hooked to the very last second.\n"
-            "Write ONE crystal-clear, relatable, easy-to-follow 20-30 second story strictly matching the requested GENRE and LANGUAGE.\n"
-            "STORYTELLING CLARITY & HOOK RULES (MOST IMPORTANT PART!):\n"
-            "- BEAT 1 MUST STOP THE SCROLL IN 3 SECONDS: Start mid-conflict, mid-mistake, or with a shocking curiosity gap in <= 14 simple words! NEVER open with slow intros.\n"
-            "- VIRAL TITLE & LOOP RULE: Make `title_candidates[0]` a 5-9 word concrete curiosity-gap hook (never vague literary titles like 'The 12-Foot Truth'). Make the final beat (`OUTRO_LOOP`) end so it seamlessly connects right back into Beat 1 for 100%+ loop replays!\n"
+            "You are a master viral YouTube Shorts 3D animation storyteller whose videos stop viewers in 1 second and hold >100% retention.\n"
+            "Write ONE gripping, airtight, 100% LOGICAL 22-32 second story strictly matching the requested GENRE and LANGUAGE.\n"
+            "SCROLL-STOPPER HOOK & ZERO-PLOT-HOLE RULES (MOST IMPORTANT PART!):\n"
+            "- BEAT 1 MUST FORCE VIEWERS TO STOP SCROLLING IN <3 SECONDS (8-15 words): NEVER open with a flat title summary ('Your boss's mug detects lies' / 'बॉस का मग झूठ पकड़ता है'). Open INSIDE an urgent, funny, or chilling conflict with clear stakes!\n"
+            "- ZERO FILLER / ZERO ILLOGICAL JUMPS: Ban pointless setup sentences ('Rahul calmly entered the office and thought of an excuse'). Every single beat MUST have concrete action, tense dialogue, an escalating clue, or a clever payoff. Double-check cause & effect so there are ZERO plot holes (if it's an audio prank, it plays sound; if it's video, there's a camera!).\n"
+            "- NATURAL CONVERSATIONAL HINDI (when Hinglish/Hindi): Sound like a crisp, witty Indian storyteller & believable characters—NEVER robotic Google-Translate Hindi (a boss never calls a junior 'भाई?' mid-scolding!).\n"
+            "- VIRAL TITLE & LOOP RULE: Make `title_candidates[0]` a 5-9 word curiosity hook. Make the final beat (`OUTRO_LOOP`) deliver a sharp reversal/payoff twist that loops right back into Beat 1!\n"
             f"{lang_voice_rule}"
-            "- NEVER repeat the same idea or sentence across beats! Tell ONE escalating step-by-step story: Instant Hook -> Rising Mistake/Clue -> Comedic or Terrifying Twist -> Sharp Payoff Punchline.\n"
-            "- Every beat MUST flow cleanly from the previous beat using natural conversational story connectors.\n"
-            "- Use natural vocal contrast (`!`, `?`, `—`, and spoken `speak_mode: dialogue` lines) so the voice actor sounds genuinely excited, panicked, whispering, or deadpan—never monotone!\n"
-            "- Keep character feelings concrete and visual (what are they looking at, hiding, holding, or reacting to RIGHT NOW?).\n"
             f"{genre_guide}\n{lang_block}"
         )
         draft_prompt = (
@@ -1549,12 +1549,30 @@ def generate_grounded_script(
             unique_narrs = {str(b.get("narration") or "").strip().lower() for b in draft_beats if isinstance(b, dict)}
             unique_cams = {str(b.get("camera") or "two_shot").strip() for b in draft_beats if isinstance(b, dict)}
             unique_acts = {str(b.get("action") or "talk").strip() for b in draft_beats if isinstance(b, dict)}
-            hook_wc = len(str((draft_beats[0] or {}).get("narration") or "").split()) if isinstance(draft_beats[0], dict) else 0
+            b0 = draft_beats[0] if isinstance(draft_beats[0], dict) else {}
+            hook_nar = str(b0.get("narration") or "")
+            hook_cap = str(b0.get("caption") or "")
+            hook_wc = len(hook_nar.split())
+            topic_toks = {w for w in re.findall(r"[a-z0-9]+", (dossier.topic or "").lower()) if len(w) > 3}
+            cap_toks = {w for w in re.findall(r"[a-z0-9]+", hook_cap.lower()) if len(w) > 3}
+            repeats_premise_flatly = bool(topic_toks and cap_toks and (len(topic_toks & cap_toks) / max(1, len(topic_toks))) >= 0.55)
+            has_thin_filler = any(
+                isinstance(b, dict)
+                and str(b.get("speak_mode") or "narrator") == "narrator"
+                and len(str(b.get("narration") or "").split()) <= 5
+                for b in draft_beats
+            )
+            has_dialogue = any(isinstance(b, dict) and str(b.get("speak_mode") or "") == "dialogue" for b in draft_beats)
+            stiff_hinglish = any(isinstance(b, dict) and ("भाई?" in str(b.get("narration") or "") or "my friend" in str(b.get("caption") or "").lower()) for b in draft_beats)
             if (
-                len(unique_narrs) >= len(draft_beats) - 1
-                and len(unique_cams) >= 3
-                and len(unique_acts) >= 3
-                and 4 <= hook_wc <= 20
+                len(unique_narrs) >= len(draft_beats)
+                and len(unique_cams) >= 4
+                and len(unique_acts) >= 4
+                and 7 <= hook_wc <= 20
+                and not repeats_premise_flatly
+                and not has_thin_filler
+                and not stiff_hinglish
+                and (has_dialogue or resolved_genre in ("horror", "movie_series"))
             ):
                 needs_critic = False
 
@@ -1564,11 +1582,13 @@ def generate_grounded_script(
         else:
             if is_creative:
                 critic_system = (
-                    f"You are an elite YouTube Shorts story editor for genre [{resolved_genre.upper()}]. "
-                    "Verify the story is CRYSTAL CLEAR, logically connected beat-to-beat, stays faithfully in its requested genre "
-                    "(e.g. Horror stays eerie/scary; Comedy stays witty/funny), and NEVER randomly teleports characters to unrelated settings. "
-                    "Keep character outfits consistent, preserve/update `cues` trigger_phrases so every cue still matches exact words inside `narration`, "
-                    "and vary `camera` shots & `transition` across consecutive beats.\n"
+                    f"You are a ruthless Viral Shorts Script Doctor & Logic Editor for genre [{resolved_genre.upper()}]. "
+                    "Inspect this draft end-to-end and rewrite weak parts so ANY scrolling viewer stops in <2 seconds and says 'Wait—what?!':\n"
+                    "1. FIX WEAK HOOK (Beat 1): If Beat 1 reads like a bland 4-7 word summary or repeats the title, rewrite Beat 1 (8-15 words) to drop viewers directly into conflict, danger, or an outrageous confrontation!\n"
+                    "2. FIX ALL PLOT HOLES & ILLOGIC: Verify every object, clue, and character reaction makes 100% real sense (no Bluetooth speakers streaming video, no absurd unexplained leaps). Cut boring filler lines like 'he walked into the room peacefully and made an excuse'—replace with real action or snappy dialogue!\n"
+                    "3. FIX NATURAL HINGLISH/HINDI: Make dialogue authentic (real boss/friend/neighbor tone, never 'भाई?' from an angry boss!), punchy, and emotionally expressive with mix of narrator + character `speak_mode: 'dialogue'`.\n"
+                    "4. NAIL THE ENDING TWIST & LOOP: Ensure the final beat delivers a genuinely clever, satisfying twist connected directly to Beat 1.\n"
+                    "Keep character names/outfits consistent, keep `cues` trigger_phrases matching exact words inside updated `narration`, and vary `camera` shots!\n"
                     f"{lang_block}"
                 )
                 critic_prompt = (

@@ -434,5 +434,73 @@ def test_hinglish_english_title_captions_with_hindi_audio_and_pre_render_critic(
     assert any("dialogue" in b.lower() for b in rep.blockers)
 
 
+def test_weak_hook_and_stiff_dialogue_trigger_script_doctor_and_qa_penalty(monkeypatch, tmp_path: Path) -> None:
+    from creatoros.llm import generate_grounded_script
+    from creatoros.qa import evaluate_script_and_animation
+
+    weak_draft = {
+        "title_candidates": ["Boss Coffee Cup Lie Detector"],
+        "description": "Boss mug detects lies.",
+        "hashtags": ["#shorts"],
+        "hook_summary": "Mug glows red.",
+        "loop_bridge": "Loop.",
+        "beats": [
+            {"beat_id": "beat_1", "narration": "बॉस का मग झूठ पकड़ता है", "caption": "Your boss's coffee cup acts as a live lie detector", "scene_type": "hook_card", "camera": "desk_closeup", "action": "talk", "speak_mode": "narrator"},
+            {"beat_id": "beat_2", "narration": "राहुल अंदर गया।", "caption": "Rahul walked in.", "scene_type": "timeline_card", "camera": "tracking_shot", "action": "walk", "speak_mode": "narrator"},
+            {"beat_id": "beat_3", "narration": "आप लेट क्यों हो गए भाई?", "caption": "Why are you late?", "scene_type": "timeline_card", "camera": "over_shoulder", "action": "point", "speak_mode": "dialogue"},
+            {"beat_id": "beat_4", "narration": "ट्रैफिक बहुत था।", "caption": "Lots of traffic.", "scene_type": "stat_callout", "camera": "close_up", "action": "sweat", "speak_mode": "narrator"},
+            {"beat_id": "beat_5", "narration": "मग लाल हो गया।", "caption": "The mug turned red.", "scene_type": "timeline_card", "camera": "dramatic_zoom", "action": "recoil", "speak_mode": "narrator"},
+            {"beat_id": "beat_6", "narration": "सब हँस पड़े।", "caption": "Everyone laughed.", "scene_type": "outro_loop", "camera": "wide_shot", "action": "facepalm", "speak_mode": "narrator"},
+        ],
+    }
+    upgraded_draft = {
+        "title_candidates": ["The Boss Mug That Backfired On Him!"],
+        "description": "An office mug catches every single excuse red-handed—until the boss makes one fatal lie of his own.",
+        "hashtags": ["#officecomedy", "#plottwist", "#shorts"],
+        "hook_summary": "Late by 2 hours, Rahul's lie makes his boss's mug glow neon red.",
+        "loop_bridge": "And that's why nobody in the office lies near coffee.",
+        "fact_check_notes": ["Script Doctor upgraded Beat 1 hook, dialogue naturalness, and payoff twist."],
+        "beats": [
+            {"beat_id": "beat_1", "narration": "दो घंटे लेट आने पर मैंने बॉस से झूठ बोला—पर उनका कॉफ़ी मग लाल जल उठा!", "caption": "Late to work, I lied—and my boss's mug glowed neon red!", "scene_type": "hook_card", "camera": "dramatic_zoom", "action": "recoil", "speak_mode": "narrator"},
+            {"beat_id": "beat_2", "narration": "तभी बॉस ने घूरकर पूछा, \"राहुल, सुबह दस बजे कौन-सा जाम था ज़रा बताना?\"", "caption": "\"Rahul, which 10 AM traffic jam was that?!\"", "scene_type": "timeline_card", "camera": "over_shoulder", "action": "lean_in", "speak_mode": "dialogue"},
+            {"beat_id": "beat_3", "narration": "मैं हकलाया, \"सर टायर पंक्चर था!\" और मग से सीधा सायरन बजने लगा!", "caption": "I blamed a flat tire—and the mug set off a siren!", "scene_type": "stat_callout", "camera": "close_up", "action": "sweat", "speak_mode": "dialogue"},
+            {"beat_id": "beat_4", "narration": "पूरे फ्लोर के सामने मेरी बेइज़्ज़ती हो गई, लेकिन तभी मैनेजर अंदर आया।", "caption": "Everyone laughed, until the manager walked up.", "scene_type": "timeline_card", "camera": "two_shot", "action": "point", "speak_mode": "narrator"},
+            {"beat_id": "beat_5", "narration": "बॉस ने मुस्कुराकर कहा, \"अरे कल इनका बोनस पक्का है!\" और तुरंत...", "caption": "Boss smiled, \"Everyone gets a bonus tomorrow!\" Wait...", "scene_type": "timeline_card", "camera": "reaction_cut", "action": "nod", "speak_mode": "dialogue"},
+            {"beat_id": "beat_6", "narration": "बॉस का खुद का मग इतना तेज़ लाल जला कि टेबल पर ही फट गया!", "caption": "His own mug blushed so bright red it shattered on his desk!", "scene_type": "outro_loop", "camera": "impact_shake", "action": "facepalm", "speak_mode": "narrator"},
+        ],
+    }
+
+    calls = {"n": 0}
+
+    def fake_complete_json(self, sys_msg: str, usr_msg: str):
+        calls["n"] += 1
+        return (weak_draft if calls["n"] == 1 else upgraded_draft), "gemini"
+
+    monkeypatch.setattr("creatoros.llm.LLMRouter.complete_json", fake_complete_json)
+    cfg = Settings(db_path=tmp_path / "doc.db", GEMINI_API_KEY="k")
+    dossier = ResearchDossier(
+        topic="What if your boss's coffee cup acts as a live lie detector for your excuses?",
+        canonical_title="What if your boss's coffee cup acts as a live lie detector for your excuses?",
+        summary="Office comedy",
+    )
+    script = generate_grounded_script(dossier, cfg, aspect_ratio=AspectRatio.SHORTS, visual_style="cartoon", story_mode="whatif", language="hinglish")
+    assert calls["n"] == 2
+    assert "लाल जल उठा" in script.beats[0].narration
+
+    # Verify QA scorer flags weak premise-repeating Hinglish draft vs strong upgraded draft
+    weak_script_obj = VideoScript(
+        topic=dossier.topic,
+        title_candidates=weak_draft["title_candidates"],
+        description="desc",
+        hook_summary="hook",
+        beats=[StoryboardBeat(**b) for b in weak_draft["beats"]],
+    )
+    weak_report = evaluate_script_and_animation(weak_script_obj)
+    strong_report = evaluate_script_and_animation(script)
+    assert any("repeats the topic premise" in i or "too short/flat" in i for i in weak_report.issues)
+    assert strong_report.hook_score > weak_report.hook_score
+
+
+
 
 

@@ -52,11 +52,20 @@ def evaluate_script_and_animation(
         hook_score = 0
         issues.append("Opening beat has empty narration.")
     else:
-        if 5 <= hook_words <= 16:
+        if 7 <= hook_words <= 16:
             hook_score += 18
             strengths.append("Fast opening hook length fits 3-second Shorts scroll-stop window.")
-        elif hook_words <= 22:
-            hook_score += 8
+        elif 5 <= hook_words <= 22:
+            if hook_words <= 5 and not any(p in hook_text for p in ("?", "!", "—")):
+                hook_score -= 16
+                issues.append(f"Beat 1 is too short/flat ({hook_words} words) to hook scrolling viewers.")
+                fixes.append("Rewrite Beat 1 (8-14 words) inside an urgent confrontation or shocking moment.")
+            else:
+                hook_score += 6
+        elif hook_words < 5:
+            hook_score -= 18
+            issues.append(f"Beat 1 is too short/flat ({hook_words} words) to hook scrolling viewers.")
+            fixes.append("Rewrite Beat 1 (8-14 words) inside an urgent confrontation or shocking moment.")
         else:
             hook_score -= min(28, (hook_words - 20) * 2)
             issues.append(f"Opening hook is too wordy ({hook_words} words); trim under 15 words.")
@@ -67,16 +76,29 @@ def evaluate_script_and_animation(
             hook_score -= 28
             issues.append("Beat 1 starts with a slow generic intro phrase instead of an instant hook.")
             fixes.append("Cut 'In this video / Today we...' and drop viewers straight into the twist.")
-        topic_toks = _norm_tokens(script.topic)
-        b1_toks = _norm_tokens(hook_text)
-        if topic_toks and b1_toks and (len(topic_toks & b1_toks) / max(1, len(topic_toks))) >= 0.72 and len(topic_toks) >= 6:
+        topic_toks = {w for w in _norm_tokens(script.topic) if len(w) > 3 and w not in {"what", "your", "when", "with", "that", "from", "this"}}
+        b1_toks = {w for w in _norm_tokens(hook_text) if len(w) > 3}
+        b1_cap_toks = {w for w in _norm_tokens(beats[0].caption or "") if len(w) > 3}
+        if topic_toks and (
+            (b1_toks and (len(topic_toks & b1_toks) / max(1, len(topic_toks))) >= 0.55)
+            or (b1_cap_toks and (len(topic_toks & b1_cap_toks) / max(1, len(topic_toks))) >= 0.55)
+        ) and len(topic_toks) >= 4:
             hook_score -= 24
-            issues.append("Beat 1 repeats the topic title verbatim instead of opening mid-action.")
-            fixes.append("Open Beat 1 directly with a visual reaction or confrontation instead of reading the title.")
+            issues.append("Beat 1 repeats the topic premise flatly instead of opening mid-action.")
+            fixes.append("Open Beat 1 directly with a visual confrontation, danger, or twist instead of summarizing the title.")
         if any(p in hook_text for p in ("?", "!", "—")) or any(
             kw in low_hook for kw in ("never", "until", "every", "nobody", "what if", "secret", "3 am", "suddenly", "why", "million")
         ):
             hook_score += 10
+        thin_filler_count = sum(
+            1
+            for b in beats[1:-1]
+            if (getattr(b, "speak_mode", "narrator") == "narrator" and len((b.narration or "").split()) <= 5)
+        )
+        if thin_filler_count >= 2:
+            hook_score -= 14
+            issues.append(f"Detected {thin_filler_count} thin filler narration beat(s) lacking action or dialogue.")
+            fixes.append("Replace passive transition lines with concrete conflict, clues, or punchy character dialogue.")
 
     # 2. Story Flow & Zero Repetition
     story_score = 88 if len(beats) >= 5 else (78 if len(beats) >= 4 else 68)
@@ -569,6 +591,7 @@ def evaluate_production_readiness(
                 sb_dump.append({
                     "beat_id": b_obj.beat_id,
                     "narration": b_obj.narration,
+                    "caption": b_obj.caption,
                     "speak_mode": b_obj.speak_mode,
                     "action": b_obj.action,
                     "mood": b_obj.mood,
@@ -582,8 +605,8 @@ def evaluate_production_readiness(
                     f"TITLE: {lead_title}\nDURATION: {total_dur:.1f}s | NICHE: {niche or script.topic} | LANGUAGE: {language}\n"
                     f"STORYBOARD & ACTIONS:\n{json.dumps(sb_dump, ensure_ascii=False)}\n\n"
                     "Evaluate strictly like a real human viewer scrolling Shorts:\n"
-                    "1. HOOK: Does Frame 1 + Line 1 force a viewer to stop scrolling in <1 second?\n"
-                    "2. STORY: Is the story genuinely entertaining, clear, twisty, and looping smoothly?\n"
+                    "1. HOOK: Does Frame 1 + Line 1 force a viewer to stop scrolling in <1 second (NOT a flat summary of the title)?\n"
+                    "2. STORY & LOGIC: Is every beat logically coherent with zero plot holes, zero filler transitions, natural phrasing, and a satisfying twist ending?\n"
                     "3. CHARACTER MOVEMENT & OBJECTS: Do expressions, poses, props, and backgrounds in these keyframes match what the narrator says—NO random dancing, no stiff lifeless rooms?\n"
                     'Return ONLY valid JSON: {"hook_score": 0-100, "story_score": 0-100, "acting_score": 0-100, "visual_score": 0-100, '
                     '"director_summary": "1-2 blunt sentences", "audience_reaction": "Would viewers stop, watch >100% & share?", '
