@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -83,6 +84,45 @@ def _parse_utc_dt(raw: str | datetime | None) -> datetime | None:
         return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
     except Exception:
         return None
+
+
+_SLOT_LOCK = threading.Lock()
+_PENDING_RESERVED_SLOTS: dict[str, list[tuple[datetime, float]]] = {}
+
+
+def _get_reserved_slots(cfg: Settings, now_ts: float | None = None) -> list[datetime]:
+    key = str(cfg.db_path.resolve())
+    ts = now_ts if now_ts is not None else time.time()
+    entries = _PENDING_RESERVED_SLOTS.get(key, [])
+    live = [(dt, exp) for dt, exp in entries if exp > ts]
+    _PENDING_RESERVED_SLOTS[key] = live
+    return [dt for dt, _ in live]
+
+
+def reserve_smart_publish_slot(
+    settings: Settings | None = None,
+    *,
+    min_delay_hours: int = 2,
+    gap_hours: int = 6,
+    requested_iso: str | None = None,
+    now: datetime | None = None,
+) -> tuple[datetime, str]:
+    """Thread-safe atomic smart publish slot reservation preventing concurrent upload collisions."""
+    cfg = settings or Settings()
+    with _SLOT_LOCK:
+        occ = collect_occupied_publish_times(cfg, now=now)
+        occ.extend(_get_reserved_slots(cfg))
+        slot_dt, reason = compute_smart_publish_slot(
+            cfg,
+            min_delay_hours=min_delay_hours,
+            gap_hours=gap_hours,
+            requested_iso=requested_iso,
+            occupied=occ,
+            now=now,
+        )
+        key = str(cfg.db_path.resolve())
+        _PENDING_RESERVED_SLOTS.setdefault(key, []).append((slot_dt, time.time() + 300.0))
+        return slot_dt, reason
 
 
 def collect_occupied_publish_times(
@@ -186,13 +226,21 @@ class DailyAutomationRunner:
             return None
         if mode == "scheduled":
             # Smart UTC slot avoiding collisions with manual uploads & earlier scheduled slots
-            slot_dt, _ = compute_smart_publish_slot(
-                self.settings,
-                min_delay_hours=max(1, schedule_delay_hours) + (0 if batch_occupied is not None else batch_index * max(1, gap_hours)),
-                gap_hours=gap_hours,
-                requested_iso=desired_publish_at,
-                occupied=batch_occupied,
-            )
+            if batch_occupied is None:
+                slot_dt, _ = reserve_smart_publish_slot(
+                    self.settings,
+                    min_delay_hours=max(1, schedule_delay_hours),
+                    gap_hours=gap_hours,
+                    requested_iso=desired_publish_at,
+                )
+            else:
+                slot_dt, _ = compute_smart_publish_slot(
+                    self.settings,
+                    min_delay_hours=max(1, schedule_delay_hours),
+                    gap_hours=gap_hours,
+                    requested_iso=desired_publish_at,
+                    occupied=batch_occupied,
+                )
             publish_iso = slot_dt.replace(microsecond=0).isoformat().replace("+00:00", "Z")
             pub = YouTubePublisher(self.settings).upload_job(
                 job_id,
@@ -435,7 +483,11 @@ class DailyAutomationRunner:
                     notes.append(f"analytics_err:{exc}")
 
             if active_cycle:
-                self.sched_store.mark_cycle_ran(active_cycle.cycle_id, datetime.now(timezone.utc).date().isoformat())
+                self.sched_store.mark_cycle_ran(
+                    active_cycle.cycle_id,
+                    run.started_at.date().isoformat(),
+                    ran_at_iso=run.started_at.isoformat(),
+                )
 
             summary = " | ".join(notes)
             _emit(100, "Daily automation cycle complete!")
@@ -453,16 +505,33 @@ class DailyAutomationRunner:
         return finished
 
 
-def run_due_cycles(settings: Settings | None = None) -> list[ScheduleRunRecord]:
-    """Execute all due, enabled automation cycles safely (idempotent per UTC day)."""
+def compute_next_cycle_run_utc(cyc: AutomationCycle, *, now: datetime | None = None) -> datetime:
+    """Compute next UTC trigger timestamp for either 'interval' (every N hours) or 'daily' cycles."""
+    now_utc = now or datetime.now(timezone.utc)
+    if getattr(cyc, "cadence_mode", "daily") == "interval":
+        hours = max(1, int(getattr(cyc, "cycle_interval_hours", 24) or 24))
+        last_dt = getattr(cyc, "last_run_at", None)
+        if last_dt is not None:
+            last_utc = last_dt.astimezone(timezone.utc) if last_dt.tzinfo else last_dt.replace(tzinfo=timezone.utc)
+            nxt = last_utc + timedelta(hours=hours)
+            return nxt if nxt > now_utc else now_utc
+        return now_utc + timedelta(hours=hours)
+    candidate = now_utc.replace(hour=cyc.daily_hour_utc, minute=cyc.daily_minute_utc, second=0, microsecond=0)
+    if candidate <= now_utc or cyc.last_run_date == now_utc.date().isoformat():
+        candidate = candidate + timedelta(days=1)
+    return candidate
+
+
+def run_due_cycles(settings: Settings | None = None, *, now: datetime | None = None) -> list[ScheduleRunRecord]:
+    """Execute all due, enabled automation cycles safely (supports 'interval' hours and 'daily' UTC clock)."""
     cfg = settings or Settings()
     store = SchedulerStore(cfg.db_path)
-    now = datetime.now(timezone.utc)
-    today_str = now.date().isoformat()
-    recent = store.list_runs(limit=5)
+    now_utc = now or datetime.now(timezone.utc)
+    today_str = now_utc.date().isoformat()
+    recent = store.list_runs(limit=10)
     # Guard against concurrent overlapping headless ticks while a cycle is actively running
     for r in recent:
-        if r.status == "RUNNING" and (now - r.started_at).total_seconds() < 3600:
+        if r.status == "RUNNING" and (now_utc - r.started_at).total_seconds() < 3600:
             return []
 
     results: list[ScheduleRunRecord] = []
@@ -470,10 +539,22 @@ def run_due_cycles(settings: Settings | None = None) -> list[ScheduleRunRecord]:
     for cyc in store.list_cycles():
         if not cyc.enabled:
             continue
-        if (now.hour, now.minute) < (cyc.daily_hour_utc, cyc.daily_minute_utc):
-            continue
-        if cyc.last_run_date == today_str:
-            continue
+        if getattr(cyc, "cadence_mode", "daily") == "interval":
+            interval_hrs = max(1, int(getattr(cyc, "cycle_interval_hours", 24) or 24))
+            last_dt = getattr(cyc, "last_run_at", None)
+            if last_dt is None:
+                pref = f"{cyc.cycle_id[:10]}-"
+                matched = next((r for r in recent if r.run_id.startswith(pref)), None)
+                last_dt = matched.started_at if matched else None
+            if last_dt is not None:
+                last_utc = last_dt.astimezone(timezone.utc) if last_dt.tzinfo else last_dt.replace(tzinfo=timezone.utc)
+                if (now_utc - last_utc).total_seconds() < interval_hrs * 3600:
+                    continue
+        else:
+            if (now_utc.hour, now_utc.minute) < (cyc.daily_hour_utc, cyc.daily_minute_utc):
+                continue
+            if cyc.last_run_date == today_str:
+                continue
         try:
             results.append(runner.run_once(cycle=cyc))
         except Exception:

@@ -942,6 +942,105 @@ def test_smart_collision_free_scheduling_manual_and_publish_queue_routes(monkeyp
     assert client.delete("/api/publish/queue").json()["cleared"] == 1
 
 
+def test_interval_cycle_20h_effective_gap_and_concurrent_slot_reservation(monkeypatch, tmp_path: Path) -> None:
+    from datetime import datetime, timedelta, timezone
+    from creatoros.scheduler import compute_next_cycle_run_utc, reserve_smart_publish_slot, run_due_cycles
+
+    settings = Settings(db_path=tmp_path / "iv20.db", cache_dir=tmp_path / ".c", output_dir=tmp_path / "out")
+    js = JobStore(settings.db_path)
+    sched_store = SchedulerStore(settings.db_path)
+    intel_store = IntelStore(settings.db_path)
+
+    for jid in ("j-1", "j-2"):
+        jdir = settings.output_dir / jid
+        jdir.mkdir(parents=True, exist_ok=True)
+        (jdir / "final_video.mp4").write_bytes(b"mp4")
+        js.create_job(jid, f"Topic {jid}", jdir, AspectRatio.SHORTS)
+        js.update_status(jid, JobStatus.QA_PASSED, output_video_path=str(jdir / "final_video.mp4"))
+
+    intel_store.add_topic_ideas(
+        [
+            TopicIdea(topic_id="t1", topic="Cycle Topic 1", angle="A", hook_concept="H", score=0.9, status=TopicStatus.PENDING),
+            TopicIdea(topic_id="t2", topic="Cycle Topic 2", angle="A", hook_concept="H", score=0.89, status=TopicStatus.PENDING),
+        ]
+    )
+
+    client = TestClient(create_app(settings))
+    # Configure a 20h interval cycle with 20h publish gap on a non-default cycle
+    res = client.post(
+        "/api/automation/cycles",
+        json={
+            "cycle_id": "cyc-20h",
+            "name": "Every 20h Shorts",
+            "enabled": True,
+            "cadence_mode": "interval",
+            "cycle_interval_hours": 20,
+            "publish_gap_hours": 20,
+            "schedule_delay_hours": 2,
+            "upload_mode": "scheduled",
+            "videos_per_run": 1,
+        },
+    )
+    assert res.status_code == 200
+    assert sched_store.get_effective_settings().publish_gap_hours == 20
+
+    # Concurrent slot reservations must space >= 20h cleanly without colliding on the same timestamp
+    base_now = datetime(2026, 12, 4, 5, 0, 0, tzinfo=timezone.utc)
+    s1, _ = reserve_smart_publish_slot(settings, min_delay_hours=2, gap_hours=20, now=base_now)
+    s2, _ = reserve_smart_publish_slot(settings, min_delay_hours=2, gap_hours=20, now=base_now)
+    assert s2 >= s1 + timedelta(hours=20)
+
+    # Queue both ready jobs and confirm /api/publish/next-slot and /api/publish/queue report 20h spacing
+    client.post("/api/jobs/j-1/queue-schedule", json={"privacy_status": "scheduled"})
+    client.post("/api/jobs/j-2/queue-schedule", json={"privacy_status": "scheduled"})
+    q_data = client.get("/api/publish/queue").json()
+    assert q_data["gap_hours"] == 20
+    q_t1 = datetime.fromisoformat(q_data["queue"][0]["projected_publish_at"].replace("Z", "+00:00"))
+    q_t2 = datetime.fromisoformat(q_data["queue"][1]["projected_publish_at"].replace("Z", "+00:00"))
+    assert q_t2 >= q_t1 + timedelta(hours=20)
+
+    # Disable default cycle if seeded and test 20h interval trigger timing in run_due_cycles
+    def_cyc = sched_store.get_cycle("default")
+    if def_cyc:
+        def_cyc.enabled = False
+        sched_store.upsert_cycle(def_cyc, sync_legacy=False)
+
+    run_counter = 0
+
+    def fake_run(self, topic: str, *, aspect_ratio=AspectRatio.SHORTS, **kwargs):
+        nonlocal run_counter
+        run_counter += 1
+        jid = f"auto-{run_counter}"
+        jdir = settings.output_dir / jid
+        jdir.mkdir(parents=True, exist_ok=True)
+        (jdir / "final_video.mp4").write_bytes(b"mp4")
+        j = self.store.create_job(jid, topic, jdir, aspect_ratio)
+        j = self.store.update_status(jid, JobStatus.QA_PASSED, output_video_path=str(jdir / "final_video.mp4"))
+        qa = QAReport(passed=True, video_path=str(jdir / "final_video.mp4"), duration_sec=25.0, width=1080, height=1920, checks=[])
+        return j, None, qa
+
+    monkeypatch.setattr("creatoros.scheduler.VideoFactoryPipeline.run", fake_run)
+
+    # First tick executes immediately since never run before
+    t0 = datetime(2026, 12, 4, 4, 0, 0, tzinfo=timezone.utc)
+    ran1 = run_due_cycles(settings, now=t0)
+    assert len(ran1) == 1
+
+    # Re-pin last_run_at cleanly to t0 for deterministic timing assertions
+    sched_store.mark_cycle_ran("cyc-20h", t0.date().isoformat(), ran_at_iso=t0.isoformat())
+    cyc_loaded = sched_store.get_cycle("cyc-20h")
+    assert compute_next_cycle_run_utc(cyc_loaded, now=t0) == t0 + timedelta(hours=20)
+
+    # At +10h and +19.5h: MUST NOT run yet
+    assert run_due_cycles(settings, now=t0 + timedelta(hours=10)) == []
+    assert run_due_cycles(settings, now=t0 + timedelta(hours=19, minutes=30)) == []
+
+    # At +20h: due and runs!
+    ran2 = run_due_cycles(settings, now=t0 + timedelta(hours=20))
+    assert len(ran2) == 1
+
+
+
 
 
 

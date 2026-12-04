@@ -925,15 +925,29 @@ class SchedulerStore:
         # Keep default cycle synchronized with single-schedule settings
         existing_def = self.get_cycle("default")
         last_d = existing_def.last_run_date if existing_def else None
+        last_at = existing_def.last_run_at if existing_def else None
         def_name = existing_def.name if existing_def else "Main Daily Cycle"
         cyc = AutomationCycle(
             cycle_id="default",
             name=def_name,
             last_run_date=last_d,
+            last_run_at=last_at,
             **cfg.model_dump(),
         )
         self.upsert_cycle(cyc, sync_legacy=False)
         return cfg
+
+    def get_effective_settings(self) -> SchedulerSettings:
+        """Return active enabled cycle's settings (or legacy settings fallback) for smart gaps & queue previews."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM scheduler_cycles ORDER BY enabled DESC, (cycle_id != 'default'), updated_at DESC LIMIT 5"
+            ).fetchall()
+        if rows:
+            cycles = [self._row_to_cycle(r) for r in rows]
+            chosen = next((c for c in cycles if c.enabled), None) or cycles[0]
+            return SchedulerSettings.model_validate(chosen.model_dump())
+        return self.get_settings()
 
     @staticmethod
     def _row_to_cycle(row: sqlite3.Row) -> AutomationCycle:
@@ -1002,9 +1016,32 @@ class SchedulerStore:
                 ),
             )
         self._job_store.set_preference("cycles_initialized", "1")
-        if sync_legacy and cycle.cycle_id == "default":
+        if sync_legacy and (cycle.cycle_id == "default" or cycle.enabled):
             legacy = SchedulerSettings.model_validate(cycle.model_dump())
-            self.save_settings(legacy)
+            # Sync scheduler_config row directly without clobbering 'default' when editing a secondary cycle
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO scheduler_config (
+                        id, enabled, daily_hour_utc, auto_upload_private, aspect_ratio, niche, config_json
+                    ) VALUES (1, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        enabled = excluded.enabled,
+                        daily_hour_utc = excluded.daily_hour_utc,
+                        auto_upload_private = excluded.auto_upload_private,
+                        aspect_ratio = excluded.aspect_ratio,
+                        niche = excluded.niche,
+                        config_json = excluded.config_json
+                    """,
+                    (
+                        1 if legacy.enabled else 0,
+                        legacy.daily_hour_utc,
+                        1 if (legacy.auto_upload_private or legacy.upload_mode != "none") else 0,
+                        legacy.aspect_ratio.value,
+                        legacy.niche,
+                        legacy.model_dump_json(),
+                    ),
+                )
         return self.get_cycle(cycle.cycle_id) or cycle
 
     def delete_cycle(self, cycle_id: str) -> bool:
@@ -1019,12 +1056,27 @@ class SchedulerStore:
                 conn.execute("UPDATE scheduler_config SET enabled = 0 WHERE id = 1")
         return deleted
 
-    def mark_cycle_ran(self, cycle_id: str, date_str: str) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                "UPDATE scheduler_cycles SET last_run_date = ?, updated_at = ? WHERE cycle_id = ?",
-                (date_str, datetime.now(timezone.utc).isoformat(), cycle_id),
-            )
+    def mark_cycle_ran(self, cycle_id: str, date_str: str, ran_at_iso: str | None = None) -> None:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        ts_iso = ran_at_iso or now_iso
+        cur_cyc = self.get_cycle(cycle_id)
+        if cur_cyc is not None:
+            cur_cyc.last_run_date = date_str
+            try:
+                cur_cyc.last_run_at = datetime.fromisoformat(ts_iso.replace("Z", "+00:00"))
+            except Exception:
+                cur_cyc.last_run_at = datetime.now(timezone.utc)
+            with self._connect() as conn:
+                conn.execute(
+                    "UPDATE scheduler_cycles SET last_run_date = ?, config_json = ?, updated_at = ? WHERE cycle_id = ?",
+                    (date_str, cur_cyc.model_dump_json(), now_iso, cycle_id),
+                )
+        else:
+            with self._connect() as conn:
+                conn.execute(
+                    "UPDATE scheduler_cycles SET last_run_date = ?, updated_at = ? WHERE cycle_id = ?",
+                    (date_str, now_iso, cycle_id),
+                )
 
     def delete_run(self, run_id: str) -> bool:
         with self._connect() as conn:

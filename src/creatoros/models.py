@@ -417,6 +417,8 @@ class SchedulerSettings(BaseModel):
     """Persistent daily automation configuration."""
 
     enabled: bool = False
+    cadence_mode: Literal["daily", "interval"] = "daily"
+    cycle_interval_hours: int = Field(default=24, ge=1, le=168)
     daily_hour_utc: int = Field(default=6, ge=0, le=23)
     daily_minute_utc: int = Field(default=0, ge=0, le=59)
     auto_upload_private: bool = False
@@ -440,6 +442,7 @@ class AutomationCycle(SchedulerSettings):
     cycle_id: str = "default"
     name: str = "Main Daily Cycle"
     last_run_date: str | None = None
+    last_run_at: datetime | None = None
 
 
 class ProductionReviewReport(BaseModel):

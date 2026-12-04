@@ -44,9 +44,11 @@ from creatoros.scheduler import (
     DailyAutomationRunner,
     auto_fill_topic_queue,
     collect_occupied_publish_times,
+    compute_next_cycle_run_utc,
     compute_smart_publish_slot,
     get_background_service_status,
     install_windows_background_autopilot,
+    reserve_smart_publish_slot,
     uninstall_windows_background_autopilot,
 )
 from creatoros.tts import ExpressiveVoiceEngine
@@ -1143,13 +1145,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/jobs/{job_id}/upload")
     def upload_job(job_id: str, req: UploadJobRequest) -> dict:
         try:
-            sched_cfg = SchedulerStore(cfg.db_path).get_settings()
+            sched_cfg = SchedulerStore(cfg.db_path).get_effective_settings()
             pub_at = req.scheduled_publish_at
             slot_reason: str | None = None
             privacy = req.privacy_status
             if req.use_smart_slot or (pub_at == "auto"):
                 privacy = PublishStatus.PRIVATE
-                slot_dt, slot_reason = compute_smart_publish_slot(
+                slot_dt, slot_reason = reserve_smart_publish_slot(
                     cfg,
                     min_delay_hours=sched_cfg.schedule_delay_hours,
                     gap_hours=sched_cfg.publish_gap_hours,
@@ -1168,7 +1170,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/publish/next-slot")
     def get_next_smart_slot(requested_iso: str | None = None) -> dict:
-        sched_cfg = SchedulerStore(cfg.db_path).get_settings()
+        sched_cfg = SchedulerStore(cfg.db_path).get_effective_settings()
         occ = collect_occupied_publish_times(cfg)
         slot_dt, reason = compute_smart_publish_slot(
             cfg,
@@ -1186,7 +1188,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     def _build_publish_queue_payload() -> dict:
         pub_store = PublishStore(cfg.db_path)
-        sched_cfg = SchedulerStore(cfg.db_path).get_settings()
+        sched_cfg = SchedulerStore(cfg.db_path).get_effective_settings()
         q_items = pub_store.list_queue()
         sim_occ = collect_occupied_publish_times(cfg, include_queue=False)
         projected: list[dict] = []
@@ -1291,12 +1293,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         store = SchedulerStore(cfg.db_path)
         intel = IntelStore(cfg.db_path)
         pub_store = PublishStore(cfg.db_path)
-        s = store.get_settings()
+        s = store.get_effective_settings()
         cycles = store.list_cycles()
         now = datetime.now(timezone.utc)
-        candidate = now.replace(hour=s.daily_hour_utc, minute=s.daily_minute_utc, second=0, microsecond=0)
-        if candidate <= now:
-            candidate = candidate + timedelta(days=1)
+        enabled_cycles = [c for c in cycles if c.enabled]
+        if enabled_cycles:
+            candidate = min(compute_next_cycle_run_utc(c, now=now) for c in enabled_cycles)
+        elif cycles:
+            candidate = compute_next_cycle_run_utc(cycles[0], now=now)
+        else:
+            candidate = now.replace(hour=s.daily_hour_utc, minute=s.daily_minute_utc, second=0, microsecond=0)
+            if candidate <= now:
+                candidate = candidate + timedelta(days=1)
         ready_jobs = [j for j in JobStore(cfg.db_path).list_jobs(limit=50) if j.status == JobStatus.QA_PASSED]
         unuploaded = [j for j in ready_jobs if pub_store.get_by_job(j.job_id) is None]
         with active_lock:
@@ -1341,6 +1349,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         data = req.model_dump()
         data["cycle_id"] = cycle_id
         data["last_run_date"] = existing.last_run_date if existing else None
+        data["last_run_at"] = existing.last_run_at if existing else None
         cyc = AutomationCycle.model_validate(data)
         saved = store.upsert_cycle(cyc)
         return {"cycle": saved.model_dump(mode="json")}
@@ -1972,6 +1981,20 @@ STUDIO_HTML = """<!DOCTYPE html>
 
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
             <div>
+              <label>Schedule Type</label>
+              <select id="auto-cadence-mode" onchange="onCadenceModeChange()">
+                <option value="interval">Every N Hours (Cycle Interval)</option>
+                <option value="daily">Fixed Time Daily (UTC)</option>
+              </select>
+            </div>
+            <div id="auto-interval-wrap">
+              <label>Cycle Every (Hours)</label>
+              <input id="auto-interval-hours" type="number" min="1" max="168" value="24" oninput="onIntervalHoursInput()" />
+            </div>
+          </div>
+
+          <div id="auto-clock-wrap" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <div>
               <label>Run Hour (UTC 0-23)</label>
               <input id="auto-hour" type="number" min="0" max="23" value="6" oninput="updateLocalRunTimeHint()" />
             </div>
@@ -1994,12 +2017,12 @@ STUDIO_HTML = """<!DOCTYPE html>
               </select>
             </div>
             <div>
-              <label>Schedule Delay (Hours)</label>
+              <label>First Delay (Hours)</label>
               <input id="auto-delay-hours" type="number" min="1" max="168" value="2" />
             </div>
             <div>
-              <label>Smart Gap (Hours)</label>
-              <input id="auto-gap-hours" type="number" min="1" max="72" value="6" title="Minimum hours kept after manual or automated uploads" />
+              <label>Upload Gap (Hours)</label>
+              <input id="auto-gap-hours" type="number" min="1" max="72" value="6" title="Minimum hours kept between manual or automated uploads" oninput="window._gapEditedManually=true;updateLocalRunTimeHint()" />
             </div>
           </div>
 
@@ -3230,13 +3253,38 @@ async function upgradeLiveYtDescription(jobId) {
   if (msg) msg.textContent = res.ok ? 'Live YouTube description upgraded cleanly!' : (d.detail || '');
 }
 
+function onCadenceModeChange() {
+  const mode = document.getElementById('auto-cadence-mode')?.value || 'daily';
+  const ivWrap = document.getElementById('auto-interval-wrap');
+  const ckWrap = document.getElementById('auto-clock-wrap');
+  if (ivWrap) ivWrap.style.display = mode === 'interval' ? 'block' : 'none';
+  if (ckWrap) ckWrap.style.display = mode === 'daily' ? 'grid' : 'none';
+  updateLocalRunTimeHint();
+}
+
+function onIntervalHoursInput() {
+  const iv = parseInt(document.getElementById('auto-interval-hours')?.value || '24', 10);
+  const gapEl = document.getElementById('auto-gap-hours');
+  if (gapEl && !window._gapEditedManually && !Number.isNaN(iv) && iv >= 1) {
+    gapEl.value = String(Math.min(72, iv));
+  }
+  updateLocalRunTimeHint();
+}
+
 function updateLocalRunTimeHint() {
+  const mode = document.getElementById('auto-cadence-mode')?.value || 'daily';
+  const iv = parseInt(document.getElementById('auto-interval-hours')?.value || '24', 10);
+  const gap = parseInt(document.getElementById('auto-gap-hours')?.value || '6', 10);
+  const el = document.getElementById('auto-local-hint');
+  if (mode === 'interval') {
+    if (el) el.textContent = `Repeats automatically every ${iv}h \u2022 Enforces minimum ${gap}h spacing between uploads`;
+    return;
+  }
   const h = parseInt(document.getElementById('auto-hour')?.value || '6', 10);
   const m = parseInt(document.getElementById('auto-minute')?.value || '0', 10);
   const d = new Date();
   d.setUTCHours(isNaN(h) ? 6 : h, isNaN(m) ? 0 : m, 0, 0);
-  const el = document.getElementById('auto-local-hint');
-  if (el) el.textContent = `Runs daily at ${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')} UTC (~${d.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})} your local time)`;
+  if (el) el.textContent = `Runs daily at ${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')} UTC (~${d.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})} local) \u2022 Min ${gap}h upload gap`;
 }
 
 async function saveClientSecret() {
@@ -3548,6 +3596,9 @@ async function loadPublishAndAutomation() {
       const localDt = new Date();
       localDt.setUTCHours(Number(c.daily_hour_utc || 0), Number(c.daily_minute_utc || 0), 0, 0);
       const localLabel = localDt.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+      const cadenceBadge = c.cadence_mode === 'interval'
+        ? `Every ${c.cycle_interval_hours || 24}h`
+        : `${hh}:${mm} UTC (${localLabel} local)`;
       return `
         <div class="beat-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 11px;${activeBorder}">
           <div style="min-width:0;">
@@ -3556,7 +3607,7 @@ async function loadPublishAndAutomation() {
               <span class="pill ${c.enabled ? 'QA_PASSED' : 'paused'}">${c.enabled ? 'ACTIVE' : 'PAUSED'}</span>
             </div>
             <div style="font-size:11px;color:var(--muted);margin-top:2px;">
-              ${hh}:${mm} UTC (${localLabel} local) &bull; ${c.videos_per_run || 1}x &bull; ${esc(c.upload_mode || 'private')} &bull; Gate &ge;${c.min_publish_score ?? 76}/100${c.last_run_date ? ` &bull; Last: ${esc(c.last_run_date)}` : ''}
+              ${cadenceBadge} &bull; ${c.publish_gap_hours || 6}h upload gap &bull; ${c.videos_per_run || 1}x &bull; ${esc(c.upload_mode || 'private')} &bull; Gate &ge;${c.min_publish_score ?? 76}/100${c.last_run_date ? ` &bull; Last: ${esc(c.last_run_date)}` : ''}
             </div>
           </div>
           <div style="display:flex;gap:5px;flex-shrink:0;flex-wrap:wrap;">
@@ -3690,9 +3741,14 @@ async function pinPublishQueueTime(jobId) {
 
 function populateCycleForm(s, autoData) {
   if (!s) return;
+  window._gapEditedManually = false;
   document.getElementById('auto-cycle-name').value = String(s.name || 'Main Daily Cycle');
   document.getElementById('auto-enabled').value = String(Boolean(s.enabled));
   document.getElementById('auto-videos-count').value = String(s.videos_per_run || 1);
+  const cadEl = document.getElementById('auto-cadence-mode');
+  if (cadEl) cadEl.value = String(s.cadence_mode || 'daily');
+  const ivEl = document.getElementById('auto-interval-hours');
+  if (ivEl) ivEl.value = String(s.cycle_interval_hours || 24);
   document.getElementById('auto-hour').value = String(s.daily_hour_utc ?? 6);
   document.getElementById('auto-minute').value = String(s.daily_minute_utc || 0);
   document.getElementById('auto-upload-mode').value = String(s.upload_mode || (s.auto_upload_private ? 'private' : 'none'));
@@ -3708,7 +3764,7 @@ function populateCycleForm(s, autoData) {
   const minScoreEl = document.getElementById('auto-min-score');
   if (minScoreEl) minScoreEl.value = String(s.min_publish_score ?? 76);
   document.getElementById('auto-upload-existing').checked = Boolean(s.auto_upload_existing_ready);
-  updateLocalRunTimeHint();
+  onCadenceModeChange();
 
   const lbl = document.getElementById('auto-editing-label');
   if (lbl) lbl.textContent = `Editing cycle: ${s.name || s.cycle_id} (${s.cycle_id})`;
@@ -3857,6 +3913,8 @@ async function saveAutomation(asNew=false) {
   const payload = {
     name: (document.getElementById('auto-cycle-name')?.value || '').trim() || 'Daily Shorts Cycle',
     enabled: document.getElementById('auto-enabled').value === 'true',
+    cadence_mode: document.getElementById('auto-cadence-mode')?.value || 'daily',
+    cycle_interval_hours: parseInt(document.getElementById('auto-interval-hours')?.value || '24', 10),
     videos_per_run: parseInt(document.getElementById('auto-videos-count').value || '1', 10),
     daily_hour_utc: parseInt(document.getElementById('auto-hour').value || '6', 10),
     daily_minute_utc: parseInt(document.getElementById('auto-minute').value || '0', 10),
