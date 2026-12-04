@@ -517,6 +517,9 @@ def evaluate_production_readiness(
         elif cur_act == "shiver" and not re.search(r"\b(cold|freez\w*|snow\w*|ice|icy|shiver\w*|chill\w*|scared|ghost\w*)\b|ठंड|बर्फ|डर|कांप", nar_low):
             unearned_actions += 1
             note_issues.append("Action 'shiver' does not match narration")
+        elif cur_act == "dance" and not re.search(r"\b(danc\w*|groov\w*|boogie|jive|disco|party|music|rhythm|plague|stage)\b|नाच|डांस|थिरक", f"{nar_low} {(script.topic or '').lower()}"):
+            unearned_actions += 1
+            note_issues.append("Action 'dance' does not match narration")
         elif idx > 0 and cur_cam == beats[idx - 1].camera:
             note_issues.append(f"Repeats previous camera ({cur_cam})")
 

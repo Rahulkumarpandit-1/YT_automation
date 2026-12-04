@@ -1098,6 +1098,131 @@ def test_character_actions_stay_grounded_to_narration_instead_of_random_dancing(
     assert b3["action"] == "recoil"
 
 
+def test_story_matched_props_preserve_dance_and_strip_anachronistic_candy_coffee() -> None:
+    from creatoros.llm import _sanitize_storyboard_payload
+
+    payload = {
+        "topic": "Dancing Plague of 1518",
+        "description": "Historical story",
+        "hook_summary": "Hook",
+        "title_candidates": ["Dancing Plague 1518"],
+        "beats": [
+            {
+                "beat_id": "b1",
+                "narration": "A woman danced nonstop in the cobblestone village square.",
+                "setting": "village_square",
+                "action": "dance",
+                "prop": "candy",
+                "story_objects": ["candy_jar", "fountain", "coffee_machine"],
+                "speak_mode": "narrator",
+            },
+            {
+                "beat_id": "b2",
+                "narration": "By midnight four hundred people danced near the plaza stage.",
+                "setting": "village_square",
+                "action": "boogie",
+                "prop": "coffee",
+                "story_objects": ["stage", "coffee_cup"],
+                "speak_mode": "narrator",
+            },
+        ],
+    }
+    _sanitize_storyboard_payload(
+        payload,
+        valid_facts=set(),
+        valid_media=[],
+        visual_style="cartoon",
+        is_creative=False,
+    )
+    b1, b2 = payload["beats"]
+    assert b1["action"] == "dance"
+    assert b1["prop"] == "none"
+    assert b1["story_objects"] == ["fountain"]
+    assert b2["action"] == "dance"
+    assert b2["prop"] == "none"
+    assert b2["story_objects"] == ["stage"]
+
+
+def test_upgraded_worlds_dance_action_and_new_story_objects_render_cleanly() -> None:
+    import json
+    from playwright.sync_api import sync_playwright
+
+    errors: list[str] = []
+    cast = [
+        CharacterSpec(
+            name="Dancer",
+            hat="beret",
+            hair_style="curly",
+            skin_tone="warm",
+            outfit_color="#e11d48",
+            shirt_style="vest",
+            accessory="none",
+        ).model_dump(),
+        CharacterSpec(
+            name="Mayor",
+            hat="top_hat",
+            hair_style="short",
+            skin_tone="tan",
+            outfit_color="#1d4ed8",
+            shirt_style="suit",
+            accessory="mustache",
+        ).model_dump(),
+    ]
+    scenes = [
+        {
+            "beat_id": "v1",
+            "narration": "People danced uncontrollably in the cobblestone square!",
+            "setting": "village_square",
+            "scene_palette": "sunset_gold",
+            "camera": "two_shot",
+            "action": "dance",
+            "mood": "excited",
+            "prop": "none",
+            "bg_crowd": 4,
+            "story_objects": ["fountain", "stage"],
+            "cast": cast,
+        },
+        {
+            "beat_id": "v2",
+            "narration": "The live lottery winner alert flashed on TV and the doorbell cam!",
+            "setting": "apartment_room",
+            "scene_palette": "noir_night",
+            "camera": "close_up",
+            "action": "recoil",
+            "mood": "shocked",
+            "prop": "phone",
+            "bg_crowd": 0,
+            "story_objects": ["television", "doorbell_camera", "lottery_ticket"],
+            "cast": cast,
+        },
+        {
+            "beat_id": "v3",
+            "narration": "On the projector screen, every express delivery bag vanished!",
+            "setting": "office_desk",
+            "scene_palette": "warm_day",
+            "camera": "over_shoulder",
+            "action": "point",
+            "mood": "worried",
+            "prop": "document",
+            "bg_crowd": 1,
+            "story_objects": ["projector", "delivery_bag", "smartphone"],
+            "cast": cast,
+        },
+    ]
+
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True)
+        pg = b.new_page(viewport={"width": 1080, "height": 1920})
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.set_content(CARTOON_STAGE_HTML, wait_until="load")
+        for idx, sc in enumerate(scenes):
+            b64 = pg.evaluate(f"(() => {{ window.renderFrame({json.dumps(sc)}, 0.45, 3.0, 0.72, {1.0 + idx * 0.7}); return window.captureFrameB64(); }})()")
+            assert len(base64.b64decode(b64)) > 15_000
+        b.close()
+    assert errors == []
+
+
+
 
 
 

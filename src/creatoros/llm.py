@@ -874,7 +874,7 @@ def _sanitize_storyboard_payload(
     def _map_action(raw: str) -> str:
         a = (raw or "").strip().lower()
         valid_actions = (
-            "talk", "walk", "run", "raise_weapon", "thrust", "block", "recoil", "sweat",
+            "talk", "walk", "run", "dance", "raise_weapon", "thrust", "block", "recoil", "sweat",
             "whisper", "lean_in", "peek", "point", "celebrate", "panic", "shiver", "sneak",
             "film", "water_plant", "type", "facepalm", "stamp", "drop", "nod",
             "paint_wall", "pour", "hold_card", "drag", "land_heavy",
@@ -908,6 +908,8 @@ def _sanitize_storyboard_payload(
             return "drop"
         if any(k in a for k in ("nod", "agree")):
             return "nod"
+        if any(k in a for k in ("dance", "boogie", "groove", "twirl")):
+            return "dance"
         if any(k in a for k in ("run", "rush", "sprint", "chase")):
             return "run"
         if any(k in a for k in ("walk", "march", "patrol")):
@@ -976,10 +978,18 @@ def _sanitize_storyboard_payload(
         beat["visual_query"] = str(beat.get("visual_query") or "")[:120]
         beat["visual_focus"] = str(beat.get("visual_focus") or "")[:48]
         beat["prop_text"] = str(beat.get("prop_text") or "")[:40]
-        beat["prop"] = str(beat.get("prop") or "none")[:32]
+        raw_prop = str(beat.get("prop") or "none")[:32]
+        beat["prop"] = raw_prop
         beat["mood"] = str(beat.get("mood") or "deadpan")[:24]
         raw_set = str(beat.get("setting") or "")
         beat["setting"] = _map_setting(raw_set)
+        story_ctx_text = f"{payload.get('topic', '')} {narr} {beat['headline']} {beat['subtext']}".lower()
+        has_candy_ctx = any(k in story_ctx_text for k in ("candy", "sweet", "sugar", "chocolate", "lollipop", "lolli", "treat", "dessert", "मिठाई", "चॉकलेट", "टॉफी"))
+        has_coffee_ctx = any(k in story_ctx_text for k in ("coffee", "espresso", "latte", "cafe", "café", "tea", "chai", "mug", "caffeine", "brew", "कॉफी", "चाय"))
+        if not has_candy_ctx and "candy" in raw_prop.lower():
+            beat["prop"] = "none"
+        if not has_coffee_ctx and "coffee" in raw_prop.lower():
+            beat["prop"] = "none"
         beat["arch_theme"] = _map_arch_theme(str(beat.get("arch_theme") or ""), raw_set, str(beat.get("narration") or ""))
         beat["camera"] = _map_camera(str(beat.get("camera") or ""))
         beat["action"] = _map_action(str(beat.get("action") or ""))
@@ -1031,7 +1041,18 @@ def _sanitize_storyboard_payload(
             beat["speak_mode"] = "dialogue"
         if beat.get("weather") not in valid_weather:
             beat["weather"] = "auto"
-        beat["story_objects"] = [str(x).strip()[:32] for x in (beat.get("story_objects") or []) if str(x).strip()][:4]
+        clean_objs = []
+        for x in (beat.get("story_objects") or []):
+            obj_s = str(x).strip()[:32]
+            if not obj_s:
+                continue
+            low_obj = obj_s.lower()
+            if not has_candy_ctx and "candy" in low_obj:
+                continue
+            if not has_coffee_ctx and "coffee" in low_obj:
+                continue
+            clean_objs.append(obj_s)
+        beat["story_objects"] = clean_objs[:4]
         clean_props = []
         for cp in (beat.get("custom_props") or [])[:5]:
             if not isinstance(cp, dict):
@@ -1297,11 +1318,11 @@ def generate_grounded_script(
             "- Match `arch_theme` (`luxury_gold|gritty_slum|lush_greenhouse|industrial_engine|spooky_haunted|cyber_tech|royal_palace|default`) to the mood.\n"
             "- WHENEVER a beat contrasts two worlds or sides ('starving in the tail vs luxury in the front', 'before vs after'), set `split_view`: `{\"left_setting\":\"train_car\",\"left_theme\":\"gritty_slum\",\"left_label\":\"THE TAIL\",\"right_setting\":\"train_car\",\"right_theme\":\"luxury_gold\",\"right_label\":\"LUXURY\"}` with 2 contrasting characters!\n"
             "- NEVER use boring abstract text cards — use `shot_type: 'character_scene'` showing LIVE physical interaction + custom props, OR use `cutaway_document` / `cutaway_tag` ONLY when reading a handwritten note/recipe!\n"
-            "- Populate BOTH `story_objects` AND rich labeled `custom_props` (`shape`: box|cylinder|sphere|cone|torus|arch|screen|plant|tree|vehicle|sign_board|shelf_rack|liquid_pour|paint_roller_wall|stopwatch_dial|swatch_card|floor_crack|bucket_bowl|table_counter|cell_bars, `label`: crisp readable label like 'P-618' or 'PAINT SHOP', `color` hex, `x/y/z`, `sx/sy/sz`, `motion`: static|spin|bob|pour|drip|glide|sway|pulse|paint_stroke|tick|grow) so the exact props described in that beat appear and animate on screen!\n"
+            "- Populate BOTH `story_objects` (e.g. `television`, `doorbell_camera`, `lottery_ticket`, `projector`, `delivery_bag`, `smartphone`, `fountain`, `desk`, `sofa`, `stage`, `newspaper`, `vault_door`) AND rich labeled `custom_props` (`shape`: box|cylinder|sphere|cone|torus|arch|screen|plant|tree|vehicle|sign_board|shelf_rack|liquid_pour|paint_roller_wall|stopwatch_dial|swatch_card|floor_crack|bucket_bowl|table_counter|cell_bars, `label`: crisp readable label like 'P-618' or 'PAINT SHOP', `color` hex, `x/y/z`, `sx/sy/sz`, `motion`: static|spin|bob|pour|drip|glide|sway|pulse|paint_stroke|tick|grow) so the exact props described in that beat appear and animate on screen!\n"
             "- Match `prop` (`none|paint_roller|stopwatch|swatch_card|paint_can|spear|shield|sword|candle|crown|camera|laptop|phone|flashlight|key|book|knife|plate|box|bottle|flower|coffee|microphone|money_bag|cash_stack|blueprint|document|trophy|wrench|magnifying_glass|megaphone|briefcase`) whenever a character holds something!\n"
             "- Give characters distinct silhouettes & costumes (`body_build`: slim|average|heavy|muscular, `hat`: none|cap|top_hat|bowler|beret|hard_hat|captain|detective|crown, `shirt_style`: hoodie|casual|suit|vest|lab_coat|overalls|uniform|tank_top|apron, `hair_style`: short|spiky|parted|curly|bun|hoodie|bald, `skin_tone`: warm|tan|fair|deep).\n"
-            "- Use expressive choreographed `action` (`paint_wall|pour|hold_card|drag|land_heavy|talk|walk|run|raise_weapon|thrust|block|sweat|lean_in|peek|drop|nod|shiver|sneak|film|water_plant|type|recoil|whisper|shush|point|celebrate|panic|facepalm|stamp`) & `camera` (`top_down|prop_zoom|establishing_crane|crane_pullback|desk_closeup|impact_shake|over_shoulder|two_shot|close_up|dramatic_zoom|reaction_cut|dutch_tilt|orbit_pan|tracking_shot|handheld_shake|low_angle|wide_shot`)!\n"
-            "- ACTION FIDELITY RULE (CRITICAL): Match `action` strictly to what happens in that beat's `narration`—use calm grounded poses (`talk|nod|lean_in|point|hold_card|type|film|whisper`) unless the line literally says someone is cheering (`celebrate`), screaming (`panic`), running (`run`), or shivering (`shiver`)!\n"
+            "- Use expressive choreographed `action` (`paint_wall|pour|hold_card|drag|land_heavy|talk|walk|run|dance|raise_weapon|thrust|block|sweat|lean_in|peek|drop|nod|shiver|sneak|film|water_plant|type|recoil|whisper|shush|point|celebrate|panic|facepalm|stamp`) & `camera` (`top_down|prop_zoom|establishing_crane|crane_pullback|desk_closeup|impact_shake|over_shoulder|two_shot|close_up|dramatic_zoom|reaction_cut|dutch_tilt|orbit_pan|tracking_shot|handheld_shake|low_angle|wide_shot`)!\n"
+            "- ACTION FIDELITY RULE (CRITICAL): Match `action` strictly to what happens in that beat's `narration`—use calm grounded poses (`talk|nod|lean_in|point|hold_card|type|film|whisper`) unless the line literally says someone is dancing (`dance`), cheering (`celebrate`), screaming (`panic`), running (`run`), or shivering (`shiver`)!\n"
             "- WORD-ANCHORED ACTION SYNC (`cues` — CRITICAL SO ACTIONS HAPPEN EXACTLY WHEN SPOKEN!):\n"
             "  Include 2 to 3 `cues` per beat tied to exact 1-3 word phrases inside `narration`! Each cue triggers right when the narrator speaks `trigger_phrase`:\n"
             "  `{\"trigger_phrase\": \"sparkled\", \"actor\": 1, \"action\": \"block\", \"mood\": \"smug\", \"camera\": \"dramatic_zoom\", \"prop\": \"shield\", \"prop_fx\": \"sparkle\", \"sfx\": \"ding\"}`.\n"
@@ -1378,20 +1399,15 @@ def generate_grounded_script(
             "- Beat 1 MUST open with an unexpected, funny or jaw-dropping factual hook (<12 words) — zero 'Today we look at' filler.\n"
             "- Write every middle beat like a sharp comedian telling a true story to a friend, ending beats on comedic contrast or irony.\n"
             "- Final beat MUST deliver a hilarious closing twist/realization that loops cleanly back into Beat 1.\n\n"
-            "VISUAL VARIETY RULES (CRITICAL — NEVER look repetitive or static!):\n"
-            "- NEVER use the same (setting, shot_type, camera) on two consecutive beats! Change location, camera framing, or cutaway shot EVERY beat.\n"
-            "- Include 2 or 3 cutaway insert shots (`shot_type`: 'cutaway_newspaper', 'cutaway_document', 'cutaway_tag', 'cutaway_sign', 'cutaway_blueprint') "
-            "with short punchy `prop_text` (e.g. '20,000 BIRDS', 'OFFICIAL ORDER', '0 SURVIVORS', 'DECLARED WAR') matching that beat!\n"
-            "- On `character_scene` beats, populate `cast` with 2 or 3 distinct characters (Protagonist + Rival/Crowd/Official) wearing contrasting "
-            "`hat` (none|top_hat|bowler|beret|hard_hat|captain|detective|crown), `outfit_color` (distinct vibrant hex), `shirt_style` (suit|vest|stripes|lab_coat|overalls), "
-            "and `accessory` (none|mustache|glasses|monocle|beard).\n"
-            "- Vary `setting` (village_square|apartment_room|city_avenue|cafe_street|grand_hall|courtroom|office_desk|workshop_lab|outback_plains|ocean_ship|vault_bank|space_cosmos), "
-            "`scene_palette` (warm_day|sunset_gold|noir_night|tension_red|royal_interior|ocean_breeze), "
-            "`camera` (establishing_crane|over_shoulder|wide_shot|two_shot|close_up|dramatic_zoom|reaction_cut|dutch_tilt|orbit_pan|low_angle), "
-            "`transition` (iris_pop|whip_left|whip_right|zoom_punch|fade_black|cut), `bg_crowd` (0 to 6 background NPCs), "
-            "`mood` (deadpan|smug|shocked|worried|excited|scheming|embarrassed), "
-            "`action` (talk|walk|whisper|shush|point|celebrate|panic|facepalm|stamp), "
-            "`prop` (none|phone|coffee|microphone|money_bag|cash_stack|blueprint|document|trophy|wrench|magnifying_glass|megaphone|crown|briefcase), and `active_speaker`.\n"
+            "VISUAL VARIETY & STORY-MATCHED SCENE RULES (CRITICAL — NEVER USE UNRELATED BACKDROPS OR PROPS!):\n"
+            "- STORY-MATCHED LOCATIONS: Pick ONLY `setting` matching the real story era & events (`medieval_bridge|blacksmith_shop|royal_tent|village_square|grand_hall|courtroom|train_car|snowy_rails|apartment_room|city_avenue|cafe_street|office_desk|workshop_lab|outback_plains|ocean_ship|vault_bank|space_cosmos`). If the story stays in a historical town or single place (e.g. a 1518 village square), keep the setting consistent and vary `camera`, `staging`, `world_spec`, `story_objects`, and `shot_type` — NEVER teleport to an unrelated `cafe_street`, `candy_jar`, or modern `office_desk`!\n"
+            "- Design a custom `world_spec` object whenever a beat takes place in a specific historical or indoor environment (`room_type`: enclosed_room|hallway_catwalk|shop_counter|outdoor_street|lab_stage, `wall_color`, `wall_pattern`: brick|tile|wood|concrete|plaster, `floor_color`, `floor_pattern`: cobble|wood|concrete|tile|grass|grid, `sign_text`) + `story_objects` matching the real items mentioned in that beat (e.g. `stage`, `fountain`, `television`, `doorbell_camera`, `lottery_ticket`, `projector`, `delivery_bag`, `smartphone`, `document`, `desk`)!\n"
+            "- NEVER repeat the exact same `camera` on two consecutive beats! Switch camera framing, staging, or 1-2 cutaway insert shots (`cutaway_newspaper`, `cutaway_document`, `cutaway_tag`, `cutaway_sign`) with short punchy `prop_text` (e.g. '1518 RECORDS', '400 DANCERS', 'OFFICIAL ORDER').\n"
+            "- On `character_scene` beats, keep `cast` names & outfits consistent across beats with 2 or 3 distinct characters wearing era-appropriate `hat` (none|top_hat|bowler|beret|hard_hat|captain|detective|crown), `outfit_color` (distinct vibrant hex), `shirt_style` (casual|suit|vest|stripes|lab_coat|overalls|apron|hoodie), and `accessory` (none|mustache|glasses|monocle|beard).\n"
+            "- Set `speak_mode`: `'narrator'` for narrator storytelling lines and `'dialogue'` (+ `active_speaker` index) ONLY when a character speaks a quoted line out loud!\n"
+            "- Add 1-2 word-synced `cues` per beat (`{\"trigger_phrase\": \"...\", \"actor\": 0, \"action\": \"...\", \"mood\": \"...\", \"camera\": \"...\", \"sfx\": \"pop\"}`).\n"
+            "- ACTION FIDELITY: Match `action` (`talk|walk|run|dance|whisper|shush|point|celebrate|panic|facepalm|stamp|recoil|sweat|lean_in|nod|film|type`) strictly to what happens in that beat's narration (use `dance` whenever characters dance!). Vary `scene_palette`, `camera`, `transition`, and `bg_crowd` (0 to 6) to match the story crowd.\n"
+            "`prop` (none|phone|coffee|microphone|money_bag|cash_stack|blueprint|document|trophy|wrench|magnifying_glass|megaphone|crown|briefcase).\n"
             "Valid scene_type: hook_card, archival_media, stat_callout, timeline_card, diagram_split, outro_loop.\n"
             "Valid sfx: none, whoosh, pop, riser, impact, tick, boing, ding, cash.\n"
             f"{guidance_block}"
