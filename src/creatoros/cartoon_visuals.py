@@ -2761,6 +2761,72 @@ function buildStoryObject(objName, globalSec, localSec) {
     deck.position.y = 0.21; g.add(deck);
     const trim = makeMesh(new THREE.BoxGeometry(2.64, 0.16, 1.94), toonMat(0x991b1b), 1.02);
     trim.position.y = 0.36; g.add(trim);
+  } else if (o.includes('emu') || o.includes('bird') || o.includes('ostrich') || o.includes('flock')) {
+    // Flock of animated 3D cartoon emus / giant running birds with bobbing necks & beaks
+    [[-0.88, 0.0, -0.35, 0.92, 0.28], [0.08, 0.0, 0.28, 1.08, -0.18], [0.98, 0.0, -0.42, 0.88, -0.32]].forEach(([ex, ey, ez, sc, ry], ei) => {
+      const bird = new THREE.Group();
+      const ph = globalSec * 7.5 + ei * 1.9;
+      const bob = Math.abs(Math.sin(ph)) * 0.10;
+      [-0.14, 0.14].forEach((lx, li) => {
+        const leg = makeMesh(new THREE.CylinderGeometry(0.032, 0.028, 0.72, 8), toonMat(0xf59e0b), 1.03);
+        leg.position.set(lx, 0.36, 0);
+        leg.rotation.x = Math.sin(ph + li * Math.PI) * 0.42;
+        bird.add(leg);
+      });
+      const torso = makeMesh(new THREE.SphereGeometry(0.42, 14, 12), toonMat(0x57534e), 1.04);
+      torso.scale.set(0.88, 0.84, 1.25);
+      torso.position.set(0, 0.92 + bob, 0);
+      bird.add(torso);
+      const tail = makeMesh(new THREE.ConeGeometry(0.28, 0.48, 8), toonMat(0x44403c), 1.03);
+      tail.rotation.x = -1.1; tail.position.set(0, 0.96 + bob, -0.46);
+      bird.add(tail);
+      const neck = makeMesh(new THREE.CylinderGeometry(0.08, 0.12, 0.78, 10), toonMat(0x78716c), 1.03);
+      neck.position.set(0, 1.48 + bob, 0.24);
+      neck.rotation.x = 0.22 + Math.sin(ph) * 0.12;
+      bird.add(neck);
+      const head = makeMesh(new THREE.SphereGeometry(0.18, 12, 10), toonMat(0x3b82f6), 1.04);
+      head.position.set(0, 1.88 + bob, 0.34);
+      bird.add(head);
+      const beak = makeMesh(new THREE.ConeGeometry(0.075, 0.26, 8), toonMat(0xf59e0b), 1.04);
+      beak.rotation.x = Math.PI / 2; beak.position.set(0, 1.86 + bob, 0.56);
+      bird.add(beak);
+      [-0.08, 0.08].forEach((exEye) => {
+        const eye = makeMesh(new THREE.SphereGeometry(0.045, 8, 8), toonMat(0xfef08a), 0);
+        eye.position.set(exEye, 1.92 + bob, 0.47);
+        bird.add(eye);
+      });
+      bird.position.set(ex, ey, ez); bird.rotation.y = ry; bird.scale.setScalar(sc);
+      g.add(bird);
+    });
+  } else if (o.includes('wheat') || o.includes('crop') || o.includes('farm') || o.includes('field')) {
+    // Rustic farm fence + swaying golden wheat stalks
+    const rail = makeMesh(new THREE.BoxGeometry(2.6, 0.12, 0.10), toonMat(0x78350f), 1.03);
+    rail.position.set(0, 0.85, -0.35); g.add(rail);
+    [-1.1, 0, 1.1].forEach((px) => {
+      const post = makeMesh(new THREE.CylinderGeometry(0.07, 0.09, 1.25, 8), toonMat(0x5c3a21), 1.03);
+      post.position.set(px, 0.62, -0.35); g.add(post);
+    });
+    for (let wi = 0; wi < 9; wi++) {
+      const wx = -1.0 + (wi % 5) * 0.48 + (wi > 4 ? 0.22 : 0);
+      const wz = wi > 4 ? 0.35 : -0.05;
+      const sway = Math.sin(globalSec * 2.8 + wi) * 0.10;
+      const stalk = makeMesh(new THREE.CylinderGeometry(0.025, 0.035, 0.95, 6), toonMat(0xca8a04), 1.02);
+      stalk.position.set(wx, 0.48, wz); stalk.rotation.z = sway; g.add(stalk);
+      const head = makeMesh(new THREE.ConeGeometry(0.085, 0.34, 6), toonMat(0xfacc15), 1.04);
+      head.position.set(wx + sway * 0.4, 1.04, wz); head.rotation.z = sway; g.add(head);
+    }
+  } else if (o.includes('truck') || o.includes('army') || o.includes('military') || o.includes('tank') || o.includes('jeep')) {
+    // Olive-drab army truck / military convoy vehicle
+    const chassis = makeMesh(new THREE.BoxGeometry(2.4, 0.65, 1.35), toonMat(0x3f6212), 1.04, true, true);
+    chassis.position.set(0, 0.62, 0); g.add(chassis);
+    const cab = makeMesh(new THREE.BoxGeometry(1.05, 0.72, 1.25), toonMat(0x4d7c0f), 1.04);
+    cab.position.set(0.65, 1.22, 0); g.add(cab);
+    const wind = makeMesh(new THREE.BoxGeometry(0.08, 0.45, 1.05), toonMat(0xbae6fd, { emissive: 0x38bdf8, emissiveIntensity: 0.35 }), 1.02);
+    wind.position.set(1.18, 1.26, 0); g.add(wind);
+    [[-0.75, 0.68], [0.75, 0.68], [-0.75, -0.68], [0.75, -0.68]].forEach(([wx, wz]) => {
+      const wh = makeMesh(new THREE.CylinderGeometry(0.32, 0.32, 0.24, 14), toonMat(0x18181b), 1.04);
+      wh.rotation.x = Math.PI / 2; wh.position.set(wx, 0.32, wz); g.add(wh);
+    });
   } else if (o) {
     // Stylized holographic pedestal showcase ensures NO unknown story_object ever disappears!
     const ped = makeMesh(new THREE.CylinderGeometry(0.45, 0.58, 0.9, 12), toonMat(0x334155), 1.03);
@@ -3292,8 +3358,27 @@ function populateStageGroup(group, settingName, themeName, paletteName, weather,
     }
   }
 
-  const shotType = forceWide ? 'character_scene' : (beat.shot_type || 'character_scene');
-  const storyObjs = Array.isArray(beat.story_objects) ? beat.story_objects : [];
+function inferStoryObjectsFromBeat(beat) {
+  const txt = `${beat.caption || ''} ${beat.visual_query || ''} ${beat.headline || ''} ${beat.prop_text || ''} ${beat.narration || ''}`.toLowerCase();
+  const out = [];
+  if (/(emu|ostrich|flock|bird|ईमू|पक्षी)/.test(txt)) out.push('emu');
+  if (/(farm|wheat|crop|harvest|field|खेत|फसल)/.test(txt)) out.push('wheat_crop');
+  if (/(army|soldier|gun|military|jeep|truck|convoy|tank|आर्मी|फौज)/.test(txt)) out.push('army_truck');
+  if (/(television|\btv\b|broadcast)/.test(txt)) out.push('television');
+  if (/(doorbell|intercom|ring cam)/.test(txt)) out.push('doorbell_camera');
+  if (/(lottery|ticket|voucher)/.test(txt)) out.push('lottery_ticket');
+  if (/(projector|presentation|slides)/.test(txt)) out.push('projector');
+  if (/(delivery|backpack|parcel|courier)/.test(txt)) out.push('delivery_bag');
+  if (/(phone|smartphone|mobile|call|ringing)/.test(txt)) out.push('smartphone');
+  if (/(danc|plague|plaza|square|fountain|नाच|डांस)/.test(txt)) out.push('fountain');
+  return out.slice(0, 3);
+}
+
+  const rawShotType = forceWide ? 'character_scene' : (beat.shot_type || 'character_scene');
+  // Never replace story action with flat yellow/blue poster boxes (cutaway_tag / cutaway_sign)
+  const shotType = (rawShotType === 'cutaway_tag' || rawShotType === 'cutaway_sign') ? 'character_scene' : rawShotType;
+  const rawObjs = Array.isArray(beat.story_objects) ? beat.story_objects : [];
+  const storyObjs = rawObjs.length ? rawObjs : inferStoryObjectsFromBeat(beat);
   const meshObjs = storyObjs.filter((s) => !String(s).toLowerCase().includes('zoom_reticle'));
 
   if (shotType !== 'character_scene') {
@@ -3314,7 +3399,10 @@ function populateStageGroup(group, settingName, themeName, paletteName, weather,
     return { isOutdoor, effWeather };
   }
 
-  const cast = Array.isArray(castSubset) ? castSubset : [];
+  let cast = Array.isArray(castSubset) ? castSubset : [];
+  if (cast.length === 0 && (rawShotType === 'cutaway_tag' || rawShotType === 'cutaway_sign')) {
+    cast = [{ name: 'Witness', hat: 'none', hair_style: 'short', skin_tone: 'warm', outfit_color: '#1d4ed8', shirt_style: 'casual', accessory: 'none', body_build: 'average' }];
+  }
   const staging = forceWide ? 'hero_solo' : (beat.staging || 'dialogue_pair');
   let coords = cast.length <= 1 ? [[0, 0]] : (cast.length === 2 ? [[-1.15, 0.25], [1.15, -0.15]] : [[-1.4, -0.25], [0, 0.4], [1.4, -0.25]]);
   let objCoords = cast.length <= 1 ? [[1.55, -0.75], [-1.55, -0.75], [0, -1.75]] : [[-2.05, -1.45], [2.05, -1.45], [0, -1.95]];
@@ -3482,8 +3570,9 @@ window.renderFrame = function(beat, localSec, beatDur, mouthOpen, globalSec) {
   ctx.fillStyle = vig;
   ctx.fillRect(0, 1380, 1080, 540);
 
-  if ((beat.shot_type || 'character_scene') === 'character_scene' && (beat.scene_type === 'hook_card' || beat.scene_type === 'stat_callout')) {
-    drawBadge(beat.stat_value ? `${beat.stat_value} ${beat.stat_label}`.trim() : beat.headline, beat.subtext);
+  const effShotType = (beat.shot_type === 'cutaway_tag' || beat.shot_type === 'cutaway_sign') ? 'character_scene' : (beat.shot_type || 'character_scene');
+  if (effShotType === 'character_scene' && (beat.scene_type === 'hook_card' || beat.scene_type === 'stat_callout' || beat.shot_type === 'cutaway_tag' || beat.shot_type === 'cutaway_sign')) {
+    drawBadge(beat.stat_value ? `${beat.stat_value} ${beat.stat_label}`.trim() : (beat.prop_text || beat.headline), beat.subtext);
   }
 
   drawTransitionOverlay(beat.transition || 'cut', localSec);

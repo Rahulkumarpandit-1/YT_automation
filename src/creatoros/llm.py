@@ -657,7 +657,7 @@ def build_custom_script_storyboard(
                 "Valid `story_objects` (0-3 items per beat matching THAT beat's action!): potted_plant, plastic_plant, watering_can, balcony_railing, zoom_reticle_hud, acid_bottle, drip_pipe, bed_frame, money_tree, coding_desk, dual_monitors, skyscraper_floors, vault_safe, treasure_chest.\n"
                 "Valid `camera`: establishing_crane, crane_pullback, desk_closeup, impact_shake, two_shot, over_shoulder, close_up, reaction_cut, dramatic_zoom, dutch_tilt, orbit_pan, low_angle, wide_shot.\n"
                 "Valid `transition`: whip_left, whip_right, zoom_punch, iris_pop, fade_black, cut.\n"
-                "Valid `shot_type`: mostly `character_scene`; use `cutaway_blueprint`, `cutaway_newspaper`, or `cutaway_document` ONLY when showing plans/documents.\n"
+                "Valid `shot_type`: use `character_scene` on EVERY action/story beat; use `cutaway_newspaper`, `cutaway_document`, or `cutaway_blueprint` ONLY when literally reading a newspaper, official order, or blueprint (NEVER `cutaway_tag` or `cutaway_sign`).\n"
                 "Valid `scene_palette`: warm_day, sunset_gold, noir_night, tension_red, royal_interior, ocean_breeze.\n"
                 "Valid `action`: talk, walk, run, raise_weapon, thrust, block, sweat, lean_in, peek, drop, nod, sneak, film, water_plant, type, recoil, whisper, shush, point, celebrate, panic, facepalm, stamp.\n"
                 "Valid `prop`: none, spear, shield, sword, candle, crown, phone, coffee, microphone, money_bag, cash_stack, blueprint, document, trophy, wrench, magnifying_glass, megaphone, briefcase.\n"
@@ -982,8 +982,17 @@ def _sanitize_storyboard_payload(
         beat["prop"] = raw_prop
         beat["mood"] = str(beat.get("mood") or "deadpan")[:24]
         raw_set = str(beat.get("setting") or "")
-        beat["setting"] = _map_setting(raw_set)
-        story_ctx_text = f"{payload.get('topic', '')} {narr} {beat['headline']} {beat['subtext']}".lower()
+        mapped_set = _map_setting(raw_set)
+        story_ctx_text = f"{payload.get('topic', '')} {narr} {beat.get('caption') or ''} {beat['visual_query']} {beat['headline']} {beat['subtext']}".lower()
+        beat_only_ctx = f"{narr} {beat.get('caption') or ''} {beat['visual_query']} {beat['headline']}".lower()
+        # Prevent hallucinated indoor workshop/office/cafe rooms on clearly outdoor farm/village beats
+        has_workshop_words = any(k in beat_only_ctx for k in ("lab", "workshop", "factory", "experiment", "machine shop", "boiler", "reactor"))
+        has_office_words = any(k in beat_only_ctx for k in ("office", "desk", "cubicle", "meeting", "boss", "paperwork", "petition", "government", "minister"))
+        if mapped_set in ("workshop_lab", "office_desk", "cafe_street") and not has_workshop_words and any(k in beat_only_ctx for k in ("farm", "crop", "wheat", "outback", "emu", "ostrich", "flock", "field", "plains", "खेत", "पक्षी", "ईमू")) and not (mapped_set == "office_desk" and has_office_words):
+            mapped_set = "outback_plains"
+        elif mapped_set in ("workshop_lab", "cafe_street") and not has_workshop_words and any(k in beat_only_ctx for k in ("village", "town square", "plaza", "streets", "cobblestone", "1518", "गांव", "चौक")):
+            mapped_set = "village_square"
+        beat["setting"] = mapped_set
         has_candy_ctx = any(k in story_ctx_text for k in ("candy", "sweet", "sugar", "chocolate", "lollipop", "lolli", "treat", "dessert", "मिठाई", "चॉकलेट", "टॉफी"))
         has_coffee_ctx = any(k in story_ctx_text for k in ("coffee", "espresso", "latte", "cafe", "café", "tea", "chai", "mug", "caffeine", "brew", "कॉफी", "चाय"))
         if not has_candy_ctx and "candy" in raw_prop.lower():
@@ -1030,8 +1039,17 @@ def _sanitize_storyboard_payload(
             }
         else:
             beat["world_spec"] = None
-        if beat.get("shot_type") not in valid_shots:
-            beat["shot_type"] = "character_scene"
+        raw_shot = str(beat.get("shot_type") or "character_scene").strip().lower()
+        if raw_shot not in valid_shots:
+            raw_shot = "character_scene"
+        # Upgrade flat poster/sign cutaways into live animated 3D character_scene visuals; keep newspaper/doc/blueprint ONLY when reading documents
+        if raw_shot in ("cutaway_tag", "cutaway_sign"):
+            raw_shot = "character_scene"
+        elif raw_shot in ("cutaway_newspaper", "cutaway_document", "cutaway_blueprint") and not any(
+            k in beat_only_ctx for k in ("news", "headline", "paper", "article", "report", "document", "letter", "order", "petition", "contract", "decree", "blueprint", "diagram", "plan", "map", "record", "अखबार", "कागज", "रिपोर्ट")
+        ):
+            raw_shot = "character_scene"
+        beat["shot_type"] = raw_shot
         if beat.get("staging") not in valid_staging:
             beat["staging"] = "dialogue_pair"
         if beat.get("speak_mode") not in ("narrator", "dialogue"):
@@ -1052,6 +1070,22 @@ def _sanitize_storyboard_payload(
             if not has_coffee_ctx and "coffee" in low_obj:
                 continue
             clean_objs.append(obj_s)
+        if not clean_objs:
+            auto_map = (
+                (("emu", "ostrich", "flock", "bird", "ईमू", "पक्षी"), "emu"),
+                (("farm", "wheat", "crop", "harvest", "field", "खेत", "फसल"), "wheat_crop"),
+                (("army", "soldier", "gun", "military", "truck", "jeep", "convoy", "आर्मी", "फौज"), "army_truck"),
+                (("television", "tv", "broadcast"), "television"),
+                (("doorbell", "intercom", "ring cam"), "doorbell_camera"),
+                (("lottery", "ticket", "voucher"), "lottery_ticket"),
+                (("projector", "presentation", "slides"), "projector"),
+                (("delivery", "backpack", "parcel", "courier"), "delivery_bag"),
+                (("phone", "smartphone", "mobile"), "smartphone"),
+                (("fountain", "plaza", "danc", "नाच"), "fountain"),
+            )
+            for kws, obj_name in auto_map:
+                if any(k in beat_only_ctx for k in kws) and obj_name not in clean_objs:
+                    clean_objs.append(obj_name)
         beat["story_objects"] = clean_objs[:4]
         clean_props = []
         for cp in (beat.get("custom_props") or [])[:5]:
@@ -1118,6 +1152,10 @@ def _sanitize_storyboard_payload(
                 }
             )
         beat["cast"] = sanitized_cast
+        if beat["shot_type"] == "character_scene" and not beat["cast"]:
+            fallback_cast = next((b.get("cast") for b in payload.get("beats", [])[:i] if b.get("cast")), None)
+            if fallback_cast:
+                beat["cast"] = [dict(c) for c in fallback_cast[:2]]
 
         valid_prop_fx = {"", "none", "sparkle", "flash", "shake", "web", "nest", "sweat", "dust", "glow"}
         clean_cues = []
@@ -1401,8 +1439,8 @@ def generate_grounded_script(
             "- Final beat MUST deliver a hilarious closing twist/realization that loops cleanly back into Beat 1.\n\n"
             "VISUAL VARIETY & STORY-MATCHED SCENE RULES (CRITICAL — NEVER USE UNRELATED BACKDROPS OR PROPS!):\n"
             "- STORY-MATCHED LOCATIONS: Pick ONLY `setting` matching the real story era & events (`medieval_bridge|blacksmith_shop|royal_tent|village_square|grand_hall|courtroom|train_car|snowy_rails|apartment_room|city_avenue|cafe_street|office_desk|workshop_lab|outback_plains|ocean_ship|vault_bank|space_cosmos`). If the story stays in a historical town or single place (e.g. a 1518 village square), keep the setting consistent and vary `camera`, `staging`, `world_spec`, `story_objects`, and `shot_type` — NEVER teleport to an unrelated `cafe_street`, `candy_jar`, or modern `office_desk`!\n"
-            "- Design a custom `world_spec` object whenever a beat takes place in a specific historical or indoor environment (`room_type`: enclosed_room|hallway_catwalk|shop_counter|outdoor_street|lab_stage, `wall_color`, `wall_pattern`: brick|tile|wood|concrete|plaster, `floor_color`, `floor_pattern`: cobble|wood|concrete|tile|grass|grid, `sign_text`) + `story_objects` matching the real items mentioned in that beat (e.g. `stage`, `fountain`, `television`, `doorbell_camera`, `lottery_ticket`, `projector`, `delivery_bag`, `smartphone`, `document`, `desk`)!\n"
-            "- NEVER repeat the exact same `camera` on two consecutive beats! Switch camera framing, staging, or 1-2 cutaway insert shots (`cutaway_newspaper`, `cutaway_document`, `cutaway_tag`, `cutaway_sign`) with short punchy `prop_text` (e.g. '1518 RECORDS', '400 DANCERS', 'OFFICIAL ORDER').\n"
+            "- Design a custom `world_spec` object whenever a beat takes place in a specific historical or indoor environment (`room_type`: enclosed_room|hallway_catwalk|shop_counter|outdoor_street|lab_stage, `wall_color`, `wall_pattern`: brick|tile|wood|concrete|plaster, `floor_color`, `floor_pattern`: cobble|wood|concrete|tile|grass|grid, `sign_text`) + `story_objects` matching the real items mentioned in that beat (e.g. `emu`, `wheat_crop`, `army_truck`, `stage`, `fountain`, `television`, `doorbell_camera`, `lottery_ticket`, `projector`, `delivery_bag`, `smartphone`, `document`, `desk`)!\n"
+            "- NEVER use `cutaway_tag` or `cutaway_sign` flat posters! Use `shot_type: 'character_scene'` with live characters (`cast`) + 3D `story_objects` on every story beat (reserve `cutaway_newspaper` or `cutaway_document` strictly for at most 1 beat when reading an actual newspaper/order), and NEVER repeat the same `camera` on two consecutive beats.\n"
             "- On `character_scene` beats, keep `cast` names & outfits consistent across beats with 2 or 3 distinct characters wearing era-appropriate `hat` (none|top_hat|bowler|beret|hard_hat|captain|detective|crown), `outfit_color` (distinct vibrant hex), `shirt_style` (casual|suit|vest|stripes|lab_coat|overalls|apron|hoodie), and `accessory` (none|mustache|glasses|monocle|beard).\n"
             "- Set `speak_mode`: `'narrator'` for narrator storytelling lines and `'dialogue'` (+ `active_speaker` index) ONLY when a character speaks a quoted line out loud!\n"
             "- Add 1-2 word-synced `cues` per beat (`{\"trigger_phrase\": \"...\", \"actor\": 0, \"action\": \"...\", \"mood\": \"...\", \"camera\": \"...\", \"sfx\": \"pop\"}`).\n"

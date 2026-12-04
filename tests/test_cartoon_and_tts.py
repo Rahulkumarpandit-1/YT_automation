@@ -1208,6 +1208,21 @@ def test_upgraded_worlds_dance_action_and_new_story_objects_render_cleanly() -> 
             "story_objects": ["projector", "delivery_bag", "smartphone"],
             "cast": cast,
         },
+        {
+            "beat_id": "v4",
+            "narration": "Twenty thousand emus invaded the wheat farms!",
+            "caption": "20,000 emus invaded farms in Western Australia!",
+            "setting": "outback_plains",
+            "shot_type": "cutaway_tag",
+            "prop_text": "20,000 EMUS",
+            "scene_palette": "sunset_gold",
+            "camera": "two_shot",
+            "action": "recoil",
+            "mood": "shocked",
+            "bg_crowd": 2,
+            "story_objects": ["emu", "wheat_crop", "army_truck"],
+            "cast": [],
+        },
     ]
 
     with sync_playwright() as p:
@@ -1220,6 +1235,49 @@ def test_upgraded_worlds_dance_action_and_new_story_objects_render_cleanly() -> 
             assert len(base64.b64decode(b64)) > 15_000
         b.close()
     assert errors == []
+
+
+def test_sanitizer_upgrades_poster_cutaways_and_fixes_farm_setting() -> None:
+    payload = {
+        "topic": "Emu War",
+        "description": "True story",
+        "hook_summary": "Hook",
+        "title_candidates": ["Emu War"],
+        "beats": [
+            {
+                "beat_id": "beat_1",
+                "narration": "Australia declared war on giant birds!",
+                "caption": "Australia lost to emus!",
+                "setting": "outback_plains",
+                "shot_type": "character_scene",
+                "cast": [{"name": "Commander", "outfit_color": "#1e293b"}],
+            },
+            {
+                "beat_id": "beat_2",
+                "narration": "20,000 emus invaded wheat farms in Australia!",
+                "caption": "20,000 emus invaded farms!",
+                "setting": "workshop_lab",
+                "shot_type": "cutaway_tag",
+                "prop_text": "20,000 EMUS",
+                "cast": [],
+                "story_objects": [],
+            },
+        ],
+    }
+    _sanitize_storyboard_payload(
+        payload,
+        valid_facts=set(),
+        valid_media=[],
+        visual_style="cartoon",
+        is_creative=False,
+    )
+    b2 = payload["beats"][1]
+    assert b2["shot_type"] == "character_scene"
+    assert b2["setting"] == "outback_plains"
+    assert "emu" in b2["story_objects"]
+    assert "wheat_crop" in b2["story_objects"]
+    assert len(b2["cast"]) == 1
+
 
 
 
