@@ -1334,6 +1334,7 @@ def test_alt_world_genre_traits_sanitize_and_render_3d_cleanly() -> None:
 
     assert StoryMode.ALT_WORLD.value == "alt_world"
     assert classify_story_mode("In this world tiny humans have electric powers", "auto") == "alt_world"
+    assert classify_story_mode("In this town money rainfall happens every Friday", "auto") == "alt_world"
 
     payload = {
         "topic": "In this world tiny humans rent sneaker boxes next to superpower giants",

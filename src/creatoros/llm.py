@@ -501,7 +501,8 @@ _COMEDY_MODE_PAT = re.compile(r"\b(comedy|funny|skit|intern|coffee\s+machine|awk
 _MOVIE_MODE_PAT = re.compile(r"\b(snowpiercer|severance|parasite|squid\s+game|inception|interstellar|movie|series|episode|tail\s+section)\b")
 _MYSTERY_MODE_PAT = re.compile(r"\b(mystery|detective|vanish|disappear|secret\s+door|clue|missing|locked\s+room|elevator)\b")
 _ALT_WORLD_MODE_PAT = re.compile(
-    r"\b(in\s+this\s+world|tiny\s+humans?|miniature|shrunk|giant\s+world|superpower\w*|floating\s+number|above\s+their\s+heads?|level\s+\d+|anti[- ]?gravity|bizarre\s+rule)\b"
+    r"\b(in\s+this\s+(world|town|city|village)|in\s+a\s+town|tiny\s+humans?|miniature|shrunk|giant\s+world|superpower\w*|floating\s+number|above\s+their\s+heads?|level\s+\d+|anti[- ]?gravity|bizarre\s+rule)\b"
+    r"|इस\s+(शहर|गाँव|दुनिया)\s+में"
 )
 
 
@@ -536,15 +537,15 @@ _STORY_STYLE_GUIDES = {
         "Final Beat: Sharp ironic reversal (e.g. the boss lies too and exposes himself!) looping cleanly back to Beat 1."
     ),
     "alt_world": (
-        "GENRE: 'In This World' Alternate-Reality Visual Story (invent a fresh, wild world rule dynamically—NEVER reuse tired cliches!). "
-        "Make the world's physical/visual rule IMMEDIATELY obvious in frame 1 (e.g., miniature humans next to giant everyday props, wild superpowers with glowing auras, floating stats/curses over heads, gravity glitches, etc.). "
-        "Beat 1 (8-15 words): Plunge straight INTO someone living under that bizarre world's rule in high-stakes action or trouble! "
+        "GENRE: 'In This Town / World' Alternate-Reality Visual Story (invent a fresh, wild rule dynamically—NEVER reuse tired cliches!). "
+        "OPENING HOOK RULE (MANDATORY): Beat 1 (8-16 words) MUST literally start with 'In this town, ...' (for English) or 'इस शहर में...' / 'इस गाँव में...' (for Hindi/Hinglish), immediately dropping viewers into the town's bizarre rule AND a character caught in trouble/action! "
+        "Make the town's physical/visual rule IMMEDIATELY obvious in frame 1 (e.g., miniature humans next to giant everyday props, wild superpowers with glowing auras, floating stats/curses over heads, falling objects/weather, gravity glitches, etc.). "
         "Use `cast` procedural traits whenever the world involves size/powers/hovering/overhead stats: "
         "`scale` (0.25-2.0, e.g. 0.32 for miniature people vs normal 1.0/1.8 objects/giants), "
         "`power_aura` (''|fire|electric|psychic|shadow|ice|gold|shield), "
         "`float_y` (0.0-1.6 to hover/levitate mid-air), and `badge_text` (short 1-10 char overhead tag like 'LVL 1', '3 CM', '0 VOLT' ONLY if the story explicitly features overhead tags/meters!). "
-        "Use `custom_props` with contrasting scales (`sx/sy/sz`) so the bizarre world looks unmistakable in 3D. "
-        "Beats 2-6: Show clever consequences & escalation of living inside this alternate world—ending on a visual shock/reversal looping back to Beat 1."
+        "Use `custom_props` with contrasting scales (`sx/sy/sz`) and motions (`drip|bob|glide|spin`) so the bizarre town rule looks unmistakable in 3D. "
+        "Beats 2-6: Show clever consequences & escalation of living inside this town—ending on a visual shock/reversal looping back to Beat 1."
     ),
     "twist_story": (
         "GENRE: Airtight Plot-Twist Micro-Story (ZERO plot holes!). "
@@ -1784,8 +1785,9 @@ def suggest_original_topics(
             mode_desc = {
                 "whatif": "imaginative 'What If...' thought experiments",
                 "alt_world": (
-                    "vivid 'In This World...' alternate-reality concepts—invent COMPLETELY ORIGINAL rules every time "
-                    "(micro/giant human sizes, absurd superpowers, weird gravity/time laws, bizarre social rules, monster roommates, etc.—NEVER repeat the same concept!)"
+                    "vivid 'In This Town...' alternate-reality story premises—EVERY topic MUST start with 'In this town, ...' (English) or 'इस शहर में ...' (Hindi), "
+                    "inventing COMPLETELY ORIGINAL bizarre town rules every time "
+                    "(micro/giant human sizes, absurd superpowers, weird weather/rainfall, weird gravity/time laws, bizarre social rules, etc.—NEVER repeat the same concept!)"
                 ),
                 "twist_story": "shocking plot-twist micro-stories (not 'What If')",
                 "comedy_skit": "hilarious relatable comedy/banter skits (workplace, friend, coding mishap, awkward misunderstandings)",
