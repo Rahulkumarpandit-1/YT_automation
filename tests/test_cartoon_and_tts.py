@@ -1534,6 +1534,56 @@ def test_structured_custom_script_and_persistent_asset_library_render(tmp_path: 
     assert errors == []
 
 
+def test_phase2_determinism_on_twos_springs_and_phoneme_lip_sync() -> None:
+    import json
+    from playwright.sync_api import sync_playwright
+    from creatoros.aligner import build_lip_sync_and_stress_track, classify_word_viseme, extract_stressed_word_times
+    from creatoros.models import AlignedBeat, WordTimestamp
+
+    # 1. 7-shape phoneme viseme mapping & stressed-word extraction (>= 0.5s spacing)
+    assert classify_word_viseme("boom", 0.0) == 6  # pressed MBP
+    assert classify_word_viseme("flash", 0.0) == 5  # FV bite
+    assert classify_word_viseme("moon", 0.5) == 3  # OO round
+    words = [
+        WordTimestamp(word="BOOM!", start=0.0, end=0.3),
+        WordTimestamp(word="100", start=0.25, end=0.5),  # too close (<0.5s) -> skipped
+        WordTimestamp(word="MILLION!", start=0.9, end=1.3),
+    ]
+    st = extract_stressed_word_times(words, min_spacing=0.5)
+    assert st == [0.0, 0.9]
+    aligned = [AlignedBeat(beat_id="b1", start_sec=0.0, end_sec=1.5, duration_sec=1.5, audio_path="x.wav", words=words)]
+    env, vis, s_age = build_lip_sync_and_stress_track(aligned, [0.8] * 45, fps=30)
+    assert len(env) == 45 and len(vis) == 45 and len(s_age) == 45
+    assert s_age[0] == 0.0
+    assert any(v in (5, 6, 3) for v in vis)
+
+    # 2. Pure determinism: identical inputs produce byte-for-byte identical JPEG frames,
+    # and on-twos mode renders smirk/laughing moods + viseme shapes cleanly without JS errors.
+    beat_sc = {
+        "beat_id": "det_b1",
+        "setting": "office_desk",
+        "shot_type": "character_scene",
+        "camera": "close_up",
+        "mood": "smirk",
+        "action": "thrust",
+        "animate_on_twos": True,
+        "cast": [{"name": "Hero", "hat": "cap", "outfit_color": "#2563eb"}],
+    }
+    errors: list[str] = []
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True)
+        pg = b.new_page(viewport={"width": 1080, "height": 1920})
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.set_content(CARTOON_STAGE_HTML, wait_until="load")
+        b64_a = pg.evaluate(f"(() => {{ window.renderFrame({json.dumps(beat_sc)}, 0.40, 2.5, 0.70, 1.40, {{viseme: 5, stressAge: 0.12}}); return window.captureFrameB64(); }})()")
+        b64_b = pg.evaluate(f"(() => {{ window.renderFrame({json.dumps(beat_sc)}, 0.40, 2.5, 0.70, 1.40, {{viseme: 5, stressAge: 0.12}}); return window.captureFrameB64(); }})()")
+        assert b64_a == b64_b
+        assert len(base64.b64decode(b64_a)) > 12_000
+        b.close()
+    assert errors == []
+
+
+
 
 
 

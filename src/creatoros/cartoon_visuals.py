@@ -155,6 +155,47 @@ function easeOutBack(t) {
   return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
 }
 
+// Deterministic Seeded PRNG (mulberry32) & Configurable Spring Easing
+function hashSeed(str) {
+  let h = 2166136261 >>> 0;
+  const s = String(str || 'beat_1');
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function() {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const SPRING_PRESETS = {
+  whip: { stiffness: 190, damping: 14 },
+  punch: { stiffness: 240, damping: 13 },
+  dramatic: { stiffness: 135, damping: 15 },
+  smooth: { stiffness: 110, damping: 18 },
+};
+
+function springEase(t, stiffness, damping) {
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  const w0 = Math.sqrt(stiffness || 160);
+  const zeta = (damping || 15) / (2 * w0);
+  const tau = t * 0.42;
+  if (zeta < 1) {
+    const wd = w0 * Math.sqrt(1 - zeta * zeta);
+    return Math.max(0, Math.min(1.16, 1 - Math.exp(-zeta * w0 * tau) * (Math.cos(wd * tau) + (zeta * w0 / wd) * Math.sin(wd * tau))));
+  }
+  return 1 - Math.exp(-w0 * tau) * (1 + w0 * tau);
+}
+
 // ---------- Procedural Canvas Textures ----------
 const texCache = {};
 
@@ -463,12 +504,15 @@ const SKIN_PALETTES = {
   cartoon_white: ['#fdf4e3', 'rgba(194,110,50,0.30)'],
 };
 const faceTexCache = {};
-function makeFaceTexture(mood, mouthOpen, blink, accessory, lookDir, skinTone, mouthShapeMix) {
-  const rawVis = mouthOpen >= 0.72 ? 4 : (mouthOpen >= 0.46 ? (mouthShapeMix ? 3 : 2) : (mouthOpen >= 0.20 ? 2 : (mouthOpen >= 0.08 ? 1 : 0)));
+function makeFaceTexture(mood, mouthOpen, blink, accessory, lookDir, skinTone, mouthShapeMix, visemeOverride, browRaise) {
+  const rawVis = (visemeOverride != null && visemeOverride >= 0)
+    ? visemeOverride
+    : (mouthOpen >= 0.72 ? 4 : (mouthOpen >= 0.46 ? (mouthShapeMix ? 3 : 2) : (mouthOpen >= 0.20 ? 2 : (mouthOpen >= 0.08 ? 1 : 0))));
   const viseme = rawVis;
   const lookBucket = lookDir > 0.25 ? 1 : (lookDir < -0.25 ? -1 : 0);
   const st = SKIN_PALETTES[skinTone] ? skinTone : 'warm';
-  const fKey = `${mood}|${viseme}|${blink ? 1 : 0}|${accessory || 'none'}|${lookBucket}|${st}`;
+  const brB = browRaise ? 1 : 0;
+  const fKey = `${mood}|${viseme}|${blink ? 1 : 0}|${accessory || 'none'}|${lookBucket}|${st}|${brB}`;
   if (faceTexCache[fKey]) return faceTexCache[fKey];
   const c = document.createElement('canvas');
   c.width = 512; c.height = 512;
@@ -498,11 +542,13 @@ function makeFaceTexture(mood, mouthOpen, blink, accessory, lookDir, skinTone, m
   const eyeY = cy - 18;
   [-46, 46].forEach((dx, ei) => {
     const ex = cx + dx;
-    if (blink || mood === 'scheming') {
+    if (blink || mood === 'scheming' || mood === 'laughing') {
       g.strokeStyle = INK; g.lineWidth = 10; g.lineCap = 'round';
       g.beginPath();
       if (mood === 'scheming') {
         g.moveTo(ex - 20, eyeY - 2); g.quadraticCurveTo(ex, eyeY - 10, ex + 20, eyeY + 2);
+      } else if (mood === 'laughing') {
+        g.moveTo(ex - 20, eyeY + 5); g.quadraticCurveTo(ex, eyeY - 14, ex + 20, eyeY + 5);
       } else {
         g.moveTo(ex - 19, eyeY + 2); g.quadraticCurveTo(ex, eyeY + 9, ex + 19, eyeY + 2);
       }
@@ -561,14 +607,14 @@ function makeFaceTexture(mood, mouthOpen, blink, accessory, lookDir, skinTone, m
   g.quadraticCurveTo(cx + gx * 0.45 - 11, cy + 18, cx + gx * 0.45 + 5, cy + 21);
   g.stroke();
 
-  // Dynamic Eyebrows (asymmetrical smug cocked brow + high lift during emphasis)
-  const browLift = viseme >= 3 ? -7 : (viseme >= 1 ? -3 : 0);
+  // Dynamic Eyebrows (asymmetrical smug/smirk cocked brow + high lift during emphasis)
+  const browLift = (browRaise ? -9 : 0) + (viseme >= 3 ? -7 : (viseme >= 1 ? -3 : 0));
   g.strokeStyle = INK; g.lineWidth = 11; g.lineCap = 'round';
   [-48, 48].forEach((dx, i) => {
     const bx = cx + dx, by = eyeY - 38 + browLift;
     const s = i === 0 ? 1 : -1;
     g.beginPath();
-    if (mood === 'smug') {
+    if (mood === 'smug' || mood === 'smirk') {
       if (i === 0) {
         g.moveTo(bx - 22, by + 4); g.quadraticCurveTo(bx, by - 4, bx + 22, by + 2);
       } else {
@@ -622,10 +668,10 @@ function makeFaceTexture(mood, mouthOpen, blink, accessory, lookDir, skinTone, m
       g.beginPath(); g.moveTo(cx - 34, my + 2);
       for (let sx = -20; sx <= 34; sx += 18) g.lineTo(cx + sx, my + ((sx / 18) % 2 === 0 ? -5 : 6));
       g.stroke();
-    } else if (mood === 'excited') {
+    } else if (mood === 'excited' || mood === 'laughing') {
       g.fillStyle = '#ffffff'; g.strokeStyle = INK; g.lineWidth = 7.5;
       g.beginPath(); g.arc(cx, my - 10, 32, 0.1 * Math.PI, 0.9 * Math.PI); g.closePath(); g.fill(); g.stroke();
-    } else if (mood === 'smug') {
+    } else if (mood === 'smug' || mood === 'smirk') {
       g.strokeStyle = INK; g.lineWidth = 9; g.lineCap = 'round';
       g.beginPath(); g.moveTo(cx - 24, my + 2); g.quadraticCurveTo(cx + 6, my + 6, cx + 32, my - 10); g.stroke();
     } else if (mood === 'shocked' || mood === 'panic') {
@@ -651,6 +697,16 @@ function makeFaceTexture(mood, mouthOpen, blink, accessory, lookDir, skinTone, m
     g.beginPath(); g.ellipse(cx, my + 5, 22, 29, 0, 0, Math.PI * 2); g.fill(); g.stroke();
     g.fillStyle = '#fb7185';
     g.beginPath(); g.ellipse(cx, my + 20, 12, 8, 0, 0, Math.PI * 2); g.fill();
+  } else if (viseme === 5) {
+    // FV bite: upper teeth touching lower lip
+    g.fillStyle = '#ffffff'; g.strokeStyle = INK; g.lineWidth = 7;
+    g.beginPath(); g.roundRect(cx - 24, my - 8, 48, 13, 4); g.fill(); g.stroke();
+    g.fillStyle = '#fb7185';
+    g.beginPath(); g.ellipse(cx, my + 10, 22, 6, 0, 0, Math.PI * 2); g.fill();
+  } else if (viseme === 6) {
+    // MBP pressed lips
+    g.strokeStyle = INK; g.lineWidth = 10; g.lineCap = 'round';
+    g.beginPath(); g.moveTo(cx - 28, my + 2); g.lineTo(cx + 28, my + 2); g.stroke();
   } else {
     // Wide dramatic 'AA' exclamation mouth
     g.fillStyle = '#7f1d1d'; g.strokeStyle = INK; g.lineWidth = 9;
@@ -1085,22 +1141,25 @@ function buildHairMesh(hairStyle, outfitColorInt) {
 function buildCharacter(spec, opts) {
   const root = new THREE.Group();
   const colorInt = parseInt((spec.outfit_color || '#1e293b').replace('#', ''), 16) || 0x1e293b;
-  const gt = opts.gt || 0;
-  const lt = opts.lt || 0;
-  const breath = Math.sin(gt * 2.2) * 0.016;
+  const rawGt = opts.gt || 0;
+  const rawLt = opts.lt || 0;
+  const gt = opts.animateOnTwos ? Math.floor(rawGt * 15) / 15 : rawGt;
+  const lt = opts.animateOnTwos ? Math.floor(rawLt * 15) / 15 : rawLt;
+  const breath = Math.sin(gt * 2.5) * 0.022;
   const mouth = opts.mouthOpen || 0;
   const action = opts.action || 'talk';
   const entryPop = opts.noEntryPop ? 1.0 : Math.min(1.0, lt / 0.22);
   const scalePop = entryPop < 1.0 ? (0.94 + 0.06 * easeOutBack(entryPop)) : 1.0;
   const reactT = Math.min(lt, opts.cueAge != null ? opts.cueAge : 9.0);
-  const reactPulse = reactT < 0.26 ? Math.sin((reactT / 0.26) * Math.PI) * 0.085 : 0;
-  const speakBounce = (opts.isSpeaking && mouth > 0.35) ? mouth * 0.025 : 0;
+  const reactPulse = reactT < 0.26 ? Math.sin((reactT / 0.26) * Math.PI) * 0.095 : 0;
+  const stressAge = opts.stressAge != null ? opts.stressAge : 9.0;
+  const stressBounce = stressAge < 0.24 ? Math.sin((stressAge / 0.24) * Math.PI) * 0.075 : 0;
+  const speakBounce = (opts.isSpeaking && mouth > 0.35) ? mouth * 0.028 : 0;
   const worldScale = Math.max(0.2, Math.min(2.2, Number(spec.scale) || 1.0));
-  root.scale.set(
-    worldScale * scalePop * (1.0 - reactPulse * 0.45),
-    worldScale * scalePop * (1.0 + reactPulse + speakBounce),
-    worldScale * scalePop * (1.0 - reactPulse * 0.45)
-  );
+  // Volume-preserving squash & stretch on emphasis and landings
+  const syMult = scalePop * (1.0 + reactPulse + speakBounce + stressBounce);
+  const sxzMult = scalePop / Math.sqrt(Math.max(0.65, syMult / Math.max(0.5, scalePop)));
+  root.scale.set(worldScale * sxzMult, worldScale * syMult, worldScale * sxzMult);
 
   // Two-Segment Jointed Legs (Hip -> Thigh -> Knee -> Shin -> Grounded Stylized Shoe)
   const isWalking = action === 'walk' || action === 'sneak' || action === 'run';
@@ -1363,18 +1422,22 @@ function solveArmTargets(action, opts, gt, isWalking, stepRate, isRight) {
   const heldProp = action === 'shush' || (action === 'type' && opts.prop === 'laptop')
     ? 'none'
     : (action === 'film' ? (opts.prop === 'camera' ? 'camera' : 'phone') : opts.prop);
-  const blend = opts.cueBlend != null ? opts.cueBlend : 1.0;
+  // Anticipation (pull back first ~3-4 frames before big gesture) + spring follow-through
+  const bigGestures = new Set(['thrust', 'raise_weapon', 'celebrate', 'recoil', 'stamp', 'land_heavy']);
+  const anticSign = (bigGestures.has(action) && cueAgeVal < 0.12) ? -1.0 : 1.0;
+  const anticScale = (bigGestures.has(action) && cueAgeVal < 0.12) ? 0.35 : 1.0;
+  const blend = opts.cueBlend != null ? springEase(opts.cueBlend, 180, 14) : 1.0;
   const lerpA = (a, b) => a + (b - a) * blend;
   const poseOptsL = Object.assign({}, opts, { heldProp });
   const curL = solveArmTargets(action, poseOptsL, gt, isWalking, stepRate, false);
   const prvL = opts.prevAction ? solveArmTargets(opts.prevAction, poseOptsL, gt, isWalking, stepRate, false) : curL;
-  const lArm = makeJointedArm(lerpA(prvL.upZ, curL.upZ), lerpA(prvL.upX, curL.upX), lerpA(prvL.elbZ, curL.elbZ), lerpA(prvL.elbX, curL.elbX), 'none', sleeveTint, litSkinHex, false);
+  const lArm = makeJointedArm(lerpA(prvL.upZ, curL.upZ) * anticSign * anticScale, lerpA(prvL.upX, curL.upX), lerpA(prvL.elbZ, curL.elbZ), lerpA(prvL.elbX, curL.elbX), 'none', sleeveTint, litSkinHex, false);
   lArm.position.set(-0.27 * buildX, 0.96, 0.02);
   upperPivot.add(lArm);
 
   const curR = solveArmTargets(action, poseOptsL, gt, isWalking, stepRate, true);
   const prvR = opts.prevAction ? solveArmTargets(opts.prevAction, poseOptsL, gt, isWalking, stepRate, true) : curR;
-  const rArm = makeJointedArm(lerpA(prvR.upZ, curR.upZ), lerpA(prvR.upX, curR.upX), lerpA(prvR.elbZ, curR.elbZ), lerpA(prvR.elbX, curR.elbX), heldProp, sleeveTint, litSkinHex, true);
+  const rArm = makeJointedArm(lerpA(prvR.upZ, curR.upZ) * anticSign * anticScale, lerpA(prvR.upX, curR.upX), lerpA(prvR.elbZ, curR.elbZ), lerpA(prvR.elbX, curR.elbX), heldProp, sleeveTint, litSkinHex, true);
   rArm.position.set(0.27 * buildX, 0.96, 0.02);
   upperPivot.add(rArm);
 
@@ -1407,9 +1470,15 @@ function solveArmTargets(action, opts, gt, isWalking, stepRate, isRight) {
   headPivot.rotation.y = (opts.lookDir || 0) * 0.26 + (opts.isSpeaking ? Math.sin(gt * 1.4) * 0.025 : 0.0);
   headPivot.rotation.x = actionNod + (mouth > 0.35 ? -0.06 * mouth : listenNod) + ((opts.mood === 'worried' || opts.mood === 'embarrassed') ? 0.08 : 0);
 
-  const blink = (gt % 3.2) > 3.06;
+  // Seeded deterministic blinks + micro eye-dart saccades + continuous idle head sway
+  const rngBlink = mulberry32(hashSeed((opts.seedKey || spec.name || 'hero') + '_' + Math.floor(gt / 2.7)));
+  const blinkAt = 0.35 + rngBlink() * 2.1;
+  const blink = Math.abs((gt % 2.7) - blinkAt) < 0.08;
+  const rngDart = mulberry32(hashSeed((opts.seedKey || spec.name || 'hero') + '_eye_' + Math.floor(gt * 1.8)));
+  const eyeDart = (rngDart() - 0.5) * 0.45;
   const mouthShapeMix = Math.sin(gt * 9.5) > 0.25 ? 1 : 0;
-  const faceTex = makeFaceTexture(opts.mood || 'deadpan', mouth, blink, spec.accessory || 'none', opts.lookDir || 0, spec.skin_tone || 'warm', mouthShapeMix);
+  const browLiftFlag = (opts.stressAge != null && opts.stressAge < 0.25);
+  const faceTex = makeFaceTexture(opts.mood || 'deadpan', mouth, blink, spec.accessory || 'none', (opts.lookDir || 0) + eyeDart, spec.skin_tone || 'warm', mouthShapeMix, opts.visemeOverride, browLiftFlag);
   const headMat = new THREE.MeshBasicMaterial({ map: faceTex });
   const headMesh = makeMesh(new THREE.SphereGeometry(0.56, 28, 22), headMat, 1.07);
   headMesh.rotation.y = -Math.PI / 2;
@@ -1425,10 +1494,12 @@ function solveArmTargets(action, opts, gt, isWalking, stepRate, isRight) {
   if (spec.hat && spec.hat !== 'none') {
     const hat = buildHatMesh(spec.hat);
     hat.position.set(0, 0.50, 0);
+    hat.rotation.z = Math.sin((gt - 0.08) * 3.8) * 0.035;
     headPivot.add(hat);
   } else {
     const hair = buildHairMesh(spec.hair_style || 'short', colorInt);
     hair.position.set(0, 0.37, 0);
+    hair.rotation.z = Math.sin((gt - 0.08) * 3.2) * 0.018;
     headPivot.add(hair);
   }
   if (fxName === 'nest') {
@@ -3584,6 +3655,10 @@ function inferStoryObjectsFromBeat(beat) {
       gt: globalSec + idx * 0.7,
       lt: localSec,
       noEntryPop: Boolean(beat.is_beat_zero || beat.beat_id === 'beat_1'),
+      animateOnTwos: beat.animate_on_twos !== false,
+      visemeOverride: beat._viseme != null ? beat._viseme : -1,
+      stressAge: beat._stressAge != null ? beat._stressAge : 9.0,
+      seedKey: `${beat.beat_id || 'b'}_${idx}`,
     });
     toDispose.push(...actor.disposableTextures);
     const floatY = Math.max(0, Math.min(2.5, Number(ch.float_y) || 0));
@@ -3622,10 +3697,13 @@ function inferStoryObjectsFromBeat(beat) {
   const camCtx = { focusX, driftX, trainClackY, normT, localSec, globalSec, cast, coords, speakerIdx, staging, forceWide, camAge: cueState.camAge, globalFx: cueState.globalFx, globalFxAge: cueState.globalFxAge };
   const curPose = computeCameraPose(cam, camCtx);
   const prevPose = (cueState.camBlend < 1.0 && prevCam !== cam) ? computeCameraPose(prevCam, camCtx) : curPose;
-  const cb = cueState.camBlend;
+  const spPreset = SPRING_PRESETS[cam === 'dramatic_zoom' ? 'dramatic' : (cam === 'whip_left' ? 'whip' : (cam === 'impact_shake' ? 'punch' : 'smooth'))];
+  const cb = springEase(cueState.camBlend, spPreset.stiffness, spPreset.damping);
   const lrp = (a, b) => a + (b - a) * cb;
+  const sAge = beat._stressAge != null ? beat._stressAge : 9.0;
+  const stressZoom = sAge < 0.25 ? Math.sin((sAge / 0.25) * Math.PI) * 3.2 : 0;
 
-  camera.fov = lrp(prevPose.fov, curPose.fov);
+  camera.fov = Math.max(24, lrp(prevPose.fov, curPose.fov) - stressZoom);
   camera.updateProjectionMatrix();
   camera.position.set(lrp(prevPose.pos[0], curPose.pos[0]), lrp(prevPose.pos[1], curPose.pos[1]), lrp(prevPose.pos[2], curPose.pos[2]));
   camera.lookAt(lrp(prevPose.look[0], curPose.look[0]), lrp(prevPose.look[1], curPose.look[1]), lrp(prevPose.look[2], curPose.look[2]));
@@ -3633,7 +3711,11 @@ function inferStoryObjectsFromBeat(beat) {
   return { isOutdoor, effWeather };
 }
 
-window.renderFrame = function(beat, localSec, beatDur, mouthOpen, globalSec) {
+window.renderFrame = function(beat, localSec, beatDur, mouthOpen, globalSec, frameMeta) {
+  if (frameMeta && typeof frameMeta === 'object') {
+    beat._viseme = frameMeta.viseme;
+    beat._stressAge = frameMeta.stressAge;
+  }
   const toDispose = [];
   const split = beat.split_view;
   const storyObjs = Array.isArray(beat.story_objects) ? beat.story_objects : [];
@@ -3767,11 +3849,18 @@ class CartoonRenderer:
         visuals_dir.mkdir(parents=True, exist_ok=True)
         fps = self.settings.default_fps
         total_dur = max(0.5, aligned_beats[-1].end_sec)
+        from creatoros.aligner import build_lip_sync_and_stress_track
+
         rms_frames = compute_frame_rms(
             narration_wav,
             fps=fps,
             total_duration=total_dur,
             aligned_beats=aligned_beats,
+        )
+        mouth_env, viseme_frames, stress_ages = build_lip_sync_and_stress_track(
+            aligned_beats,
+            rms_frames,
+            fps=fps,
         )
 
         beat_map = {b.beat_id: b for b in script.beats}
@@ -3815,6 +3904,7 @@ class CartoonRenderer:
                     beat_payload = {
                         "beat_id": sb.beat_id,
                         "is_beat_zero": b_idx == 0,
+                        "animate_on_twos": bool(getattr(self.settings, "animate_on_twos", True)),
                         "scene_type": sb.scene_type.value,
                         "headline": sb.headline,
                         "subtext": sb.subtext,
@@ -3877,9 +3967,11 @@ class CartoonRenderer:
                         for local_f in range(n_frames):
                             local_sec = local_f / float(fps)
                             global_sec = ab.start_sec + local_sec
-                            global_f = min(len(rms_frames) - 1, max(0, int(round(global_sec * fps))))
-                            mouth = rms_frames[global_f]
-                            js_expr = f"(() => {{ window.renderFrame({beat_json}, {local_sec:.4f}, {ab.duration_sec:.4f}, {mouth:.3f}, {global_sec:.4f}); return {{ b64: window.captureFrameB64(), lost: window.getStageHealth().lost }}; }})()"
+                            global_f = min(len(mouth_env) - 1, max(0, int(round(global_sec * fps))))
+                            mouth = mouth_env[global_f]
+                            vis_i = viseme_frames[global_f]
+                            st_age = stress_ages[global_f]
+                            js_expr = f"(() => {{ window.renderFrame({beat_json}, {local_sec:.4f}, {ab.duration_sec:.4f}, {mouth:.3f}, {global_sec:.4f}, {{viseme: {vis_i}, stressAge: {st_age:.3f}}}); return {{ b64: window.captureFrameB64(), lost: window.getStageHealth().lost }}; }})()"
                             frame_res = page.evaluate(js_expr)
                             b64 = frame_res["b64"]
                             jpg_bytes = base64.b64decode(b64)

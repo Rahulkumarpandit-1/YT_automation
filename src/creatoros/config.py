@@ -93,6 +93,7 @@ class Settings(BaseSettings):
     default_aspect_ratio: Literal["9:16", "16:9"] = "9:16"
     default_visual_style: Literal["cartoon", "documentary"] = "cartoon"
     default_fps: int = 30
+    animate_on_twos: bool = True
     whisper_model_size: str = "base"
 
     @property

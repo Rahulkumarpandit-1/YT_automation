@@ -471,3 +471,93 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
     out_path.write_text("".join(lines), encoding="utf-8")
     return out_path
+
+
+def classify_word_viseme(word: str, progress: float = 0.5) -> int:
+    """Map an active spoken word + normalized progress [0..1] into 7 distinct mouth viseme shapes (0..6)."""
+    clean = re.sub(r"[^\w\u0900-\u097f]", "", (word or "").lower())
+    if not clean:
+        return 0
+    idx = min(len(clean) - 1, max(0, int(progress * len(clean))))
+    ch = clean[idx]
+    if ch in ("m", "b", "p", "म", "ब", "भ", "प", "फ"):
+        return 6  # pressed lips (MBP)
+    if ch in ("f", "v", "w", "व"):
+        return 5  # upper teeth on lower lip (FV)
+    if ch in ("o", "u", "ो", "ौ", "उ", "ऊ", "ु", "ू"):
+        return 3  # rounded OO
+    if ch in ("a", "आ", "अ", "ा"):
+        return 4  # wide AA
+    if ch in ("e", "i", "y", "इ", "ई", "ए", "ऐ", "ि", "ी", "े", "ै"):
+        return 2  # wide EE smile
+    return 1
+
+
+def extract_stressed_word_times(words: list[WordTimestamp], min_spacing: float = 0.5) -> list[float]:
+    """Identify stressed word timestamps (punctuation, numbers, caps, key terms) spaced >= min_spacing."""
+    stressed: list[float] = []
+    last_t = -999.0
+    for w in words:
+        tok = (w.word or "").strip()
+        if not tok:
+            continue
+        is_key = (
+            any(p in tok for p in ("!", "?", "—"))
+            or any(c.isdigit() for c in tok)
+            or (len(tok) >= 2 and tok.isupper())
+            or len(re.sub(r"[^\w\u0900-\u097f]", "", tok)) >= 7
+        )
+        if is_key and (w.start - last_t) >= min_spacing:
+            stressed.append(round(w.start, 3))
+            last_t = w.start
+    return stressed
+
+
+def build_lip_sync_and_stress_track(
+    aligned_beats: list[AlignedBeat],
+    rms_frames: list[float],
+    *,
+    fps: int = 30,
+) -> tuple[list[float], list[int], list[float]]:
+    """Build fast-attack/slow-release mouth open, 7-shape phoneme visemes, and stress-hit age per frame."""
+    n = max(1, len(rms_frames))
+    all_words = [w for b in aligned_beats for w in b.words]
+    stressed_times = extract_stressed_word_times(all_words, min_spacing=0.5)
+
+    mouth_env: list[float] = []
+    visemes: list[int] = []
+    stress_ages: list[float] = []
+    prev_m = 0.0
+    w_idx = 0
+
+    for f in range(n):
+        t = f / float(fps)
+        raw_m = rms_frames[f]
+        # Fast attack (0.72), slower smooth release (0.34)
+        alpha = 0.72 if raw_m >= prev_m else 0.34
+        prev_m = prev_m + (raw_m - prev_m) * alpha
+        mouth_env.append(round(prev_m, 3))
+
+        while w_idx + 1 < len(all_words) and all_words[w_idx].end < t:
+            w_idx += 1
+        cur_w = all_words[w_idx] if w_idx < len(all_words) else None
+        if cur_w and cur_w.start - 0.02 <= t <= cur_w.end + 0.02 and prev_m >= 0.08:
+            dur = max(0.05, cur_w.end - cur_w.start)
+            prog = max(0.0, min(1.0, (t - cur_w.start) / dur))
+            visemes.append(classify_word_viseme(cur_w.word, prog))
+        elif prev_m >= 0.68:
+            visemes.append(4)
+        elif prev_m >= 0.32:
+            visemes.append(2)
+        elif prev_m >= 0.08:
+            visemes.append(1)
+        else:
+            visemes.append(0)
+
+        s_age = 9.0
+        for st in stressed_times:
+            if 0.0 <= (t - st) < s_age:
+                s_age = t - st
+        stress_ages.append(round(s_age, 3))
+
+    return mouth_env, visemes, stress_ages
