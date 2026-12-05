@@ -206,7 +206,9 @@ def test_hindi_alignment_preserves_devanagari_and_selects_nirmala_font(tmp_path:
 
     ass_out = write_kinetic_ass_subtitles(aligned, tmp_path / "hi.ass", words_per_chunk=2)
     ass_text = ass_out.read_text(encoding="utf-8")
-    assert "Style: Default,Nirmala UI," in ass_text
+    assert "Style: Default,Noto Sans Devanagari,88," in ass_text
+    assert ",60,60,500,1" in ass_text
+    assert r"\t(0,80,\fscx118\fscy118)" in ass_text
 
 
 def test_continuous_alignment_rejects_sparse_whisper_output(tmp_path: Path, monkeypatch) -> None:
@@ -1450,8 +1452,10 @@ def test_sanitizer_strips_name_badges_and_ungrounded_auras_and_viral_ass_subtitl
     ]
     ass_file = write_kinetic_ass_subtitles(aligned, tmp_path / "viral.ass", aspect_ratio=AspectRatio.SHORTS)
     txt = ass_file.read_text(encoding="utf-8")
+    assert "Style: Default,Montserrat,96," in txt
     assert "Dialogue: 0," in txt
-    assert ",10,4,2," in txt
+    assert ",10,4,2,60,60,500,1" in txt
+    assert r"\fscx75\fscy75\t(0,80,\fscx118\fscy118)" in txt
     # Each dialogue line contains at most 2 words ("Is shehar", "mein log")
     dialogue_lines = [ln for ln in txt.splitlines() if ln.startswith("Dialogue:")]
     assert len(dialogue_lines) == 4

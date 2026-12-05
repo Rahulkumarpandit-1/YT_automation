@@ -459,13 +459,13 @@ def write_kinetic_ass_subtitles(
     aspect_ratio: AspectRatio = AspectRatio.SHORTS,
     words_per_chunk: int = 2,
 ) -> Path:
-    """Generate viral 1-2 word ASS subtitles with bold black outline and active-word pop."""
+    """Generate viral 2-word ASS subtitles with bundled fonts, \\t pop scale, and Shorts safe zones."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
     all_words = [w for b in aligned_beats for w in b.words]
     has_devanagari = any("\u0900" <= ch <= "\u097f" for w in all_words for ch in w.word)
-    font_size = (72 if has_devanagari else 84) if aspect_ratio == AspectRatio.SHORTS else (48 if has_devanagari else 54)
-    margin_v = 420 if aspect_ratio == AspectRatio.SHORTS else 95
-    font_name = "Nirmala UI" if has_devanagari else "Arial"
+    font_size = (88 if has_devanagari else 96) if aspect_ratio == AspectRatio.SHORTS else (50 if has_devanagari else 56)
+    margin_v = 500 if aspect_ratio == AspectRatio.SHORTS else 95
+    font_name = "Noto Sans Devanagari" if has_devanagari else "Montserrat"
 
     header = f"""[Script Info]
 Title: CreatorOS Kinetic Subtitles
@@ -477,7 +477,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,{font_name},{font_size},&H00FFFFFF,&H0000D4FF,&H00000000,&H90000000,-1,0,0,0,100,100,0,0,1,10,4,2,70,70,{margin_v},1
+Style: Default,{font_name},{font_size},&H00FFFFFF,&H0000D4FF,&H00000000,&H90000000,-1,0,0,0,100,100,0,0,1,10,4,2,60,60,{margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -502,7 +502,16 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             for j, token_obj in enumerate(chunk):
                 clean_tok = token_obj.word.replace("{", "").replace("}", "")
                 if j == active_idx:
-                    styled_tokens.append(r"{\c&H003CE6FF&\fscx108\fscy108}" + clean_tok + r"{\r}")
+                    is_key = (
+                        any(c.isdigit() for c in clean_tok)
+                        or any(p in clean_tok for p in ("!", "?"))
+                        or (len(clean_tok) >= 2 and clean_tok.isupper())
+                        or len(re.sub(r"[^\w\u0900-\u097f]", "", clean_tok)) >= 7
+                    )
+                    col_tag = r"\c&H0080DE4A&" if is_key else r"\c&H003CE6FF&"
+                    styled_tokens.append(
+                        r"{\fscx75\fscy75\t(0,80,\fscx118\fscy118)" + col_tag + "}" + clean_tok + r"{\r}"
+                    )
                 else:
                     styled_tokens.append(clean_tok)
             text = " ".join(styled_tokens)

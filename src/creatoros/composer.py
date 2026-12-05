@@ -118,7 +118,9 @@ class VideoComposer:
         )
 
         ass_escaped = escape_ffmpeg_filter_path(ass_path)
-        filter_parts.append(f"[0:v]ass='{ass_escaped}'[vout]")
+        fonts_dir = self.settings.resolve_fonts_dir()
+        ass_opts = f":fontsdir='{escape_ffmpeg_filter_path(fonts_dir)}'" if fonts_dir else ""
+        filter_parts.append(f"[0:v]ass='{ass_escaped}'{ass_opts}[vout]")
 
         cmd = [
             str(self.ffmpeg),

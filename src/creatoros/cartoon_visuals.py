@@ -3024,7 +3024,7 @@ function drawBadge(headline, subtext) {
   ctx.font = '900 38px "Nirmala UI", "Segoe UI", "Arial Black", Impact, sans-serif';
   const tw = Math.min(920, ctx.measureText(headline.toUpperCase()).width + 70);
   const bx = (1080 - tw) / 2;
-  const by = 82;
+  const by = 136;
   ctx.fillStyle = '#fbbf24'; ctx.strokeStyle = INK; ctx.lineWidth = 7;
   ctx.beginPath(); ctx.roundRect(bx, by, tw, 76, 18); ctx.fill(); ctx.stroke();
   ctx.fillStyle = INK; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -3100,9 +3100,9 @@ function drawCueEffectsOverlay(cam, globalFx, globalFxAge, beat, localSec) {
       ctx.font = '900 54px "Montserrat", "Nirmala UI", "Arial Black", sans-serif';
       ctx.textAlign = 'center';
       ctx.fillStyle = 'rgba(15,23,42,0.84)';
-      ctx.beginPath(); ctx.roundRect(300, 190, 480, 82, 18); ctx.fill();
+      ctx.beginPath(); ctx.roundRect(300, 140, 480, 82, 18); ctx.fill();
       ctx.fillStyle = '#facc15';
-      ctx.fillText(`${m[1]}${curVal}${m[3]}`, 540, 248);
+      ctx.fillText(`${m[1]}${curVal}${m[3]}`, 540, 198);
       ctx.restore();
     }
   }

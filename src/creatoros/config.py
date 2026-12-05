@@ -108,6 +108,10 @@ class Settings(BaseSettings):
     def youtube_token_file(self) -> Path:
         return self.cache_dir / "youtube_token.json"
 
+    def resolve_fonts_dir(self) -> Path | None:
+        p = Path(__file__).resolve().parents[2] / "assets" / "fonts"
+        return p if p.exists() and any(p.glob("*.ttf")) else None
+
     def resolve_ffmpeg(self) -> Path:
         path = _discover_binary(self.creatoros_ffmpeg_bin or None, "ffmpeg")
         if path is None:
