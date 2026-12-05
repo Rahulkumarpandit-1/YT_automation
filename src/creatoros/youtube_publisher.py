@@ -339,9 +339,13 @@ def build_rich_youtube_description(
     if details_parts:
         sections.append(" | ".join(details_parts))
 
-    sections.append(
-        "What did you think of this twist? Would you react the same way? Drop your thoughts in the comments & subscribe for daily animated stories!"
-    )
+    cta_line = (getattr(script, "pinned_comment", "") or "").strip()
+    if cta_line:
+        sections.append(f"{cta_line}\nLike & Subscribe for daily animated stories!")
+    else:
+        sections.append(
+            "What did you think of this twist? Would you react the same way? Drop your thoughts in the comments & subscribe for daily animated stories!"
+        )
 
     clean_tags: list[str] = []
     for h in (script.hashtags or []) + ["#shorts", "#animation", "#storytime", "#3danimation"]:

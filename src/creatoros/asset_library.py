@@ -40,6 +40,8 @@ def sanitize_prop_part(part: dict[str, Any]) -> dict[str, Any]:
         "vehicle", "sign_board", "shelf_rack", "liquid_pour", "paint_roller_wall",
         "stopwatch_dial", "swatch_card", "floor_crack", "bucket_bowl", "table_counter",
         "cell_bars", "ring", "star_cluster",
+        "sun_disc", "light_beam", "glow_halo", "nebula_cloud", "foliage_cluster",
+        "water_ripples", "planet_ringed",
     }
     valid_motions = {
         "static", "spin", "bob", "pour", "drip", "glide", "sway", "pulse",
@@ -112,7 +114,7 @@ class AssetLibraryStore:
         k = _canon_key(name)
         if not k or not parts:
             return
-        clean = [sanitize_prop_part(p) for p in parts[:6] if isinstance(p, dict)]
+        clean = [sanitize_prop_part(p) for p in parts[:14] if isinstance(p, dict)]
         if not clean:
             return
         with _LIB_LOCK:
@@ -164,27 +166,50 @@ class AssetLibraryStore:
 def _heuristic_object_blueprint(name: str) -> list[dict[str, Any]]:
     """Deterministic fallback blueprint when offline so unknown 3D objects still render cleanly."""
     k = _canon_key(name)
+    if "sunray" in k or "god_ray" in k or "sunbeam" in k:
+        return [
+            {"shape": "sun_disc", "color": "#fef08a", "emissive": "#f59e0b", "emissiveIntensity": 1.5, "x": 1.8, "y": 3.8, "z": -3.6, "sx": 1.4, "sy": 1.4, "sz": 1.4, "motion": "pulse"},
+            {"shape": "light_beam", "color": "#fef08a", "emissive": "#fde047", "emissiveIntensity": 1.2, "opacity": 0.24, "x": 1.1, "y": 2.4, "z": -3.1, "sx": 1.3, "sy": 1.4, "sz": 1.3, "motion": "sway"},
+            {"shape": "glow_halo", "color": "#fbbf24", "emissive": "#f59e0b", "emissiveIntensity": 1.3, "opacity": 0.65, "x": 1.8, "y": 3.8, "z": -3.5, "sx": 1.8, "sy": 1.8, "sz": 1.8, "motion": "pulse"},
+        ]
     if "sun" in k:
         return [
-            {"shape": "sphere", "color": "#facc15", "emissive": "#f59e0b", "emissiveIntensity": 1.35, "x": -1.6, "y": 2.8, "z": -3.2, "sx": 1.8, "sy": 1.8, "sz": 1.8, "motion": "pulse"},
-            {"shape": "ring", "color": "#fde047", "emissive": "#fbbf24", "emissiveIntensity": 0.9, "opacity": 0.55, "x": -1.6, "y": 2.8, "z": -3.2, "sx": 2.3, "sy": 2.3, "sz": 2.3, "motion": "spin"},
+            {"shape": "sun_disc", "color": "#facc15", "emissive": "#f59e0b", "emissiveIntensity": 1.55, "x": -1.5, "y": 2.9, "z": -3.4, "sx": 1.5, "sy": 1.5, "sz": 1.5, "motion": "pulse"},
+            {"shape": "light_beam", "color": "#fef08a", "emissive": "#fde047", "emissiveIntensity": 1.0, "opacity": 0.20, "x": -0.6, "y": 2.1, "z": -3.0, "sx": 1.1, "sy": 1.2, "sz": 1.1, "motion": "sway"},
+            {"shape": "ring", "color": "#fde047", "emissive": "#fbbf24", "emissiveIntensity": 0.9, "opacity": 0.55, "x": -1.5, "y": 2.9, "z": -3.4, "sx": 2.2, "sy": 2.2, "sz": 2.2, "motion": "spin"},
         ]
-    if "earth" in k or "planet" in k:
+    if "nebula" in k:
         return [
-            {"shape": "sphere", "color": "#2563eb", "emissive": "#1d4ed8", "emissiveIntensity": 0.35, "x": 1.4, "y": 1.8, "z": -2.2, "sx": 0.65, "sy": 0.65, "sz": 0.65, "motion": "spin"},
-            {"shape": "sphere", "color": "#22c55e", "x": 1.45, "y": 1.9, "z": -1.9, "sx": 0.28, "sy": 0.22, "sz": 0.22, "motion": "bob"},
+            {"shape": "nebula_cloud", "color": "#a855f7", "emissive": "#c084fc", "emissiveIntensity": 1.2, "opacity": 0.55, "x": 0.0, "y": 2.7, "z": -4.0, "sx": 1.8, "sy": 1.5, "sz": 1.5, "motion": "bob"},
+            {"shape": "star_cluster", "color": "#fef08a", "emissive": "#60a5fa", "emissiveIntensity": 1.3, "x": 0.0, "y": 2.5, "z": -3.4, "sx": 1.5, "sy": 1.5, "sz": 1.5, "motion": "trail"},
+        ]
+    if "earth" in k or "planet" in k or "saturn" in k:
+        return [
+            {"shape": "planet_ringed" if "saturn" in k or "ring" in k else "sphere", "color": "#2563eb", "emissive": "#1d4ed8", "emissiveIntensity": 0.35, "x": 1.4, "y": 1.9, "z": -2.3, "sx": 0.85, "sy": 0.85, "sz": 0.85, "motion": "spin"},
+            {"shape": "glow_halo", "color": "#60a5fa", "emissive": "#38bdf8", "emissiveIntensity": 0.9, "opacity": 0.42, "x": 1.4, "y": 1.9, "z": -2.4, "sx": 1.1, "sy": 1.1, "sz": 1.1, "motion": "pulse"},
         ]
     if "moon" in k:
         return [
-            {"shape": "sphere", "color": "#e2e8f0", "emissive": "#94a3b8", "emissiveIntensity": 0.25, "x": -0.3, "y": 2.4, "z": -2.6, "sx": 0.42, "sy": 0.42, "sz": 0.42, "motion": "orbit"},
+            {"shape": "sphere", "color": "#e2e8f0", "emissive": "#94a3b8", "emissiveIntensity": 0.35, "x": -0.3, "y": 2.5, "z": -2.6, "sx": 0.45, "sy": 0.45, "sz": 0.45, "motion": "orbit"},
+            {"shape": "glow_halo", "color": "#bfdbfe", "emissive": "#93c5fd", "emissiveIntensity": 0.85, "opacity": 0.45, "x": -0.3, "y": 2.5, "z": -2.7, "sx": 0.9, "sy": 0.9, "sz": 0.9, "motion": "pulse"},
         ]
     if "photon" in k or "light_particle" in k or "flash" in k:
         return [
-            {"shape": "sphere", "color": "#fef08a", "emissive": "#fde047", "emissiveIntensity": 1.6, "x": 0.0, "y": 2.2, "z": -2.0, "sx": 0.26, "sy": 0.26, "sz": 0.26, "motion": "travel_x"},
+            {"shape": "glow_halo", "color": "#fef08a", "emissive": "#fde047", "emissiveIntensity": 1.5, "opacity": 0.82, "x": 0.0, "y": 2.2, "z": -2.0, "sx": 0.75, "sy": 0.75, "sz": 0.75, "motion": "travel_x"},
+            {"shape": "sphere", "color": "#ffffff", "emissive": "#fde047", "emissiveIntensity": 1.8, "x": 0.0, "y": 2.2, "z": -2.0, "sx": 0.22, "sy": 0.22, "sz": 0.22, "motion": "travel_x"},
         ]
     if "galaxy" in k or "star" in k:
         return [
+            {"shape": "nebula_cloud", "color": "#38bdf8", "emissive": "#6366f1", "emissiveIntensity": 1.1, "opacity": 0.45, "x": 0.0, "y": 2.6, "z": -3.8, "sx": 1.7, "sy": 1.3, "sz": 1.3, "motion": "bob"},
             {"shape": "star_cluster", "color": "#fef08a", "emissive": "#60a5fa", "emissiveIntensity": 1.2, "x": 0.0, "y": 2.4, "z": -3.5, "sx": 1.6, "sy": 1.6, "sz": 1.6, "motion": "trail"},
+        ]
+    if "water" in k or "river" in k or "ocean" in k or "lake" in k:
+        return [
+            {"shape": "water_ripples", "color": "#38bdf8", "emissive": "#0ea5e9", "emissiveIntensity": 0.7, "x": 0.0, "y": 0.08, "z": -1.4, "sx": 1.5, "sy": 1.0, "sz": 1.5, "motion": "pulse"},
+        ]
+    if "blossom" in k or "bush" in k or "forest" in k or "garden" in k:
+        return [
+            {"shape": "foliage_cluster", "color": "#22c55e" if "blossom" not in k else "#f472b6", "x": -1.5, "y": 0.3, "z": -2.0, "sx": 1.2, "sy": 1.2, "sz": 1.2, "motion": "sway"},
         ]
     if "timer" in k or "clock" in k:
         return [
@@ -237,8 +262,8 @@ def resolve_and_cache_missing_assets(
         try:
             sys_msg = (
                 "You are a 3D Procedural Asset Designer for Three.js Shorts. "
-                "Design compact, recognizable multi-part 3D blueprints (1 to 4 geometric parts per object) for each requested object name. "
-                "Valid shapes: sphere, cylinder, box, cone, torus, ring, star_cluster, screen, sign_board, stopwatch_dial, vehicle, tree, plant. "
+                "Design rich, luminous, multi-part 3D blueprints (2 to 8 geometric/atmospheric parts per object) for each requested object name. "
+                "Valid shapes: sun_disc, light_beam, glow_halo, nebula_cloud, planet_ringed, foliage_cluster, water_ripples, sphere, cylinder, box, cone, torus, ring, star_cluster, screen, sign_board, stopwatch_dial, vehicle, tree, plant. "
                 "Valid motions: static, spin, bob, pulse, travel_x, orbit, flicker_fade, trail, tick, sway, glide. "
                 "Return strict JSON: {\"objects\": {\"<name>\": [{\"shape\":..., \"color\":\"#hex\", \"emissive\":\"#hex\", \"emissiveIntensity\":1.0, \"opacity\":1.0, \"x\":0, \"y\":2.0, \"z\":-2.5, \"sx\":1.0, \"sy\":1.0, \"sz\":1.0, \"motion\":\"pulse\", \"label\":\"\"}]}}"
             )
@@ -249,7 +274,7 @@ def resolve_and_cache_missing_assets(
                 for m_name in missing:
                     parts = objs.get(m_name)
                     if isinstance(parts, list) and parts:
-                        clean = [sanitize_prop_part(p) for p in parts[:5] if isinstance(p, dict)]
+                        clean = [sanitize_prop_part(p) for p in parts[:10] if isinstance(p, dict)]
                         if clean:
                             store.save_object(m_name, clean, source="llm")
                             resolved_cache[m_name] = clean
@@ -275,7 +300,7 @@ def resolve_and_cache_missing_assets(
             if k in resolved_cache:
                 reused_count += 1
                 for part in resolved_cache[k]:
-                    if len(existing_props) < 8:
+                    if len(existing_props) < 16:
                         existing_props.append(dict(part))
         b["custom_props"] = existing_props
 

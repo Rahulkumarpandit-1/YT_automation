@@ -450,6 +450,41 @@ const PALETTES = {
   ocean_breeze:   { top: '#0369a1', mid: '#38bdf8', lowMid: '#bae6fd', bot: '#fef08a', fog: '#cbd5e1', sun: '#ffffff', sunInt: 1.10, amb: '#e0f2fe', ambInt: 0.78 },
 };
 
+let celestialRig = null;
+function ensureCelestialRig() {
+  if (celestialRig) return celestialRig;
+  const grp = new THREE.Group();
+  const glowTex = makeCanvasTex('celestial_glow_v1', 256, 256, (g, w, h) => {
+    const gr = g.createRadialGradient(w / 2, h / 2, 4, w / 2, h / 2, w / 2);
+    gr.addColorStop(0.0, 'rgba(255,255,255,0.95)');
+    gr.addColorStop(0.22, 'rgba(254,240,138,0.65)');
+    gr.addColorStop(0.55, 'rgba(251,146,60,0.20)');
+    gr.addColorStop(1.0, 'rgba(251,146,60,0.0)');
+    g.fillStyle = gr; g.fillRect(0, 0, w, h);
+  });
+  const core = new THREE.Mesh(
+    new THREE.SphereGeometry(2.8, 24, 18),
+    new THREE.MeshBasicMaterial({ color: 0xfffbeb, fog: false })
+  );
+  const haloMat = new THREE.SpriteMaterial({
+    map: glowTex,
+    color: 0xfde68a,
+    transparent: true,
+    opacity: 0.78,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    fog: false,
+  });
+  const halo = new THREE.Sprite(haloMat);
+  halo.scale.set(22, 22, 1);
+  grp.add(core);
+  grp.add(halo);
+  grp.position.set(11.5, 16.5, -42);
+  scene.add(grp);
+  celestialRig = { grp, core, halo, haloMat };
+  return celestialRig;
+}
+
 function setSkyAndLight(paletteName, sunRig, ambRig, rimRig) {
   const p = PALETTES[paletteName] || PALETTES.warm_day;
   scene.background = makeCanvasTex('sky_v3_' + paletteName, 64, 512, (g, w, h) => {
@@ -470,6 +505,14 @@ function setSkyAndLight(paletteName, sunRig, ambRig, rimRig) {
     rimRig.color.set(paletteName === 'noir_night' || paletteName === 'tension_red' ? 0x60a5fa : (p.lowMid || p.sun));
     rimRig.intensity = (paletteName === 'noir_night' || paletteName === 'tension_red') ? 1.15 : 0.90;
   }
+  const cel = ensureCelestialRig();
+  const isNight = paletteName === 'noir_night';
+  const isTense = paletteName === 'tension_red';
+  const isInterior = paletteName === 'royal_interior';
+  cel.grp.visible = !isInterior;
+  cel.core.material.color.set(isNight ? 0xe0f2fe : (isTense ? 0xfca5a5 : 0xfffbeb));
+  cel.haloMat.color.set(isNight ? 0x60a5fa : (isTense ? 0xf97316 : (paletteName === 'sunset_gold' ? 0xfb923c : 0xfde047)));
+  cel.haloMat.opacity = isNight ? 0.55 : (paletteName === 'sunset_gold' ? 0.88 : 0.72);
 }
 
 // Persistent 3-Point Stylized Rig + Overhead Warm Spotlight Pool (RicksClips3000 Contrast)
@@ -1161,6 +1204,16 @@ function buildCharacter(spec, opts) {
   const sxzMult = scalePop / Math.sqrt(Math.max(0.65, syMult / Math.max(0.5, scalePop)));
   root.scale.set(worldScale * sxzMult, worldScale * syMult, worldScale * sxzMult);
 
+  if ((Number(spec.float_y) || 0) <= 0.1) {
+    const contactShadow = new THREE.Mesh(
+      new THREE.CircleGeometry(0.46, 20),
+      new THREE.MeshBasicMaterial({ color: 0x090d16, transparent: true, opacity: 0.28, depthWrite: false })
+    );
+    contactShadow.rotation.x = -Math.PI / 2;
+    contactShadow.position.y = 0.015;
+    root.add(contactShadow);
+  }
+
   // Two-Segment Jointed Legs (Hip -> Thigh -> Knee -> Shin -> Grounded Stylized Shoe)
   const isWalking = action === 'walk' || action === 'sneak' || action === 'run';
   const isRunning = action === 'run';
@@ -1699,9 +1752,10 @@ function resolveSettingName(raw) {
 function addFluffyCloud(world, x, y, z, scale) {
   const cl = new THREE.Group();
   const s = scale || 1.0;
+  const cMat = toonMat(0xfffdf8, { emissive: 0xfde68a, emissiveIntensity: 0.14 });
   [[-1.3, -0.1, 0, 1.15], [0, 0.35, 0.1, 1.55], [1.4, -0.05, 0, 1.2], [0.65, -0.15, 0.2, 1.05]].forEach(([cx, cy, cz, r]) => {
-    const puff = makeMesh(new THREE.SphereGeometry(r, 12, 10), toonMat(0xffffff), 0, false, false);
-    puff.scale.set(1.2, 0.85, 0.75);
+    const puff = makeMesh(new THREE.SphereGeometry(r, 14, 12), cMat, 0, false, false);
+    puff.scale.set(1.35, 0.78, 0.72);
     puff.position.set(cx * s, cy * s, cz * s);
     cl.add(puff);
   });
@@ -1711,13 +1765,19 @@ function addFluffyCloud(world, x, y, z, scale) {
 }
 
 function addScenicHorizon(world, hillCol, pineCol) {
-  // Wide misty rolling hills + dense continuous evergreen treeline silhouette along dusk horizon
+  // Wide misty rolling hills + dense continuous evergreen treeline + horizon glow mist
   [[-14, -38, 18, 9], [2, -41, 22, 10], [18, -37, 17, 8.5]].forEach(([hx, hz, hw, hh]) => {
-    const hill = makeMesh(new THREE.ConeGeometry(hw, hh, 8), toonMat(hillCol || 0x434b6b), 0, false, false);
+    const hill = makeMesh(new THREE.ConeGeometry(hw, hh, 10), toonMat(hillCol || 0x434b6b), 0, false, false);
     hill.scale.set(1.6, 0.42, 0.35);
     hill.position.set(hx, hh * 0.16, hz);
     world.add(hill);
   });
+  const mistBand = new THREE.Mesh(
+    new THREE.PlaneGeometry(76, 12),
+    new THREE.MeshBasicMaterial({ color: 0xfef3c7, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide })
+  );
+  mistBand.position.set(0, 4.2, -32);
+  world.add(mistBand);
   for (let px = -24; px <= 24; px += 1.45) {
     const ph = 3.2 + (Math.abs(Math.round(px * 3)) % 4) * 0.85;
     const pine = makeMesh(new THREE.ConeGeometry(1.10, ph, 6), toonMat(pineCol || 0x26344d), 0, false, false);
@@ -2204,11 +2264,41 @@ function buildWorld(settingRaw, themeRaw) {
     );
     portalGlow.position.set(0, 4.1, -10.0); world.add(portalGlow);
   } else if (setting === 'space_cosmos') {
-    const pad = makeMesh(new THREE.CylinderGeometry(8, 9, 0.6, 20), toonMat(0x334155), 1.02, false, true);
-    pad.position.set(0, -0.3, -1); world.add(pad);
-    const planet = makeMesh(new THREE.SphereGeometry(5.5, 24, 20), toonMat(0xf97316), 1.03, false, false);
-    planet.position.set(5.5, 7.2, -24); world.add(planet);
-    const ring = makeMesh(new THREE.TorusGeometry(8.2, 0.45, 8, 32), toonMat(0xfde047), 1.03, false, false);
+    const pad = new THREE.Mesh(
+      new THREE.CylinderGeometry(7.2, 8.2, 0.28, 28),
+      new THREE.MeshBasicMaterial({ color: 0x0f172a, transparent: true, opacity: 0.42 })
+    );
+    pad.position.set(0, -0.15, -1); world.add(pad);
+    const padRim = new THREE.Mesh(
+      new THREE.TorusGeometry(7.25, 0.07, 8, 40),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.35 })
+    );
+    padRim.rotation.x = Math.PI / 2; padRim.position.set(0, 0.0, -1); world.add(padRim);
+    // Deep 3D parallax starfield + glowing additive nebula clouds
+    const nebTex = makeCanvasTex('space_nebula_v1', 256, 256, (g, w, h) => {
+      const gr = g.createRadialGradient(w / 2, h / 2, 10, w / 2, h / 2, w / 2);
+      gr.addColorStop(0.0, 'rgba(168, 85, 247, 0.65)');
+      gr.addColorStop(0.45, 'rgba(59, 130, 246, 0.28)');
+      gr.addColorStop(1.0, 'rgba(15, 23, 42, 0.0)');
+      g.fillStyle = gr; g.fillRect(0, 0, w, h);
+    });
+    [[-6.5, 8.5, -28, 26, 0xa855f7], [7.5, 5.2, -31, 22, 0xf97316], [0.0, 12.0, -34, 30, 0x38bdf8]].forEach(([nx, ny, nz, ns, ncol]) => {
+      const neb = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: nebTex, color: ncol, transparent: true, opacity: 0.48, blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+      }));
+      neb.position.set(nx, ny, nz); neb.scale.set(ns, ns * 0.72, 1); world.add(neb);
+    });
+    for (let si = 0; si < 54; si++) {
+      const st = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.11 + (si % 3) * 0.07),
+        new THREE.MeshBasicMaterial({ color: si % 4 === 0 ? 0xfef08a : (si % 4 === 1 ? 0xbae6fd : 0xf8fafc), fog: false })
+      );
+      st.position.set(((si * 73) % 44) - 22, ((si * 41) % 24) - 2, -16 - (si % 22));
+      world.add(st);
+    }
+    const planet = makeMesh(new THREE.SphereGeometry(5.2, 24, 20), toonMat(0xf97316, { emissive: 0xc2410c, emissiveIntensity: 0.35 }), 0, false, false);
+    planet.position.set(6.2, 7.6, -26); world.add(planet);
+    const ring = makeMesh(new THREE.TorusGeometry(7.9, 0.42, 8, 36), toonMat(0xfde047, { emissive: 0xf59e0b, emissiveIntensity: 0.25 }), 0, false, false);
     ring.rotation.set(1.2, 0.3, 0.2); ring.position.copy(planet.position); world.add(ring);
     animItems.push({ mesh: planet, type: 'spin' });
   } else {
@@ -3227,6 +3317,95 @@ function buildCustomProp(spec, globalSec) {
   } else if (shape === 'ring') {
     mesh = makeMesh(new THREE.TorusGeometry(0.55 * sx, 0.08, 10, 28), propMat(), 1.03);
     mesh.rotation.x = Math.PI * 0.42;
+  } else if (shape === 'sun_disc') {
+    mesh = new THREE.Group();
+    const core = new THREE.Mesh(
+      new THREE.SphereGeometry(0.72 * sx, 22, 18),
+      new THREE.MeshBasicMaterial({ color: emCol || col || 0xfef08a, fog: false })
+    );
+    mesh.add(core);
+    const sunTex = makeCanvasTex('prop_sun_halo_v1', 128, 128, (g2, w2, h2) => {
+      const gr = g2.createRadialGradient(w2 / 2, h2 / 2, 4, w2 / 2, h2 / 2, w2 / 2);
+      gr.addColorStop(0.0, 'rgba(255,255,255,0.95)');
+      gr.addColorStop(0.32, 'rgba(253,224,71,0.58)');
+      gr.addColorStop(1.0, 'rgba(249,115,22,0)');
+      g2.fillStyle = gr; g2.fillRect(0, 0, w2, h2);
+    });
+    const corona = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: sunTex, color: col || 0xfde047, transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+    }));
+    corona.scale.set(3.2 * sx, 3.2 * sy, 1);
+    mesh.add(corona);
+  } else if (shape === 'light_beam') {
+    mesh = new THREE.Group();
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: emCol || col || 0xfef08a,
+      transparent: true,
+      opacity: spec.opacity != null ? spec.opacity : 0.22,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(1.15 * sx, 4.2 * sy, 18, 1, true), beamMat);
+    cone.rotation.z = 0.34;
+    mesh.add(cone);
+  } else if (shape === 'glow_halo') {
+    const gTex = makeCanvasTex('prop_glow_v1', 128, 128, (g2, w2, h2) => {
+      const gr = g2.createRadialGradient(w2 / 2, h2 / 2, 2, w2 / 2, h2 / 2, w2 / 2);
+      gr.addColorStop(0, 'rgba(255,255,255,0.9)');
+      gr.addColorStop(0.45, 'rgba(255,255,255,0.35)');
+      gr.addColorStop(1, 'rgba(255,255,255,0)');
+      g2.fillStyle = gr; g2.fillRect(0, 0, w2, h2);
+    });
+    mesh = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: gTex, color: emCol || col || 0xfde047, transparent: true, opacity: spec.opacity != null ? spec.opacity : 0.72, blending: THREE.AdditiveBlending, depthWrite: false,
+    }));
+    mesh.scale.set(2.4 * sx, 2.4 * sy, 1);
+  } else if (shape === 'nebula_cloud') {
+    mesh = new THREE.Group();
+    const nTex = makeCanvasTex('prop_neb_v1', 128, 128, (g2, w2, h2) => {
+      const gr = g2.createRadialGradient(w2 / 2, h2 / 2, 4, w2 / 2, h2 / 2, w2 / 2);
+      gr.addColorStop(0, 'rgba(255,255,255,0.75)');
+      gr.addColorStop(0.55, 'rgba(255,255,255,0.25)');
+      gr.addColorStop(1, 'rgba(255,255,255,0)');
+      g2.fillStyle = gr; g2.fillRect(0, 0, w2, h2);
+    });
+    [[-0.7, 0.1, 2.6], [0.6, -0.2, 2.2], [0.0, 0.35, 2.9]].forEach(([nx, ny, ns]) => {
+      const puff = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: nTex, color: emCol || col || 0xa855f7, transparent: true, opacity: spec.opacity != null ? spec.opacity : 0.45, blending: THREE.AdditiveBlending, depthWrite: false,
+      }));
+      puff.position.set(nx * sx, ny * sy, 0);
+      puff.scale.set(ns * sx, ns * 0.7 * sy, 1);
+      mesh.add(puff);
+    });
+  } else if (shape === 'planet_ringed') {
+    mesh = new THREE.Group();
+    const body = makeMesh(new THREE.SphereGeometry(0.62 * sx, 20, 16), propMat(col), 0, false, false);
+    mesh.add(body);
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.98 * sx, 0.075, 8, 32),
+      propMat(emCol || 0xfde047, { transparent: true, opacity: 0.78 })
+    );
+    ring.rotation.set(1.22, 0.25, 0.18);
+    mesh.add(ring);
+  } else if (shape === 'foliage_cluster') {
+    mesh = new THREE.Group();
+    [[-0.4, 0.2, 0, 0.42], [0.4, 0.22, 0.1, 0.4], [0, 0.45, -0.1, 0.52]].forEach(([fx, fy, fz, fr], fi) => {
+      const leaf = makeMesh(new THREE.DodecahedronGeometry(fr), toonMat(fi === 1 ? shadeHex(col, 1.15) : col), 1.03);
+      leaf.position.set(fx * sx, fy * sy, fz * sz);
+      mesh.add(leaf);
+    });
+  } else if (shape === 'water_ripples') {
+    mesh = new THREE.Group();
+    for (let wi = 0; wi < 3; wi++) {
+      const rScale = 0.45 + wi * 0.38 + ((globalSec * 0.4 + wi * 0.25) % 0.35);
+      const rip = new THREE.Mesh(
+        new THREE.TorusGeometry(rScale * sx, 0.035, 6, 28),
+        new THREE.MeshBasicMaterial({ color: emCol || col || 0x7dd3fc, transparent: true, opacity: Math.max(0.1, 0.65 - wi * 0.18) })
+      );
+      rip.rotation.x = Math.PI / 2;
+      mesh.add(rip);
+    }
   } else if (shape === 'star_cluster') {
     mesh = new THREE.Group();
     for (let si = 0; si < 8; si++) {
@@ -3335,41 +3514,103 @@ function drawAtmosphere(paletteName, globalSec, weather, isOutdoor) {
     : (isOutdoor ? 'clear' : 'dust'))
   );
 
+  // Volumetric Sunrays / Moonbeams & Soft Optical Lens Bloom
+  if (isOutdoor && paletteName !== 'royal_interior') {
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    const sunX = 835;
+    const sunY = 235;
+    const isNight = paletteName === 'noir_night' || effective === 'night_stars';
+    const rayRgb = isNight
+      ? '147, 197, 253'
+      : (paletteName === 'tension_red'
+          ? '251, 146, 60'
+          : (paletteName === 'sunset_gold' ? '253, 186, 116' : '254, 240, 138'));
+    // Soft bloom halo around sun/moon corner
+    const sunBloom = ctx.createRadialGradient(sunX, sunY, 16, sunX, sunY, isNight ? 340 : 480);
+    sunBloom.addColorStop(0, `rgba(${rayRgb}, ${isNight ? 0.18 : 0.32})`);
+    sunBloom.addColorStop(0.42, `rgba(${rayRgb}, ${isNight ? 0.07 : 0.12})`);
+    sunBloom.addColorStop(1, `rgba(${rayRgb}, 0)`);
+    ctx.fillStyle = sunBloom;
+    ctx.fillRect(0, 0, 1080, 1200);
+
+    // 5 diagonal volumetric crepuscular god rays
+    for (let r = 0; r < 5; r++) {
+      const ang = 2.02 + r * 0.19 + Math.sin(globalSec * 0.45 + r * 1.3) * 0.025;
+      const len = 1280 + (r % 2) * 240;
+      const spread = 0.065 + (r % 3) * 0.022;
+      const alpha = (isNight ? 0.045 : 0.075) + 0.025 * Math.sin(globalSec * 1.1 + r * 2.1);
+      const x1 = sunX + Math.cos(ang - spread) * len;
+      const y1 = sunY + Math.sin(ang - spread) * len;
+      const x2 = sunX + Math.cos(ang + spread) * len;
+      const y2 = sunY + Math.sin(ang + spread) * len;
+      const beamGr = ctx.createLinearGradient(sunX, sunY, (x1 + x2) * 0.5, (y1 + y2) * 0.5);
+      beamGr.addColorStop(0, `rgba(${rayRgb}, ${alpha.toFixed(3)})`);
+      beamGr.addColorStop(0.55, `rgba(${rayRgb}, ${(alpha * 0.45).toFixed(3)})`);
+      beamGr.addColorStop(1, `rgba(${rayRgb}, 0)`);
+      ctx.fillStyle = beamGr;
+      ctx.beginPath();
+      ctx.moveTo(sunX, sunY);
+      ctx.lineTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Subtle lens flare bokeh discs along optical axis
+    if (!isNight) {
+      [[640, 440, 26, 0.08], [520, 580, 44, 0.05], [370, 740, 18, 0.07]].forEach(([fx, fy, fr, fa]) => {
+        ctx.fillStyle = `rgba(${rayRgb}, ${fa})`;
+        ctx.beginPath(); ctx.arc(fx, fy, fr, 0, Math.PI * 2); ctx.fill();
+      });
+    }
+    ctx.restore();
+  }
+
   if (effective === 'snow') {
-    for (let i = 0; i < 28; i++) {
+    for (let i = 0; i < 34; i++) {
       const sx = ((i * 97 + globalSec * (35 + (i % 4) * 14)) % 1080);
       const sy = ((i * 73 + globalSec * (95 + (i % 5) * 28)) % 1920);
-      ctx.fillStyle = `rgba(241, 245, 249, ${0.45 + (i % 3) * 0.18})`;
-      ctx.beginPath(); ctx.arc(sx, sy, 3 + (i % 4) * 1.6, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = `rgba(241, 245, 249, ${0.42 + (i % 3) * 0.18})`;
+      ctx.beginPath(); ctx.arc(sx, sy, 2.8 + (i % 4) * 1.8, 0, Math.PI * 2); ctx.fill();
     }
   } else if (effective === 'rain') {
-    ctx.strokeStyle = 'rgba(186, 230, 253, 0.38)';
-    ctx.lineWidth = 2.5;
-    for (let i = 0; i < 24; i++) {
+    ctx.strokeStyle = 'rgba(186, 230, 253, 0.42)';
+    ctx.lineWidth = 2.4;
+    for (let i = 0; i < 28; i++) {
       const rx = ((i * 113 + globalSec * 90) % 1080);
       const ry = ((i * 149 + globalSec * 650) % 1920);
-      ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(rx - 14, ry + 48); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(rx - 14, ry + 52); ctx.stroke();
     }
   } else if (effective === 'night_stars' && isOutdoor) {
-    for (let i = 0; i < 18; i++) {
-      const sx = (i * 163) % 1080, sy = 70 + (i * 47) % 420;
-      const tw = 0.25 + 0.45 * Math.abs(Math.sin(globalSec * 2 + i));
-      ctx.fillStyle = `rgba(248, 250, 252, ${tw})`;
-      ctx.beginPath(); ctx.arc(sx, sy, 2.2 + (i % 2), 0, Math.PI * 2); ctx.fill();
+    for (let i = 0; i < 42; i++) {
+      const sx = (i * 163 + 29) % 1080, sy = 60 + (i * 59) % 680;
+      const tw = 0.22 + 0.52 * Math.abs(Math.sin(globalSec * 2.1 + i * 0.9));
+      ctx.fillStyle = i % 5 === 0 ? `rgba(191, 219, 254, ${tw})` : `rgba(248, 250, 252, ${tw})`;
+      ctx.beginPath(); ctx.arc(sx, sy, 1.8 + (i % 3) * 1.1, 0, Math.PI * 2); ctx.fill();
+    }
+    // Deep foreground night bokeh glow
+    for (let bi = 0; bi < 5; bi++) {
+      const bx = ((bi * 241 + globalSec * 14) % 1080);
+      const by = ((bi * 331 - globalSec * 12) % 1400 + 1400) % 1400;
+      ctx.fillStyle = 'rgba(147, 197, 253, 0.08)';
+      ctx.beginPath(); ctx.arc(bx, by, 14 + bi * 5, 0, Math.PI * 2); ctx.fill();
     }
   } else if (effective === 'embers') {
-    for (let i = 0; i < 14; i++) {
-      const px = ((i * 173 + globalSec * 22) % 1080);
-      const py = ((i * 155 - globalSec * 40) % 1600 + 1600) % 1600;
-      ctx.fillStyle = 'rgba(251, 146, 60, 0.28)';
-      ctx.beginPath(); ctx.arc(px, py, 3 + (i % 3) * 2, 0, Math.PI * 2); ctx.fill();
+    for (let i = 0; i < 18; i++) {
+      const px = ((i * 173 + globalSec * 24) % 1080);
+      const py = ((i * 155 - globalSec * 44) % 1600 + 1600) % 1600;
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(253, 224, 71, 0.34)' : 'rgba(251, 146, 60, 0.28)';
+      ctx.beginPath(); ctx.arc(px, py, 3 + (i % 3) * 2.2, 0, Math.PI * 2); ctx.fill();
     }
-  } else if (isOutdoor) {
-    for (let i = 0; i < 10; i++) {
-      const px = ((i * 173 + globalSec * 18) % 1080);
-      const py = ((i * 155 - globalSec * 22) % 1600 + 1600) % 1600;
-      ctx.fillStyle = 'rgba(255, 250, 210, 0.16)';
-      ctx.beginPath(); ctx.arc(px, py, 3 + (i % 3) * 1.5, 0, Math.PI * 2); ctx.fill();
+  } else {
+    // Soft sun-lit golden pollen + depth-blurred foreground lens motes
+    for (let i = 0; i < 14; i++) {
+      const px = ((i * 173 + globalSec * (16 + (i % 3) * 6)) % 1080);
+      const py = ((i * 155 - globalSec * (18 + (i % 4) * 5)) % 1550 + 1550) % 1550;
+      const isForeground = i < 4;
+      ctx.fillStyle = isForeground ? 'rgba(254, 249, 195, 0.11)' : 'rgba(255, 250, 210, 0.22)';
+      ctx.beginPath(); ctx.arc(px, py, isForeground ? 14 + i * 3 : (2.6 + (i % 3) * 1.5), 0, Math.PI * 2); ctx.fill();
     }
   }
   ctx.restore();

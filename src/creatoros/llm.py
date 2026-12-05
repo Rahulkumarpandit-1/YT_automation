@@ -531,46 +531,44 @@ def classify_story_mode(topic: str, requested_mode: str = "auto", *, has_custom_
 _STORY_STYLE_GUIDES = {
     "whatif": (
         "GENRE: Viral 'What If / High-Stakes Thought Experiment'. "
-        "Beat 1 (8-15 words): NEVER open like a textbook ('Your boss's mug detects lies'). Drop viewers straight INTO someone caught in an urgent moment WITH that rule ('Two hours late, I lied straight to my boss—not knowing his coffee mug flashes neon red at every lie!'). "
-        "Beats 2-3: Protagonist or people test the rule with escalating stakes & clever bluffing. "
-        "Beats 4-6: Cause-and-effect chaos where the lie/rule backfires publicly in front of everyone. "
-        "Final Beat: Sharp ironic reversal (e.g. the boss lies too and exposes himself!) looping cleanly back to Beat 1."
+        "NEVER start with 'In this town' or 'इस शहर में लोग'. "
+        "Beat 1 (7-12 words): Drop viewers straight INTO someone caught in an urgent dilemma WITH that rule ('Two hours late, I lied straight to my boss—not knowing his coffee mug flashes neon red at every lie!'). "
+        "Beats 2-5: Tight cause-and-effect escalation—ZERO warning bloat or slow filler; every step grows directly from testing or breaking the rule. "
+        "Final Beat: Sharp ironic reversal PLUS a crisp 4-7 word story-tied comment question (e.g. 'Would YOU dare take this deal? Comment!' / 'Aap hote toh kya bolte? Comment!')."
     ),
     "alt_world": (
-        "GENRE: 'In This Town / World' Alternate-Reality Visual Story (invent a fresh, wild rule dynamically—NEVER reuse tired cliches!). "
-        "OPENING HOOK RULE (MANDATORY): Beat 1 (8-16 words) MUST literally start with 'In this town, people...' (English), 'इस शहर में लोग...' (Hindi/Hinglish spoken `narration`), and 'Is shehar mein log...' (Hinglish `caption`/`headline`), immediately dropping viewers into the town's bizarre rule AND a character caught in trouble/action! "
-        "Make the town's physical/visual rule IMMEDIATELY obvious in frame 1 (e.g., miniature humans next to giant everyday props, wild superpowers with glowing auras, floating stats/curses over heads, falling objects/weather, gravity glitches, etc.). "
-        "Use `cast` procedural traits whenever the world involves size/powers/hovering/overhead stats: "
-        "`scale` (0.25-2.0, e.g. 0.32 for miniature people vs normal 1.0/1.8 objects/giants), "
-        "`power_aura` (''|fire|electric|psychic|shadow|ice|gold|shield), "
-        "`float_y` (0.0-1.6 to hover/levitate mid-air), and `badge_text` (short 1-10 char overhead tag like 'LVL 1', '3 CM', '0 VOLT' ONLY if the story explicitly features overhead tags/meters!). "
-        "Use `custom_props` with contrasting scales (`sx/sy/sz`) and motions (`drip|bob|glide|spin`) so the bizarre town rule looks unmistakable in 3D. "
-        "Beats 2-6: Show clever consequences & escalation of living inside this town—ending on a visual shock/reversal looping back to Beat 1."
+        "GENRE: 'In This Town / World' Alternate-Reality Visual Story (invent a fresh, logical rule—NEVER jump to unrelated fantasy hands or random nonsense!). "
+        "OPENING HOOK RULE (MANDATORY): Beat 1 (8-14 words) MUST literally start with 'In this town, people...' (English), 'इस शहर में लोग...' (Hindi/Hinglish spoken `narration`), and 'Is shehar mein log...' (Hinglish `caption`/`headline`), fusing BOTH the bizarre rule AND a specific visual trouble right in Frame 1 (NEVER generic yelling like 'बचाओ! जानलेवा आफत आ गई!'). "
+        "Make the town's physical/visual rule IMMEDIATELY obvious in frame 1 via `cast` (`scale` 0.25-2.0, `power_aura`, `float_y`, `badge_text`) and `custom_props` (contrasting scales & motions). "
+        "Beats 2-6: Every escalation MUST strictly obey the town's ONE rule (if people shrink 5cm/day, show real size-related survival problems & a clever size-based twist—NEVER unrelated random monsters!). "
+        "Final Beat: Sharp visual reversal PLUS a fun 4-7 word viewer poll/question (e.g. 'Agar yeh aapke saath hota toh kya karte? Comment!')."
     ),
     "twist_story": (
         "GENRE: Airtight Plot-Twist Micro-Story (ZERO plot holes!). "
-        "Beat 1 (8-15 words): Drop viewers into a gripping, unsettling contradiction (who, where, and one jaw-dropping clue). "
-        "Beats 2-4: Strict cause-and-effect escalation—NO random filler steps like 'he walked in peacefully'. "
-        "Beats 5-6: A physically logical clue reveals what was really happening (technology/objects must obey real logic—audio speakers play sound, cameras record video!). "
-        "Final Beat: Mind-blowing twist that re-explains Beat 1 cleanly with 100% logic!"
+        "NEVER start with 'In this town' or 'इस शहर में लोग'. "
+        "Beat 1 (7-12 words): Drop viewers straight into an unsettling contradiction or shocking physical clue right away. "
+        "Beats 2-5: Tight cause-and-effect progression—cut slow greetings/warnings. Every object/clue MUST obey real-world logic (e.g. second-hand appliances behave like real appliances unless given a real logical explanation—never claim a fridge is a portal unless explained cleanly!). "
+        "Final Beat: Jaw-dropping reveal re-explaining Beat 1 cleanly PLUS a short 4-7 word viewer question ('Aapne pehle hi guess kiya? Comment!')."
     ),
     "comedy_skit": (
         "GENRE: Laugh-Out-Loud Comedy Skit / Relatable Banter. "
+        "NEVER start with 'In this town' or 'इस शहर में लोग'. "
         "Start right in the middle of an awkward crisis—never waste Beat 1 on slow introductions. "
-        "Write authentic natural dialogue (no awkward translations—bosses don't call employees 'भाई', friends banter naturally) using `speak_mode: 'dialogue'` flipping `active_speaker` between 0 and 1! "
-        "Escalate one small excuse/blunder into total hilarious disaster, ending on an ironic callback punchline!"
+        "Write authentic natural dialogue (bosses never call juniors 'भाई') using `speak_mode: 'dialogue'` flipping `active_speaker` between 0 and 1! "
+        "Final Beat: Ironic callback punchline PLUS a playful 4-7 word viewer question ('Tag your friend who lies like this!')."
     ),
     "horror": (
         "GENRE: Spine-Chilling Short Horror Story. "
-        "Beat 1 (8-15 words): Immediate dread or terrifying anomaly (late at night / cursed rule / impossible reflection on camera). "
-        "Beats 2-5: Tightly connected dread where every action makes logical survival sense (`arch_theme: 'spooky_haunted'`, `scene_palette: 'noir_night'` or `'tension_red'`, `dutch_tilt` & `handheld_shake`, `sneak` / `recoil` / `sweat`, `wide_eyed`). NEVER derail horror into goofy jokes! "
-        "Final Beat: Chilling logical twist revealing who/what was really there!"
+        "STRICTLY FORBIDDEN: NEVER start Horror with 'इस शहर में लोग...' or 'In this town, people...'! Drop straight into 3 AM dread or an impossible terrifying anomaly (e.g. 'ठीक रात तीन बजे मेरी स्मार्टवॉच बजी—कमरे में दो लोग सांस ले रहे हैं!'). "
+        "Beats 2-5: Tightly connected survival suspense (`arch_theme: 'spooky_haunted'`, `scene_palette: 'noir_night'` or `'tension_red'`, `dutch_tilt` & `handheld_shake`, `sneak` / `recoil` / `sweat`, `wide_eyed`). NEVER derail horror into goofy jokes! "
+        "Final Beat: Chilling logical twist revealing who/what was really there PLUS a 4-7 word hook question ('Aap bhaagte ya peeche mudkar dekhte?')."
     ),
     "mystery": (
         "GENRE: Gripping 30-Second Detective Mystery. "
-        "Beat 1 (8-15 words): Unsettling impossible puzzle with a ticking clock or glaring contradiction. "
-        "Beats 2-5: Tightly connected forensic clues and nervous reactions (`close_up`, `dutch_tilt`, `peek`, `magnifying_glass`)—every clue MUST connect logically! "
-        "Final Beat: Clever 'wait, THAT proves it!' reveal explaining every clue cleanly!"
+        "NEVER start with 'In this town' or 'इस शहर में लोग'. "
+        "Beat 1 (7-12 words): Unsettling impossible puzzle with a ticking clock or glaring contradiction. "
+        "Beats 2-5: Tightly connected forensic clues (`close_up`, `dutch_tilt`, `peek`, `magnifying_glass`)—every clue MUST connect logically! "
+        "Final Beat: Clever 'wait, THAT proves it!' reveal explaining every clue cleanly PLUS a 4-7 word challenge ('Did you catch the clue? Comment!')."
     ),
     "movie_series": (
         "GENRE: High-Retention Movie / Series Story Breakdown & Survival/Plot Insight. "
@@ -1037,6 +1035,14 @@ def _sanitize_storyboard_payload(
     payload["description"] = str(payload.get("description") or payload.get("topic") or "Animated YouTube Short.")
     payload["hook_summary"] = str(payload.get("hook_summary") or "Hook beat")
     payload["loop_bridge"] = str(payload.get("loop_bridge") or "")
+    pinned_raw = str(payload.get("pinned_comment") or "").strip()[:220]
+    if not pinned_raw:
+        topic_short = str(payload.get("topic") or "this twist").strip()[:70]
+        if any("\u0900" <= ch <= "\u097f" for ch in f"{payload.get('hook_summary', '')} {(payload.get('beats') or [{}])[0].get('narration', '')}"):
+            pinned_raw = f"Agar yeh sach mein hota, toh aap kya karte? 👇 Comment mein batao! ({topic_short})"
+        else:
+            pinned_raw = f"Wait—if this happened to you, what would YOU do first? 👇"
+    payload["pinned_comment"] = pinned_raw
     titles = [str(t).strip() for t in (payload.get("title_candidates") or []) if str(t).strip()]
     payload["title_candidates"] = titles[:5] or [str(payload.get("topic") or "Animated Short")[:60]]
     payload["hashtags"] = [str(h).strip() for h in (payload.get("hashtags") or []) if str(h).strip()]
@@ -1496,11 +1502,11 @@ def generate_grounded_script(
         draft_system = (
             "You are a master viral YouTube Shorts 3D animation storyteller whose videos stop viewers in 1 second and hold >100% retention.\n"
             "Write ONE gripping, airtight, 100% LOGICAL 22-32 second story strictly matching the requested GENRE and LANGUAGE.\n"
-            "SCROLL-STOPPER HOOK & ZERO-PLOT-HOLE RULES (MOST IMPORTANT PART!):\n"
-            "- BEAT 1 MUST FORCE VIEWERS TO STOP SCROLLING IN <3 SECONDS (8-15 words): NEVER open with a flat title summary ('Your boss's mug detects lies' / 'बॉस का मग झूठ पकड़ता है'). Open INSIDE an urgent, funny, or chilling conflict with clear stakes!\n"
-            "- ZERO FILLER / ZERO ILLOGICAL JUMPS: Ban pointless setup sentences ('Rahul calmly entered the office and thought of an excuse'). Every single beat MUST have concrete action, tense dialogue, an escalating clue, or a clever payoff. Double-check cause & effect so there are ZERO plot holes (if it's an audio prank, it plays sound; if it's video, there's a camera!).\n"
+            "- SCROLL-STOPPER HOOK & ZERO-PLOT-HOLE RULES (MOST IMPORTANT PART!):\n"
+            "- BEAT 1 MUST FORCE VIEWERS TO STOP SCROLLING IN <3 SECONDS (7-12 words): Drop directly into the story's exact contradiction, shock, or trouble! BANNED Beat 1 clichés: 'बचाओ! जानलेवा आफत आ गई!', 'Help me!', 'Today we see...', or repeating the title flatly. NEVER use 'इस शहर में लोग' / 'In this town' outside ALT_WORLD!\n"
+            "- TIGHT MIDDLE & 100% LOGIC (NO MID-VIDEO DROP-OFF!): Viewers swipe away if the middle has slow warnings, filler walking, or illogical magic leaps (like a random giant hand appearing, or a fridge turning into a wall portal with zero explanation). Every single beat MUST advance a tight physical A -> B -> C consequence!\n"
             "- NATURAL CONVERSATIONAL HINDI (when Hinglish/Hindi): Sound like a crisp, witty Indian storyteller & believable characters—NEVER robotic Google-Translate Hindi (a boss never calls a junior 'भाई?' mid-scolding!).\n"
-            "- VIRAL TITLE & LOOP RULE: Make `title_candidates[0]` a 5-9 word curiosity hook. Make the final beat (`OUTRO_LOOP`) deliver a sharp reversal/payoff twist that loops right back into Beat 1!\n"
+            "- PAYOFF + COMMENT/LIKE TRIGGER (FINAL BEAT & PINNED COMMENT): Final beat MUST hit a clever twist PLUS end with a 4-7 word story-specific question ('Aap hote toh kya karte? Comment!', 'Kitne ka loan lete? Comment karo!', 'Sachi ya prank?') so viewers stop & reply. Also set `pinned_comment` to a provocative, fun story-tied poll question!\n"
             f"{lang_voice_rule}"
             f"{genre_guide}\n{lang_block}"
         )
@@ -1523,7 +1529,7 @@ def generate_grounded_script(
             "- Match `arch_theme` (`luxury_gold|gritty_slum|lush_greenhouse|industrial_engine|spooky_haunted|cyber_tech|royal_palace|default`) to the mood.\n"
             "- WHENEVER a beat contrasts two worlds or sides ('starving in the tail vs luxury in the front', 'before vs after'), set `split_view`: `{\"left_setting\":\"train_car\",\"left_theme\":\"gritty_slum\",\"left_label\":\"THE TAIL\",\"right_setting\":\"train_car\",\"right_theme\":\"luxury_gold\",\"right_label\":\"LUXURY\"}` with 2 contrasting characters!\n"
             "- NEVER use boring abstract text cards — use `shot_type: 'character_scene'` showing LIVE physical interaction + custom props, OR use `cutaway_document` / `cutaway_tag` ONLY when reading a handwritten note/recipe!\n"
-            "- Populate BOTH `story_objects` (e.g. `television`, `doorbell_camera`, `lottery_ticket`, `projector`, `delivery_bag`, `smartphone`, `fountain`, `desk`, `sofa`, `stage`, `newspaper`, `vault_door`) AND rich labeled `custom_props` (`shape`: box|cylinder|sphere|cone|torus|arch|screen|plant|tree|vehicle|sign_board|shelf_rack|liquid_pour|paint_roller_wall|stopwatch_dial|swatch_card|floor_crack|bucket_bowl|table_counter|cell_bars, `label`: crisp readable label like 'P-618' or 'PAINT SHOP', `color` hex, `x/y/z`, `sx/sy/sz`, `motion`: static|spin|bob|pour|drip|glide|sway|pulse|paint_stroke|tick|grow) so the exact props described in that beat appear and animate on screen!\n"
+            "- Populate BOTH `story_objects` (e.g. `television`, `doorbell_camera`, `lottery_ticket`, `projector`, `delivery_bag`, `smartphone`, `fountain`, `desk`, `sofa`, `stage`, `newspaper`, `vault_door`) AND rich labeled `custom_props` (`shape`: box|cylinder|sphere|cone|torus|arch|screen|plant|tree|vehicle|sign_board|shelf_rack|liquid_pour|paint_roller_wall|stopwatch_dial|swatch_card|floor_crack|bucket_bowl|table_counter|cell_bars|sun_disc|light_beam|glow_halo|nebula_cloud|foliage_cluster|water_ripples|planet_ringed, `label`: crisp readable label like 'P-618' or 'PAINT SHOP', `color` hex, `x/y/z`, `sx/sy/sz`, `motion`: static|spin|bob|pour|drip|glide|sway|pulse|paint_stroke|tick|grow|travel_x|orbit|flicker_fade|trail) so the exact props and atmospheric beauty described in that beat appear and animate on screen!\n"
             "- Match `prop` (`none|paint_roller|stopwatch|swatch_card|paint_can|spear|shield|sword|candle|crown|camera|laptop|phone|flashlight|key|book|knife|plate|box|bottle|flower|coffee|microphone|money_bag|cash_stack|blueprint|document|trophy|wrench|magnifying_glass|megaphone|briefcase`) whenever a character holds something!\n"
             "- Give characters distinct silhouettes & costumes (`body_build`: slim|average|heavy|muscular, `hat`: none|cap|top_hat|bowler|beret|hard_hat|captain|detective|crown, `shirt_style`: hoodie|casual|suit|vest|lab_coat|overalls|uniform|tank_top|apron, `hair_style`: short|spiky|parted|curly|bun|hoodie|bald, `skin_tone`: warm|tan|fair|deep). Optionally for alternate/fantasy worlds set `scale` (0.2-2.2, default 1.0), `power_aura` (''|fire|electric|psychic|shadow|ice|gold|shield), `float_y` (0.0-2.5), and `badge_text` (overhead tag <=16 chars).\n"
             "- Use expressive choreographed `action` (`paint_wall|pour|hold_card|drag|land_heavy|talk|walk|run|dance|raise_weapon|thrust|block|sweat|lean_in|peek|drop|nod|shiver|sneak|film|water_plant|type|recoil|whisper|shush|point|celebrate|panic|facepalm|stamp`) & `camera` (`top_down|prop_zoom|establishing_crane|crane_pullback|desk_closeup|impact_shake|over_shoulder|two_shot|close_up|dramatic_zoom|reaction_cut|dutch_tilt|orbit_pan|tracking_shot|handheld_shake|low_angle|wide_shot`)!\n"
@@ -1549,6 +1555,7 @@ def generate_grounded_script(
             '  "hashtags": ["#storytime", "#plottwist", "#animation", "#shorts"],\n'
             '  "hook_summary": "...",\n'
             '  "loop_bridge": "...",\n'
+            '  "pinned_comment": "A crisp story-tied debate/poll question for comments with 👇",\n'
             '  "beats": [\n'
             "    {\n"
             '      "beat_id": "beat_1",\n'
@@ -1623,6 +1630,7 @@ def generate_grounded_script(
             '  "hashtags": ["#storytime", "#history", "#comedy", "#shorts"],\n'
             '  "hook_summary": "...",\n'
             '  "loop_bridge": "...",\n'
+            '  "pinned_comment": "A crisp story-tied debate/poll question for comments with 👇",\n'
             '  "beats": [\n'
             "    {\n"
             '      "beat_id": "beat_1",\n'
@@ -1686,6 +1694,7 @@ def generate_grounded_script(
             '  "hashtags": ["#engineering", "#shorts"],\n'
             '  "hook_summary": "...",\n'
             '  "loop_bridge": "...",\n'
+            '  "pinned_comment": "A crisp story-tied debate/poll question for comments with 👇",\n'
             '  "beats": [\n'
             "    {\n"
             '      "beat_id": "beat_1",\n'
@@ -1731,14 +1740,21 @@ def generate_grounded_script(
             )
             has_dialogue = any(isinstance(b, dict) and str(b.get("speak_mode") or "") == "dialogue" for b in draft_beats)
             stiff_hinglish = any(isinstance(b, dict) and ("भाई?" in str(b.get("narration") or "") or "my friend" in str(b.get("caption") or "").lower()) for b in draft_beats)
+            genre_leak = resolved_genre != "alt_world" and ("इस शहर में" in hook_nar or "in this town" in hook_nar.lower())
+            generic_scream = any(g in hook_nar.lower() for g in ("बचाओ!", "जानलेवा आफत", "save me!", "help me!"))
+            last_nar = str((draft_beats[-1] if isinstance(draft_beats[-1], dict) else {}).get("narration") or "").lower()
+            has_cta_q = ("?" in last_nar or "comment" in last_nar or "बताओं" in last_nar or "बताओ" in last_nar or "करो" in last_nar) and bool(str(draft_json.get("pinned_comment") or "").strip())
             if (
                 len(unique_narrs) >= len(draft_beats)
                 and len(unique_cams) >= 4
                 and len(unique_acts) >= 4
-                and 7 <= hook_wc <= 20
+                and 7 <= hook_wc <= 16
                 and not repeats_premise_flatly
                 and not has_thin_filler
                 and not stiff_hinglish
+                and not genre_leak
+                and not generic_scream
+                and has_cta_q
                 and (has_dialogue or resolved_genre in ("horror", "movie_series"))
             ):
                 needs_critic = False
@@ -1749,13 +1765,13 @@ def generate_grounded_script(
         else:
             if is_creative:
                 critic_system = (
-                    f"You are a ruthless Viral Shorts Script Doctor & Logic Editor for genre [{resolved_genre.upper()}]. "
-                    "Inspect this draft end-to-end and rewrite weak parts so ANY scrolling viewer stops in <2 seconds and says 'Wait—what?!':\n"
-                    "1. FIX WEAK HOOK (Beat 1): If Beat 1 reads like a bland summary or repeats the title, rewrite Beat 1 (8-15 words) to drop viewers directly into conflict, danger, or an outrageous confrontation! CRITICAL FOR ALT_WORLD: if genre is ALT_WORLD, Beat 1 MUST keep starting with 'इस शहर में लोग...' (Hindi/Hinglish spoken narration), 'Is shehar mein log...' (Hinglish caption), or 'In this town, people...' (English)!\n"
-                    "2. FIX ALL PLOT HOLES & ILLOGIC: Verify every object, clue, and character reaction makes 100% real sense (no Bluetooth speakers streaming video, no absurd unexplained leaps). Cut boring filler lines like 'he walked into the room peacefully and made an excuse'—replace with real action or snappy dialogue!\n"
+                    f"You are a ruthless Viral Shorts Script Doctor, Logic Auditor & Retention Editor for genre [{resolved_genre.upper()}]. "
+                    "Inspect this draft end-to-end and rewrite weak parts so ANY scrolling viewer stops in <2 seconds, stays past the middle, AND leaves a comment:\n"
+                    "1. FIX WEAK OR OFF-GENRE HOOK (Beat 1): Rewrite Beat 1 (7-12 words) to drop viewers directly into conflict, danger, or an outrageous visual surprise! BAN generic screams ('बचाओ! जानलेवा आफत'). CRITICAL: ONLY ALT_WORLD may start with 'इस शहर में लोग...' / 'Is shehar mein log...' / 'In this town, people...'; NEVER allow that line inside HORROR or TWIST_STORY!\n"
+                    "2. AUDIT LOGIC & CUT MIDDLE SLUMP (ZERO PLOT HOLES!): Check Beat 2 -> Finale for strict physical cause-and-effect! Delete filler threats/warnings and fix illogical twists (NO random giant sky hands lifting cities in a shrinking story, NO audio speakers streaming video, NO random wall portals inside used fridges without logical sense!).\n"
                     "3. FIX NATURAL HINGLISH/HINDI: Make dialogue authentic (real boss/friend/neighbor tone, never 'भाई?' from an angry boss!), punchy, and emotionally expressive with mix of narrator + character `speak_mode: 'dialogue'`.\n"
                     "4. FAST 2-SECOND CUTS & HOOK: Keep Beat 1 to 6-11 words with dramatic action (`recoil`/`film`/`peek`/`panic`, NEVER `talk`). Split any long 15+ word beat into two quick beats with distinct cameras (`dramatic_zoom`, `over_shoulder`, `close_up`, `dutch_tilt`) so animation never stalls!\n"
-                    "5. NAIL THE ENDING TWIST & LOOP: Ensure the final beat delivers a genuinely clever, satisfying twist connected directly to Beat 1.\n"
+                    "5. NAIL THE ENDING TWIST + COMMENT HOOK: Ensure the final beat delivers a genuinely clever, logical twist connected to Beat 1 AND ends with a short 4-7 word story-specific viewer question ('Aap hote toh kya karte? Comment!') plus fill `pinned_comment` with a crisp story-tied poll question.\n"
                     "Keep character names/outfits consistent, keep `cues` trigger_phrases matching exact words inside updated `narration`, and vary `camera` shots!\n"
                     f"{lang_block}"
                 )

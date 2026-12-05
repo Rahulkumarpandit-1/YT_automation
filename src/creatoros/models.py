@@ -104,6 +104,7 @@ class PropPrimitive(BaseModel):
         "box", "cylinder", "sphere", "cone", "torus", "arch", "screen", "plant", "tree", "vehicle",
         "sign_board", "shelf_rack", "liquid_pour", "paint_roller_wall", "stopwatch_dial",
         "swatch_card", "floor_crack", "bucket_bowl", "table_counter", "cell_bars", "ring", "star_cluster",
+        "sun_disc", "light_beam", "glow_halo", "nebula_cloud", "foliage_cluster", "water_ripples", "planet_ringed",
     ] = "box"
     color: str = "#64748b"
     label: str = ""
@@ -255,6 +256,7 @@ class VideoScript(BaseModel):
     hashtags: list[str] = Field(default_factory=list)
     hook_summary: str
     loop_bridge: str = ""
+    pinned_comment: str = ""
     llm_provider_used: str = "template"
     fact_check_notes: list[str] = Field(default_factory=list)
     beats: list[StoryboardBeat] = Field(min_length=3)

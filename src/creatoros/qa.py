@@ -76,6 +76,14 @@ def evaluate_script_and_animation(
             hook_score -= 28
             issues.append("Beat 1 starts with a slow generic intro phrase instead of an instant hook.")
             fixes.append("Cut 'In this video / Today we...' and drop viewers straight into the twist.")
+        if any(g in low_hook for g in ("बचाओ!", "जानलेवा आफत", "save me!", "help me!")):
+            hook_score -= 16
+            issues.append("Beat 1 opens with a generic scream instead of the premise's visual hook.")
+            fixes.append("Open Beat 1 directly on the premise's specific visual contradiction.")
+        if (story_mode or "").lower() == "horror" and ("इस शहर में" in hook_text or "in this town" in low_hook):
+            hook_score -= 18
+            issues.append("Horror script leaked 'In this town' alt-world phrasing into Beat 1.")
+            fixes.append("Open Horror immediately on 3 AM dread or an eerie personal anomaly.")
         topic_toks = {w for w in _norm_tokens(script.topic) if len(w) > 3 and w not in {"what", "your", "when", "with", "that", "from", "this"}}
         b1_toks = {w for w in _norm_tokens(hook_text) if len(w) > 3}
         b1_cap_toks = {w for w in _norm_tokens(beats[0].caption or "") if len(w) > 3}
@@ -204,10 +212,21 @@ def evaluate_script_and_animation(
     all_text = " ".join(b.narration for b in beats)
     has_expr_punct = any(p in all_text for p in ("!", "?", "—", "..."))
     has_dialogue = any(getattr(b, "speak_mode", "narrator") == "dialogue" for b in beats)
+    last_text = (beats[-1].narration if beats else "").lower()
+    has_comment_cta = (
+        "?" in last_text
+        or any(k in last_text for k in ("comment", "like", "subscribe", "बताओ", "बताएं", "करते", "write"))
+        or bool((getattr(script, "pinned_comment", "") or "").strip())
+    )
     if has_expr_punct or has_dialogue:
         voice_score += 10
     else:
         fixes.append("Add expressive punctuation (?, !, —) or a spoken character line for stronger vocal contrast.")
+    if has_comment_cta:
+        story_score += 4
+        strengths.append("Includes an audience comment/interaction prompt at the payoff.")
+    else:
+        fixes.append("Add a short story-specific question at the ending & pinned comment to spark viewer replies.")
 
     hook_score = max(0, min(100, int(round(hook_score))))
     story_score = max(0, min(100, int(round(story_score))))

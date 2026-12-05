@@ -1638,6 +1638,54 @@ def test_phase3_camera_cue_cadence_and_effects_render() -> None:
     assert errors == []
 
 
+def test_scenic_sunrays_nebula_and_asset_library_presets(tmp_path: Path) -> None:
+    import base64
+    import json
+    from playwright.sync_api import sync_playwright
+    from creatoros.asset_library import AssetLibraryStore, resolve_and_cache_missing_assets
+    from creatoros.cartoon_visuals import CARTOON_STAGE_HTML
+
+    store = AssetLibraryStore(tmp_path)
+    parts_14 = [{"shape": "sun_disc", "color": "#facc15", "x": i * 0.2, "y": 2.0, "z": -3.0} for i in range(14)]
+    store.save_object("custom_14_part_sun", parts_14, source="test")
+    loaded = store.get_object("custom_14_part_sun")
+    assert loaded is not None and len(loaded) == 14
+
+    payload = {
+        "topic": "Sunrays and Cosmos Nebula",
+        "beats": [
+            {"beat_id": "sc_1", "story_objects": ["golden_sunrays", "cosmic_nebula", "crystal_water"]},
+        ],
+    }
+    res = resolve_and_cache_missing_assets(payload, type("Cfg", (), {"cache_dir": tmp_path})(), router=None)
+    assert res["synthesized"] == 3
+    shapes = {p["shape"] for p in payload["beats"][0]["custom_props"]}
+    assert {"sun_disc", "light_beam", "glow_halo", "nebula_cloud", "water_ripples"}.issubset(shapes)
+
+    sc = {
+        "beat_id": "sc_1",
+        "setting": "space_cosmos",
+        "scene_palette": "sunset_gold",
+        "weather": "clear",
+        "shot_type": "character_scene",
+        "camera": "dramatic_zoom",
+        "transition": "cut",
+        "cast": [{"name": "Hero", "outfit_color": "#2563eb", "float_y": 0.4}],
+        "custom_props": payload["beats"][0]["custom_props"],
+    }
+    errors: list[str] = []
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True)
+        pg = b.new_page(viewport={"width": 1080, "height": 1920})
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.set_content(CARTOON_STAGE_HTML, wait_until="load")
+        b64 = pg.evaluate(f"(() => {{ window.renderFrame({json.dumps(sc)}, 0.50, 3.0, 0.40, 0.50); return window.captureFrameB64(); }})()")
+        assert len(base64.b64decode(b64)) > 15_000
+        b.close()
+    assert errors == []
+
+
+
 
 
 

@@ -641,6 +641,34 @@ def test_phase5_config_sidechain_48khz_and_qa_gates(monkeypatch, tmp_path: Path)
     assert checks["max_held_shot_cadence"] is False
 
 
+def test_script_engagement_pinned_comment_and_genre_guard() -> None:
+    from creatoros.llm import _sanitize_storyboard_payload
+    from creatoros.qa import evaluate_script_and_animation
+    from creatoros.youtube_publisher import build_rich_youtube_description
+
+    payload = {
+        "topic": "3 AM Smartwatch Horror",
+        "title_candidates": ["Raat 3 Baje Smartwatch Ka Alert!"],
+        "description": "Horror short",
+        "hook_summary": "3 AM warning",
+        "beats": [
+            {"beat_id": "b1", "narration": "इस शहर में लोग चैन से सोते थे!", "camera": "dramatic_zoom", "action": "recoil", "mood": "shocked"},
+            {"beat_id": "b2", "narration": "तभी घड़ी बजी, कमरे में दो लोग सांस ले रहे हैं!", "camera": "close_up", "action": "peek", "mood": "worried"},
+            {"beat_id": "b3", "narration": "बेड के नीचे देखा—वह मेरी ही परछाई थी! आप क्या करते?", "camera": "reaction_cut", "action": "panic", "mood": "shocked"},
+        ],
+    }
+    _sanitize_storyboard_payload(payload, valid_facts=set(), valid_media=[], visual_style="cartoon", is_creative=True)
+    assert payload["pinned_comment"]
+    sc = VideoScript.model_validate(payload)
+    rep = evaluate_script_and_animation(sc, story_mode="horror", language="hinglish", use_llm=False)
+    assert any("alt-world" in iss.lower() for iss in rep.issues)
+    assert any("comment" in s.lower() for s in rep.strengths)
+
+    desc = build_rich_youtube_description(sc, type("J", (), {"topic": sc.topic})())
+    assert payload["pinned_comment"] in desc
+
+
+
 
 
 
