@@ -1403,6 +1403,62 @@ def test_alt_world_genre_traits_sanitize_and_render_3d_cleanly() -> None:
     assert errors == []
 
 
+def test_sanitizer_strips_name_badges_and_ungrounded_auras_and_viral_ass_subtitles(tmp_path: Path) -> None:
+    from creatoros.aligner import write_kinetic_ass_subtitles
+    from creatoros.models import AlignedBeat, AspectRatio, WordTimestamp
+
+    payload = {
+        "topic": "Boss fired Rahul in office comedy",
+        "title_candidates": ["Boss Ne Kaha Kal Se Mat Aana"],
+        "description": "Office comedy",
+        "beats": [
+            {
+                "beat_id": "b1",
+                "narration": "Kal se office mat aana!",
+                "scene_type": "hook_card",
+                "setting": "office_desk",
+                "shot_type": "character_scene",
+                "cast": [
+                    {"name": "Rahul", "badge_text": "Rahul", "power_aura": "electric"},
+                    {"name": "Boss", "badge_text": "Boss", "power_aura": "fire"},
+                ],
+            }
+        ],
+    }
+    _sanitize_storyboard_payload(payload, valid_facts=set(), valid_media=[], visual_style="cartoon", is_creative=True)
+    c0, c1 = payload["beats"][0]["cast"]
+    assert c0["badge_text"] == ""
+    assert c1["badge_text"] == ""
+    assert c0["power_aura"] == ""
+    assert c1["power_aura"] == ""
+
+    # Viral Shorts ASS subtitles default to <= 2 words per chunk with bold outline
+    aligned = [
+        AlignedBeat(
+            beat_id="b1",
+            start_sec=0.0,
+            end_sec=2.0,
+            duration_sec=2.0,
+            audio_path="x.wav",
+            words=[
+                WordTimestamp(word="Is", start=0.0, end=0.4),
+                WordTimestamp(word="shehar", start=0.4, end=0.8),
+                WordTimestamp(word="mein", start=0.8, end=1.2),
+                WordTimestamp(word="log", start=1.2, end=1.6),
+            ],
+        )
+    ]
+    ass_file = write_kinetic_ass_subtitles(aligned, tmp_path / "viral.ass", aspect_ratio=AspectRatio.SHORTS)
+    txt = ass_file.read_text(encoding="utf-8")
+    assert "Dialogue: 0," in txt
+    assert ",10,4,2," in txt
+    # Each dialogue line contains at most 2 words ("Is shehar", "mein log")
+    dialogue_lines = [ln for ln in txt.splitlines() if ln.startswith("Dialogue:")]
+    assert len(dialogue_lines) == 4
+    assert "mein" not in dialogue_lines[0]
+
+
+
 
 
 

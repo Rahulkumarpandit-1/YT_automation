@@ -416,14 +416,14 @@ def write_kinetic_ass_subtitles(
     width: int = 1080,
     height: int = 1920,
     aspect_ratio: AspectRatio = AspectRatio.SHORTS,
-    words_per_chunk: int = 3,
+    words_per_chunk: int = 2,
 ) -> Path:
-    """Generate ASS subtitle file with active-word yellow highlight and safe Shorts margins."""
+    """Generate viral 1-2 word ASS subtitles with bold black outline and active-word pop."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
     all_words = [w for b in aligned_beats for w in b.words]
     has_devanagari = any("\u0900" <= ch <= "\u097f" for w in all_words for ch in w.word)
-    font_size = (64 if has_devanagari else 74) if aspect_ratio == AspectRatio.SHORTS else (48 if has_devanagari else 54)
-    margin_v = 400 if aspect_ratio == AspectRatio.SHORTS else 95
+    font_size = (72 if has_devanagari else 84) if aspect_ratio == AspectRatio.SHORTS else (48 if has_devanagari else 54)
+    margin_v = 420 if aspect_ratio == AspectRatio.SHORTS else 95
     font_name = "Nirmala UI" if has_devanagari else "Arial"
 
     header = f"""[Script Info]
@@ -436,7 +436,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,{font_name},{font_size},&H00FFFFFF,&H0000D4FF,&H000F172A,&H80000000,-1,0,0,0,100,100,0,0,1,8,3,2,70,70,{margin_v},1
+Style: Default,{font_name},{font_size},&H00FFFFFF,&H0000D4FF,&H00000000,&H90000000,-1,0,0,0,100,100,0,0,1,10,4,2,70,70,{margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text

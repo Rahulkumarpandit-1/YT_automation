@@ -426,16 +426,16 @@ function setSkyAndLight(paletteName, sunRig, ambRig, rimRig) {
   ambRig.color.set(p.amb);
   ambRig.intensity = p.ambInt;
   if (rimRig) {
-    rimRig.color.set(p.lowMid || p.sun);
-    rimRig.intensity = paletteName === 'noir_night' || paletteName === 'tension_red' ? 0.85 : 0.55;
+    rimRig.color.set(paletteName === 'noir_night' || paletteName === 'tension_red' ? 0x60a5fa : (p.lowMid || p.sun));
+    rimRig.intensity = (paletteName === 'noir_night' || paletteName === 'tension_red') ? 1.05 : 0.78;
   }
 }
 
-// Persistent 3-Point Stylized Rig (Key + Sky/Ground Fill + Silhouette Rim Backlight)
-const ambLight = new THREE.HemisphereLight(0xffffff, 0x334155, 0.75);
+// Persistent 3-Point Stylized Rig (Warm Key + Cool Shadow Fill + Silhouette Rim Backlight)
+const ambLight = new THREE.HemisphereLight(0xe0f2fe, 0x1e293b, 0.72);
 scene.add(ambLight);
-const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.35);
-sunLight.position.set(12, 22, 16);
+const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.42);
+sunLight.position.set(14, 19, 12);
 sunLight.castShadow = true;
 sunLight.shadow.mapSize.set(1024, 1024);
 sunLight.shadow.camera.near = 2;
@@ -445,7 +445,7 @@ sunLight.shadow.camera.right = 18;
 sunLight.shadow.camera.top = 18;
 sunLight.shadow.camera.bottom = -18;
 scene.add(sunLight);
-const rimLight = new THREE.DirectionalLight(0x93c5fd, 0.60);
+const rimLight = new THREE.DirectionalLight(0x60a5fa, 0.78);
 rimLight.position.set(-10, 12, -14);
 scene.add(rimLight);
 
@@ -624,8 +624,8 @@ function makeFaceTexture(mood, mouthOpen, blink, accessory, lookDir, skinTone, m
       g.strokeStyle = INK; g.lineWidth = 9; g.lineCap = 'round';
       g.beginPath(); g.moveTo(cx - 24, my + 2); g.quadraticCurveTo(cx + 6, my + 6, cx + 32, my - 10); g.stroke();
     } else if (mood === 'shocked' || mood === 'panic') {
-      g.strokeStyle = INK; g.lineWidth = 9; g.lineCap = 'round';
-      g.beginPath(); g.arc(cx, my + 20, 24, 1.18 * Math.PI, 1.82 * Math.PI); g.stroke();
+      g.fillStyle = '#7f1d1d'; g.strokeStyle = INK; g.lineWidth = 8;
+      g.beginPath(); g.ellipse(cx, my + 8, 13, 18, 0, 0, Math.PI * 2); g.fill(); g.stroke();
     } else {
       g.strokeStyle = INK; g.lineWidth = 9; g.lineCap = 'round';
       g.beginPath(); g.moveTo(cx - 26, my); g.quadraticCurveTo(cx, my + 4, cx + 26, my); g.stroke();
@@ -656,8 +656,8 @@ function makeFaceTexture(mood, mouthOpen, blink, accessory, lookDir, skinTone, m
     g.beginPath(); g.ellipse(cx, my + 25, 21, 10, 0, 0, Math.PI * 2); g.fill();
   }
 
-  // Sweat drops when sweating / embarrassed / worried / panic
-  if (mood === 'sweating' || mood === 'embarrassed' || mood === 'worried') {
+  // Sweat drops when sweating / embarrassed / worried / shocked
+  if (mood === 'sweating' || mood === 'embarrassed' || mood === 'worried' || mood === 'shocked') {
     g.fillStyle = '#38bdf8'; g.strokeStyle = INK; g.lineWidth = 6;
     [cx + 98, cx - 102].slice(0, mood === 'sweating' ? 2 : 1).forEach((sx, si) => {
       const sy = cy - 78 + si * 28;
@@ -3356,7 +3356,7 @@ function computeCameraPose(cam, opts) {
     pos = [pCurve[0] + jx, pCurve[1] + jy + trainClackY, pCurve[2]];
     look = [focusX * 0.45, 2.12, -0.4];
   } else if (cam === 'close_up' || cam === 'reaction_cut') {
-    fov = 34; pos = [focusX * 0.85 + driftX * 0.45, 2.38 + trainClackY + breatheY, 6.0 - smoothT * 0.55]; look = [focusX * 0.85, 2.08, 0];
+    fov = 33; pos = [focusX * 0.85 + driftX * 0.50, 2.34 + trainClackY + breatheY, 5.6 - smoothT * 0.65]; look = [focusX * 0.85, 2.08, 0];
   } else if (cam === 'over_shoulder' && cast.length > 1) {
     const fg = speakerIdx === 0 ? coords[1] : coords[0], bg = coords[speakerIdx];
     fov = 37;
@@ -3384,8 +3384,8 @@ function computeCameraPose(cam, opts) {
     fov = 46; pos = [Math.sin(localSec * 0.9) * 0.65, 2.5 + trainClackY + breatheY, forceWide ? 9.6 : (8.8 - smoothT * 0.55)]; look = [0, 2.1, -3.5];
   } else {
     const punch = easeOutBack(Math.min(1.0, localSec / 0.24));
-    const baseZ = cast.length >= 3 ? 8.3 : 7.4;
-    pos = [driftX * 0.85, 2.25 + trainClackY + breatheY, baseZ - smoothT * 0.34 - (punch - 1.0) * 0.18];
+    const baseZ = cast.length >= 3 ? 7.6 : 6.7;
+    pos = [driftX * 1.1, 2.24 + trainClackY + breatheY, baseZ - smoothT * 0.55 - (punch - 1.0) * 0.18];
   }
   if (globalFx === 'shake' && globalFxAge != null && globalFxAge < 0.55) {
     const gd = Math.exp(-globalFxAge * 6.5);
@@ -3420,6 +3420,20 @@ function populateStageGroup(group, settingName, themeName, paletteName, weather,
     else if (it.type === 'wave') it.mesh.position.y = -0.4 + Math.sin(globalSec * 3) * 0.18;
   });
   group.add(world);
+
+  // Subtle floating dust/spark motes for cinematic 3D depth (zero frozen air)
+  const dustCol = (paletteName === 'noir_night' || paletteName === 'ocean_breeze') ? 0x93c5fd : 0xfef08a;
+  const dustMat = new THREE.MeshBasicMaterial({ color: dustCol, transparent: true, opacity: 0.42 });
+  const dustGeo = new THREE.SphereGeometry(0.032, 5, 5);
+  for (let di = 0; di < 18; di++) {
+    const mote = new THREE.Mesh(dustGeo, dustMat);
+    const seed = di * 1.73;
+    const mx = Math.sin(seed * 3.1 + globalSec * 0.35) * 4.5;
+    const my = 0.6 + ((di * 0.43 + globalSec * (0.28 + (di % 3) * 0.08)) % 4.2);
+    const mz = -4.0 + (di % 6) * 1.15;
+    mote.position.set(mx, my, mz);
+    group.add(mote);
+  }
 
   const crowdCount = Math.max(0, Math.min(6, beat.bg_crowd != null ? beat.bg_crowd : 2));
   if (resolvedSetting !== 'space_cosmos' && crowdCount > 0) {

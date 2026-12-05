@@ -759,7 +759,7 @@ def _language_directive(language: str) -> str:
     if lang == "hinglish":
         return (
             "LANGUAGE RULE (CRITICAL HINGLISH FORMAT): This channel uses NATURAL HINGLISH (Hindi + English mix in Latin/Roman script) for ALL text viewers read, plus authentic spoken Hindi for voice:\n"
-            "- Write ALL `title_candidates`, `description`, `hook_summary`, `loop_bridge`, `headline`, and EVERY beat's `caption` strictly in natural everyday ROMAN HINGLISH (Hindi + casual English words written in Latin letters, e.g. 'Is shehar mein roz paiso ki baarish hoti hai!', 'Phone automatically reconnect ho gaya!'). NEVER write pure formal English sentences and NEVER put Devanagari in titles/captions!\n"
+            "- Write ALL `title_candidates`, `description`, `hook_summary`, `loop_bridge`, `headline`, `subtext`, and EVERY beat's `caption` strictly in natural everyday ROMAN HINGLISH (Hindi + casual English words written in Latin letters, e.g. 'Is shehar mein log roz paison ki baarish mein bheegte hain!', 'Phone automatically reconnect ho gaya!'). NEVER write pure English like 'FIRED ON THE SPOT' or 'LIAR PENALTY' and NEVER put Devanagari in titles/headlines/captions!\n"
             "- Write EVERY beat's spoken `narration` in ULTRA-NATURAL everyday spoken Indian Hindi (Devanagari script + casual English words like ऑफिस, बॉस, कॉफ़ी, फ़ोन written naturally in Hindi) so the voice actor speaks 100% authentic natural Hinglish/Hindi!\n"
             "- Keep JSON keys and enum fields (`setting`, `camera`, `mood`, `action`, `prop`, `shot_type`, `scene_palette`) in exact English enum values.\n"
         )
@@ -1147,6 +1147,14 @@ def _sanitize_storyboard_payload(
             beat["sfx"] = SFXType.POP.value
 
         valid_auras = {"", "fire", "electric", "psychic", "shadow", "ice", "gold", "shield"}
+        story_ctx_low = f"{payload.get('topic', '')} {narr} {beat.get('caption', '')}".lower()
+        allows_aura = bool(
+            re.search(
+                r"\b(superpower\w*|power\w*|aura|magic\w*|fire|flame\w*|electric\w*|volt\w*|lightning|psychic|telekinesis|shadow|ice|freeze|shield|glow\w*|energy)\b"
+                r"|सुपरपावर|पावर|शक्ति|जादू|बिजली|आग|चमक|शील्ड|बर्फ",
+                story_ctx_low,
+            )
+        )
         sanitized_cast = []
         for ch in beat.get("cast") or []:
             if not isinstance(ch, dict):
@@ -1157,11 +1165,20 @@ def _sanitize_storyboard_payload(
             shirt = ch.get("shirt_style", "casual")
             acc = ch.get("accessory", "none")
             build = str(ch.get("body_build") or "average").strip().lower()
-            aura = str(ch.get("power_aura") or "").strip().lower()
-            badge = str(ch.get("badge_text") or "").strip()[:24]
+            ch_name = str(ch.get("name") or "Character")[:32]
+            raw_aura = str(ch.get("power_aura") or "").strip().lower()
+            aura = raw_aura if (allows_aura and raw_aura in valid_auras) else ""
+            raw_badge = str(ch.get("badge_text") or "").strip()[:24]
+            # Never render character names as floating overhead boxes; allow genuine stat/unit/rank badges only
+            is_stat_badge = bool(
+                raw_badge
+                and raw_badge.lower() != ch_name.strip().lower()
+                and re.search(r"(\d|%|lvl|lv\.?|cm|mm|inch|ft|volt|hp|xp|kg|rank|tier|₹|\$)", raw_badge.lower())
+            )
+            badge = raw_badge if is_stat_badge else ""
             sanitized_cast.append(
                 {
-                    "name": str(ch.get("name") or "Character")[:32],
+                    "name": ch_name,
                     "hat": hat if hat in valid_hats else "none",
                     "hair_style": hair if hair in valid_hair else "short",
                     "skin_tone": skin if skin in valid_skin else "warm",
@@ -1170,7 +1187,7 @@ def _sanitize_storyboard_payload(
                     "accessory": acc if acc in valid_acc else "none",
                     "body_build": build if build in valid_builds else "average",
                     "scale": _safe_float(ch.get("scale"), 1.0, 0.2, 2.2),
-                    "power_aura": aura if aura in valid_auras else "",
+                    "power_aura": aura,
                     "float_y": _safe_float(ch.get("float_y"), 0.0, 0.0, 2.5),
                     "badge_text": badge,
                 }
@@ -1608,7 +1625,7 @@ def generate_grounded_script(
                 critic_system = (
                     f"You are a ruthless Viral Shorts Script Doctor & Logic Editor for genre [{resolved_genre.upper()}]. "
                     "Inspect this draft end-to-end and rewrite weak parts so ANY scrolling viewer stops in <2 seconds and says 'Wait—what?!':\n"
-                    "1. FIX WEAK HOOK (Beat 1): If Beat 1 reads like a bland 4-7 word summary or repeats the title, rewrite Beat 1 (8-15 words) to drop viewers directly into conflict, danger, or an outrageous confrontation!\n"
+                    "1. FIX WEAK HOOK (Beat 1): If Beat 1 reads like a bland summary or repeats the title, rewrite Beat 1 (8-15 words) to drop viewers directly into conflict, danger, or an outrageous confrontation! CRITICAL FOR ALT_WORLD: if genre is ALT_WORLD, Beat 1 MUST keep starting with 'इस शहर में लोग...' (Hindi/Hinglish spoken narration), 'Is shehar mein log...' (Hinglish caption), or 'In this town, people...' (English)!\n"
                     "2. FIX ALL PLOT HOLES & ILLOGIC: Verify every object, clue, and character reaction makes 100% real sense (no Bluetooth speakers streaming video, no absurd unexplained leaps). Cut boring filler lines like 'he walked into the room peacefully and made an excuse'—replace with real action or snappy dialogue!\n"
                     "3. FIX NATURAL HINGLISH/HINDI: Make dialogue authentic (real boss/friend/neighbor tone, never 'भाई?' from an angry boss!), punchy, and emotionally expressive with mix of narrator + character `speak_mode: 'dialogue'`.\n"
                     "4. NAIL THE ENDING TWIST & LOOP: Ensure the final beat delivers a genuinely clever, satisfying twist connected directly to Beat 1.\n"
