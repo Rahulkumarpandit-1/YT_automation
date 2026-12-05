@@ -1339,20 +1339,23 @@ function solveArmTargets(action, opts, gt, isWalking, stepRate, isRight) {
   } else if (action === 'panic') {
     upZ = 0.38; upX = -0.72; elbZ = 1.15; elbX = -0.95;
   } else if (action === 'recoil') {
-    upZ = 0.34; upX = -0.62; elbZ = 0.24; elbX = -0.72;
+    const recPulse = Math.sin(gt * 5.2) * 0.08;
+    upZ = 0.34 + recPulse; upX = -0.68 - recPulse; elbZ = 0.28 + recPulse; elbX = -0.78;
   } else if (action === 'land_heavy') {
     upZ = 0.85; upX = -0.35; elbZ = 0.25; elbX = -0.45;
   } else if (heldProp && heldProp !== 'none') {
-    upZ = 0.38; upX = -0.62; elbZ = 0.48; elbX = -0.60;
+    const propBob = Math.sin(gt * 4.2) * 0.09;
+    upZ = 0.42 + propBob * 0.5; upX = -0.66 - propBob; elbZ = 0.50; elbX = -0.64 + propBob;
   } else if (opts.isSpeaking && speechWave > 0.10) {
     // Expressive single-hand storytelling emphasis strictly tied to speech envelope (zero windmill dancing!)
-    const swing = Math.sin(gt * 2.1) * 0.10 * speechWave;
-    upZ = 0.26 + swing; upX = -0.22 - speechWave * 0.14; elbZ = 0.42 + speechWave * 0.18; elbX = -0.56 - swing;
+    const swing = Math.sin(gt * 3.4) * 0.15 * Math.max(0.4, speechWave);
+    upZ = 0.28 + swing; upX = -0.26 - speechWave * 0.16; elbZ = 0.46 + speechWave * 0.20; elbX = -0.58 - swing;
   } else if (isWalking) {
-    upX = -Math.sin(gt * stepRate) * 0.34; elbX = -0.22;
+    upX = -Math.sin(gt * stepRate) * 0.40; elbX = -0.24;
   } else if (opts.mood === 'worried' || opts.mood === 'sweating' || opts.mood === 'shocked' || opts.mood === 'panic') {
-    // Tense guarded posture instead of stiff arms glued to sides during narrator beats
-    upZ = 0.20; upX = -0.32; elbZ = 0.48; elbX = -0.68;
+    // Living tense posture with rhythmic breathing/hand tension instead of stiff mannequin arms
+    const tense = Math.sin(gt * 4.8) * 0.08;
+    upZ = 0.22 + tense; upX = -0.36; elbZ = 0.52 - tense; elbX = -0.72;
   }
   return { upZ, upX, elbZ, elbX };
 }
@@ -3333,10 +3336,11 @@ function sampleSplineCam(pts, t) {
 
 function computeCameraPose(cam, opts) {
   const { focusX, driftX, trainClackY, normT, localSec, globalSec, cast, coords, speakerIdx, staging, forceWide, camAge, globalFx, globalFxAge } = opts;
-  const smoothT = normT * normT * (3 - 2 * normT);
-  const breatheY = Math.sin(globalSec * 1.85) * 0.032;
+  const fastNorm = Math.max(normT, Math.min(1.0, localSec / 2.4));
+  const smoothT = fastNorm * fastNorm * (3 - 2 * fastNorm);
+  const breatheY = Math.sin(globalSec * 2.6) * 0.045;
   let fov = 40;
-  let rotZ = Math.sin(globalSec * 1.1) * 0.008;
+  let rotZ = Math.sin(globalSec * 1.45) * 0.011;
   let pos = [driftX * 0.85, 2.25 + trainClackY + breatheY, (cast.length >= 3 ? 8.3 : 7.4) - smoothT * 0.36];
   let look = [focusX * 0.25, 2.05, -0.5];
 

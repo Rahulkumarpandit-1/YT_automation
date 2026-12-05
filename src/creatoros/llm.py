@@ -1321,6 +1321,51 @@ def _sanitize_storyboard_payload(
             used_media.add(mid)
         beat["media_asset_id"] = mid
 
+    # Auto-split overly long (>= 15 words) creative cartoon beats into fast ~2.5s visual cuts
+    if is_creative and visual_style == "cartoon":
+        raw_beats = list(payload.get("beats") or [])
+        if 3 <= len(raw_beats) <= 8:
+            alt_cams = ["close_up", "over_shoulder", "dramatic_zoom", "dutch_tilt", "reaction_cut"]
+            split_beats: list[dict[str, Any]] = []
+            for bi, b in enumerate(raw_beats):
+                n_words = str(b.get("narration") or "").split()
+                min_split_w = 19 if bi == 0 else 15
+                if len(n_words) >= min_split_w and len(split_beats) + (len(raw_beats) - bi) < 12:
+                    mid_i = len(n_words) // 2
+                    # Prefer splitting near natural comma/conjunction within ±3 words of midpoint
+                    best_i = mid_i
+                    for off in range(0, 4):
+                        for cand_i in (mid_i + off, mid_i - off):
+                            if 5 <= cand_i <= len(n_words) - 5:
+                                prev_w = n_words[cand_i - 1]
+                                cur_w = n_words[cand_i].lower()
+                                if prev_w.endswith((",", "—", ";", "!", "?")) or cur_w in ("aur", "par", "toh", "and", "but", "then", "और", "पर", "तो"):
+                                    best_i = cand_i
+                                    break
+                        else:
+                            continue
+                        break
+                    b1 = dict(b)
+                    b2 = dict(b)
+                    b1["narration"] = " ".join(n_words[:best_i]).strip()
+                    b2["narration"] = " ".join(n_words[best_i:]).strip()
+                    c_words = str(b.get("caption") or "").split()
+                    if len(c_words) >= 6:
+                        c_mid = max(2, min(len(c_words) - 2, round(len(c_words) * (best_i / len(n_words)))))
+                        b1["caption"] = " ".join(c_words[:c_mid]).strip()
+                        b2["caption"] = " ".join(c_words[c_mid:]).strip()
+                    b2["scene_type"] = SceneType.TIMELINE_CARD.value if b.get("scene_type") == SceneType.HOOK_CARD.value else b.get("scene_type", SceneType.TIMELINE_CARD.value)
+                    cur_cam = str(b.get("camera") or "two_shot")
+                    b2["camera"] = next((c for c in alt_cams if c != cur_cam), "close_up")
+                    b2["transition"] = "whip_left" if bi % 2 == 0 else "cut"
+                    b2["cues"] = []
+                    split_beats.extend([b1, b2])
+                else:
+                    split_beats.append(b)
+            for idx_b, sb in enumerate(split_beats, start=1):
+                sb["beat_id"] = f"beat_{idx_b}"
+            payload["beats"] = split_beats
+
 
 def generate_grounded_script(
     dossier: ResearchDossier,
