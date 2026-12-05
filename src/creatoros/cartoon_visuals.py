@@ -1091,10 +1091,11 @@ function buildCharacter(spec, opts) {
   const reactT = Math.min(lt, opts.cueAge != null ? opts.cueAge : 9.0);
   const reactPulse = reactT < 0.26 ? Math.sin((reactT / 0.26) * Math.PI) * 0.085 : 0;
   const speakBounce = (opts.isSpeaking && mouth > 0.35) ? mouth * 0.025 : 0;
+  const worldScale = Math.max(0.2, Math.min(2.2, Number(spec.scale) || 1.0));
   root.scale.set(
-    scalePop * (1.0 - reactPulse * 0.45),
-    scalePop * (1.0 + reactPulse + speakBounce),
-    scalePop * (1.0 - reactPulse * 0.45)
+    worldScale * scalePop * (1.0 - reactPulse * 0.45),
+    worldScale * scalePop * (1.0 + reactPulse + speakBounce),
+    worldScale * scalePop * (1.0 - reactPulse * 0.45)
   );
 
   // Two-Segment Jointed Legs (Hip -> Thigh -> Knee -> Shin -> Grounded Stylized Shoe)
@@ -1437,6 +1438,75 @@ function solveArmTargets(action, opts, gt, isWalking, stepRate, isRight) {
 
   upperPivot.add(headPivot);
   root.add(upperPivot);
+
+  // Procedural Superpower / Sci-Fi Aura (`power_aura`: fire|electric|psychic|shadow|ice|gold|shield)
+  const auraType = String(spec.power_aura || '').trim().toLowerCase();
+  const AURA_PALETTES = {
+    fire: [0xf97316, 0xfef08a],
+    electric: [0x38bdf8, 0xfef08a],
+    psychic: [0xc084fc, 0xf0abfc],
+    shadow: [0x6366f1, 0x312e81],
+    ice: [0x22d3ee, 0xe0f2fe],
+    gold: [0xf59e0b, 0xfef08a],
+    shield: [0x10b981, 0x6ee7b7],
+  };
+  if (auraType && AURA_PALETTES[auraType]) {
+    const [aMain, aGlow] = AURA_PALETTES[auraType];
+    const auraGroup = new THREE.Group();
+    const ringMat = new THREE.MeshBasicMaterial({ color: aMain, transparent: true, opacity: 0.78 });
+    const ring1 = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.045, 8, 32), ringMat);
+    ring1.position.set(0, 1.05, 0);
+    ring1.rotation.set(Math.PI * 0.44, gt * 2.4, Math.sin(gt * 1.9) * 0.25);
+    auraGroup.add(ring1);
+    const ring2 = new THREE.Mesh(new THREE.TorusGeometry(0.78, 0.036, 8, 28), new THREE.MeshBasicMaterial({ color: aGlow, transparent: true, opacity: 0.85 }));
+    ring2.position.set(0, 1.12, 0);
+    ring2.rotation.set(-Math.PI * 0.36, -gt * 3.1, Math.cos(gt * 2.2) * 0.28);
+    auraGroup.add(ring2);
+    for (let si = 0; si < 4; si++) {
+      const ang = gt * 3.6 + (si * Math.PI) / 2;
+      const orb = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.11 + Math.sin(gt * 7 + si) * 0.025),
+        toonMat(aGlow, { emissive: aMain, emissiveIntensity: 1.15 })
+      );
+      orb.position.set(Math.cos(ang) * 0.92, 0.75 + Math.sin(gt * 5 + si * 1.7) * 0.45, Math.sin(ang) * 0.85);
+      orb.rotation.y = gt * 5.0;
+      auraGroup.add(orb);
+    }
+    if (auraType === 'shield') {
+      const dome = new THREE.Mesh(
+        new THREE.SphereGeometry(1.22, 18, 14),
+        new THREE.MeshBasicMaterial({ color: aMain, transparent: true, opacity: 0.16, wireframe: true })
+      );
+      dome.position.set(0, 1.15, 0);
+      auraGroup.add(dome);
+    }
+    root.add(auraGroup);
+  }
+
+  // Overhead dynamic badge / stat / rule tag (`badge_text`, e.g. 'LVL 1', '3 CM', '0 VOLT')
+  const badgeStr = String(spec.badge_text || '').trim().slice(0, 22);
+  if (badgeStr) {
+    const bTex = makeCanvasTex('badge_' + badgeStr, 320, 96, (g, w, h) => {
+      g.clearRect(0, 0, w, h);
+      g.fillStyle = 'rgba(15, 23, 42, 0.92)';
+      g.beginPath();
+      g.roundRect(10, 10, w - 20, h - 20, 24);
+      g.fill();
+      g.lineWidth = 6;
+      g.strokeStyle = '#38bdf8';
+      g.stroke();
+      g.fillStyle = '#f8fafc';
+      g.font = 'bold 40px Inter, Arial, sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(badgeStr, w / 2, h / 2 + 2, w - 48);
+    });
+    const badgeSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: bTex, transparent: true }));
+    badgeSprite.scale.set(1.75, 0.52, 1);
+    badgeSprite.position.set(0, 2.92, 0.12);
+    root.add(badgeSprite);
+  }
+
   return { root, disposableTextures: [] };
 }
 
@@ -3451,7 +3521,9 @@ function inferStoryObjectsFromBeat(beat) {
       lt: localSec,
     });
     toDispose.push(...actor.disposableTextures);
-    actor.root.position.set(coords[idx][0] + moveX + lungeX, 0, coords[idx][1]);
+    const floatY = Math.max(0, Math.min(2.5, Number(ch.float_y) || 0));
+    const hoverOffset = floatY > 0 ? floatY + Math.sin(globalSec * 3.2 + idx * 1.3) * 0.12 : 0;
+    actor.root.position.set(coords[idx][0] + moveX + lungeX, hoverOffset, coords[idx][1]);
     group.add(actor.root);
     const contactShadow = new THREE.Mesh(
       new THREE.CircleGeometry(0.46, 16),

@@ -1156,6 +1156,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     min_delay_hours=sched_cfg.schedule_delay_hours,
                     gap_hours=sched_cfg.publish_gap_hours,
                     requested_iso=None if pub_at in (None, "", "auto") else pub_at,
+                    preferred_time_utc=getattr(sched_cfg, "preferred_publish_time_utc", ""),
                 )
                 pub_at = slot_dt.replace(microsecond=0).isoformat().replace("+00:00", "Z")
             rec = YouTubePublisher(cfg).upload_job(
@@ -1177,12 +1178,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             min_delay_hours=sched_cfg.schedule_delay_hours,
             gap_hours=sched_cfg.publish_gap_hours,
             requested_iso=requested_iso,
+            preferred_time_utc=getattr(sched_cfg, "preferred_publish_time_utc", ""),
             occupied=occ,
         )
         return {
             "next_publish_at": slot_dt.replace(microsecond=0).isoformat().replace("+00:00", "Z"),
             "slot_reason": reason,
             "gap_hours": sched_cfg.publish_gap_hours,
+            "preferred_publish_time_utc": getattr(sched_cfg, "preferred_publish_time_utc", ""),
             "occupied_count": len(occ),
         }
 
@@ -1200,6 +1203,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 min_delay_hours=sched_cfg.schedule_delay_hours,
                 gap_hours=sched_cfg.publish_gap_hours,
                 requested_iso=it.desired_publish_at,
+                preferred_time_utc=getattr(sched_cfg, "preferred_publish_time_utc", ""),
                 occupied=sim_occ,
             )
             sim_occ.append(slot_dt)
@@ -1729,6 +1733,7 @@ STUDIO_HTML = """<!DOCTYPE html>
           <option value="twist_story">Shocking Plot Twist</option>
           <option value="mystery">Mystery &amp; Suspense</option>
           <option value="whatif">What-If / Imagined World</option>
+          <option value="alt_world">In This World (Tiny / Superpower / Weird Rules)</option>
           <option value="true_story">Wild True Story (Wikipedia Facts)</option>
           <option value="custom">My Own Script / Custom Direction Only</option>
         </select>
@@ -1865,6 +1870,7 @@ STUDIO_HTML = """<!DOCTYPE html>
                 <option value="auto">Smart Auto Match</option>
                 <option value="comedy_skit">Funny / Comedy Skit</option>
                 <option value="whatif">What-If Scenario</option>
+                <option value="alt_world">In This World (Tiny / Superpower / Weird Rules)</option>
                 <option value="horror">Horror / Scary 3 AM</option>
                 <option value="mystery">Mystery / Suspense</option>
                 <option value="twist_story">Plot Twist Story</option>
@@ -2031,12 +2037,21 @@ STUDIO_HTML = """<!DOCTYPE html>
             </div>
           </div>
 
+          <div style="display:grid;grid-template-columns:1fr auto;gap:8px;align-items:end;margin-bottom:8px;">
+            <div>
+              <label>Target YouTube Upload Time (Your Local Time &bull; optional)</label>
+              <input id="auto-upload-time" type="time" style="margin-bottom:0;" title="Leave blank to schedule automatically after First Delay, or pick your preferred evening/morning publish clock time" oninput="updateLocalRunTimeHint()" />
+            </div>
+            <button type="button" class="btn secondary" style="padding:8px 12px;font-size:11.5px;" onclick="document.getElementById('auto-upload-time').value='';updateLocalRunTimeHint();">Use Auto Delay</button>
+          </div>
+
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
             <div>
               <label>Story Genre</label>
               <select id="auto-story-mode">
                 <option value="auto">Auto / Viral Story</option>
                 <option value="whatif">What-If Scenario</option>
+                <option value="alt_world">In This World (Tiny / Superpower / Weird Rules)</option>
                 <option value="comedy_skit">Comedy Skit</option>
                 <option value="twist_story">Mind-Blowing Twist</option>
                 <option value="horror">Horror / 3 AM</option>
@@ -3281,20 +3296,38 @@ function onIntervalHoursInput() {
   updateLocalRunTimeHint();
 }
 
+function utcHhmmToLocal(utcStr) {
+  const m = /^(\\d{1,2}):(\\d{2})$/.exec((utcStr || '').trim());
+  if (!m) return '';
+  const d = new Date();
+  d.setUTCHours(parseInt(m[1], 10), parseInt(m[2], 10), 0, 0);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function localHhmmToUtc(localStr) {
+  const m = /^(\\d{1,2}):(\\d{2})$/.exec((localStr || '').trim());
+  if (!m) return '';
+  const d = new Date();
+  d.setHours(parseInt(m[1], 10), parseInt(m[2], 10), 0, 0);
+  return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+}
+
 function updateLocalRunTimeHint() {
   const mode = document.getElementById('auto-cadence-mode')?.value || 'daily';
   const iv = parseInt(document.getElementById('auto-interval-hours')?.value || '24', 10);
   const gap = parseInt(document.getElementById('auto-gap-hours')?.value || '6', 10);
+  const upLocal = (document.getElementById('auto-upload-time')?.value || '').trim();
+  const upNote = upLocal ? ` \u2022 Target publish @ ${upLocal} local` : '';
   const el = document.getElementById('auto-local-hint');
   if (mode === 'interval') {
-    if (el) el.textContent = `Repeats automatically every ${iv}h \u2022 Enforces minimum ${gap}h spacing between uploads`;
+    if (el) el.textContent = `Repeats automatically every ${iv}h \u2022 Min ${gap}h spacing${upNote}`;
     return;
   }
   const h = parseInt(document.getElementById('auto-hour')?.value || '6', 10);
   const m = parseInt(document.getElementById('auto-minute')?.value || '0', 10);
   const d = new Date();
   d.setUTCHours(isNaN(h) ? 6 : h, isNaN(m) ? 0 : m, 0, 0);
-  if (el) el.textContent = `Runs daily at ${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')} UTC (~${d.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})} local) \u2022 Min ${gap}h upload gap`;
+  if (el) el.textContent = `Runs daily at ${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')} UTC (~${d.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})} local) \u2022 Min ${gap}h gap${upNote}`;
 }
 
 async function saveClientSecret() {
@@ -3609,6 +3642,7 @@ async function loadPublishAndAutomation() {
       const cadenceBadge = c.cadence_mode === 'interval'
         ? `Every ${c.cycle_interval_hours || 24}h`
         : `${hh}:${mm} UTC (${localLabel} local)`;
+      const upBadge = c.preferred_publish_time_utc ? ` &bull; Publish @ ${utcHhmmToLocal(c.preferred_publish_time_utc)} local` : '';
       return `
         <div class="beat-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 11px;${activeBorder}">
           <div style="min-width:0;">
@@ -3617,7 +3651,7 @@ async function loadPublishAndAutomation() {
               <span class="pill ${c.enabled ? 'QA_PASSED' : 'paused'}">${c.enabled ? 'ACTIVE' : 'PAUSED'}</span>
             </div>
             <div style="font-size:11px;color:var(--muted);margin-top:2px;">
-              ${cadenceBadge} &bull; ${c.publish_gap_hours || 6}h upload gap &bull; ${c.videos_per_run || 1}x &bull; ${esc(c.upload_mode || 'private')} &bull; Gate &ge;${c.min_publish_score ?? 76}/100${c.last_run_date ? ` &bull; Last: ${esc(c.last_run_date)}` : ''}
+              ${cadenceBadge} &bull; ${c.publish_gap_hours || 6}h upload gap${upBadge} &bull; ${c.videos_per_run || 1}x &bull; ${esc(c.upload_mode || 'private')} &bull; Gate &ge;${c.min_publish_score ?? 76}/100${c.last_run_date ? ` &bull; Last: ${esc(c.last_run_date)}` : ''}
             </div>
           </div>
           <div style="display:flex;gap:5px;flex-shrink:0;flex-wrap:wrap;">
@@ -3677,22 +3711,30 @@ function renderSmartPublishQueue(a) {
   }
   if (qEl) {
     qEl.innerHTML = queue.length
-      ? queue.map((q, idx) => `
-          <div class="beat-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 11px;">
-            <div style="min-width:0;">
+      ? queue.map((q, idx) => {
+          const dt = new Date(q.projected_publish_at);
+          const localVal = isNaN(dt.getTime()) ? '' : `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,'0')}-${String(dt.getDate()).padStart(2,'0')}T${String(dt.getHours()).padStart(2,'0')}:${String(dt.getMinutes()).padStart(2,'0')}`;
+          return `
+          <div class="beat-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 11px;flex-wrap:wrap;">
+            <div style="min-width:0;flex:1 1 240px;">
               <strong style="font-size:12.5px;">#${idx + 1} ${esc(q.title || q.job_id)}</strong>
               <div style="font-size:11px;color:var(--blue);margin-top:2px;">
                 Smart Slot: ${new Date(q.projected_publish_at).toLocaleString()} &bull; ${esc(q.slot_reason || '')}
+              </div>
+              <div style="display:flex;gap:4px;align-items:center;margin-top:5px;flex-wrap:wrap;">
+                <input id="qtime-${esc(q.job_id)}" type="datetime-local" value="${esc(localVal)}" style="width:auto;font-size:11px;padding:3px 6px;margin:0;" />
+                <button type="button" class="btn secondary" style="padding:3px 8px;font-size:11px;" onclick="applyPublishQueueTime('${esc(q.job_id)}')">Save Upload Time</button>
+                <button type="button" class="btn secondary" style="padding:3px 7px;font-size:11px;" onclick="queueJobForAutopilot('${esc(q.job_id)}', null)">Auto</button>
               </div>
             </div>
             <div style="display:flex;gap:4px;flex-shrink:0;flex-wrap:wrap;">
               <button type="button" class="btn secondary" style="padding:3px 7px;font-size:11px;" onclick="movePublishQueue('${esc(q.job_id)}','up')">&#9650;</button>
               <button type="button" class="btn secondary" style="padding:3px 7px;font-size:11px;" onclick="movePublishQueue('${esc(q.job_id)}','down')">&#9660;</button>
-              <button type="button" class="btn secondary" style="padding:3px 8px;font-size:11px;" onclick="pinPublishQueueTime('${esc(q.job_id)}')">Set Time</button>
               <button type="button" class="btn primary" style="padding:3px 8px;font-size:11px;" onclick="uploadJobWithMode('${esc(q.job_id)}','smart_slot')">Schedule Now</button>
               <button type="button" class="danger-sm" onclick="removeFromPublishQueue('${esc(q.job_id)}')">&#10005;</button>
             </div>
-          </div>`).join('')
+          </div>`;
+        }).join('')
       : '<p style="color:var(--muted);font-size:12px;">No videos explicitly queued yet — click "+ Add to Auto Schedule" on any ready video below or from Video Studio.</p>';
   }
   if (rEl) {
@@ -3736,17 +3778,21 @@ async function clearPublishQueue() {
   loadPublishAndAutomation();
 }
 
-async function pinPublishQueueTime(jobId) {
-  const hint = new Date(Date.now() + 3 * 3600 * 1000).toISOString().split('.')[0] + 'Z';
-  const raw = window.prompt('Enter publish time (e.g. 2026-12-04 18:30 local, or ISO UTC, blank = Auto Smart Slot):', '');
-  if (raw === null) return;
-  let iso = null;
-  if (raw.trim()) {
-    const d = new Date(raw.trim());
-    if (isNaN(d.getTime())) { showToast('Invalid date format.'); return; }
-    iso = d.toISOString().split('.')[0] + 'Z';
+async function applyPublishQueueTime(jobId) {
+  const inp = document.getElementById(`qtime-${jobId}`);
+  const raw = (inp?.value || '').trim();
+  if (!raw) {
+    await queueJobForAutopilot(jobId, null);
+    return;
   }
+  const d = new Date(raw);
+  if (isNaN(d.getTime())) { showToast('Invalid date/time selected.'); return; }
+  const iso = d.toISOString().split('.')[0] + 'Z';
   await queueJobForAutopilot(jobId, iso);
+}
+
+async function pinPublishQueueTime(jobId) {
+  await applyPublishQueueTime(jobId);
 }
 
 function populateCycleForm(s, autoData) {
@@ -3765,6 +3811,8 @@ function populateCycleForm(s, autoData) {
   document.getElementById('auto-delay-hours').value = String(s.schedule_delay_hours || 2);
   const gapEl = document.getElementById('auto-gap-hours');
   if (gapEl) gapEl.value = String(s.publish_gap_hours || 6);
+  const upTimeEl = document.getElementById('auto-upload-time');
+  if (upTimeEl) upTimeEl.value = utcHhmmToLocal(s.preferred_publish_time_utc || '');
   document.getElementById('auto-story-mode').value = String(s.story_mode || 'auto');
   document.getElementById('auto-voice').value = String(s.voice || 'Puck');
   document.getElementById('auto-lang').value = String(s.language || 'hinglish');
@@ -3932,6 +3980,7 @@ async function saveAutomation(asNew=false) {
     auto_upload_private: upload_mode !== 'none',
     schedule_delay_hours: parseInt(document.getElementById('auto-delay-hours').value || '2', 10),
     publish_gap_hours: parseInt(document.getElementById('auto-gap-hours')?.value || '6', 10),
+    preferred_publish_time_utc: localHhmmToUtc(document.getElementById('auto-upload-time')?.value || ''),
     story_mode: document.getElementById('auto-story-mode').value || 'auto',
     voice: document.getElementById('auto-voice').value || 'Puck',
     language: document.getElementById('auto-lang').value || 'hinglish',

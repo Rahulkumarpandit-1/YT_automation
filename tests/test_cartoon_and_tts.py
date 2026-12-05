@@ -1326,6 +1326,83 @@ def test_popular_hindi_voices_preserve_deep_pitch_and_studio_bass_mastering(tmp_
     assert float(np.sqrt(np.mean(out_samples ** 2))) > 0.10
 
 
+def test_alt_world_genre_traits_sanitize_and_render_3d_cleanly() -> None:
+    import json
+    from playwright.sync_api import sync_playwright
+    from creatoros.llm import classify_story_mode
+    from creatoros.models import StoryMode
+
+    assert StoryMode.ALT_WORLD.value == "alt_world"
+    assert classify_story_mode("In this world tiny humans have electric powers", "auto") == "alt_world"
+
+    payload = {
+        "topic": "In this world tiny humans rent sneaker boxes next to superpower giants",
+        "title_candidates": ["Tiny Humans vs Giant Shoes"],
+        "description": "Alt world story",
+        "beats": [
+            {
+                "beat_id": "aw1",
+                "narration": "A five centimeter renter climbed a sneaker lace while an electric guardian hovered overhead!",
+                "scene_type": "hook_card",
+                "setting": "city_avenue",
+                "shot_type": "character_scene",
+                "camera": "two_shot",
+                "action": "walk",
+                "mood": "shocked",
+                "cast": [
+                    {
+                        "name": "Milo",
+                        "outfit_color": "#2563eb",
+                        "scale": 0.35,
+                        "power_aura": "",
+                        "float_y": 0.0,
+                        "badge_text": "5 CM",
+                    },
+                    {
+                        "name": "Volt",
+                        "outfit_color": "#0ea5e9",
+                        "scale": 1.35,
+                        "power_aura": "electric",
+                        "float_y": 0.75,
+                        "badge_text": "VOLT 99",
+                    },
+                    {
+                        "name": "Shielder",
+                        "outfit_color": "#10b981",
+                        "scale": 5.0,  # clamped to 2.2
+                        "power_aura": "shield",
+                        "float_y": -1.0,  # clamped to 0.0
+                        "badge_text": "AEGIS",
+                    },
+                ],
+            }
+        ],
+    }
+    _sanitize_storyboard_payload(payload, valid_facts=set(), valid_media=[], visual_style="cartoon", is_creative=True)
+    b0 = payload["beats"][0]
+    assert b0["cast"][0]["scale"] == 0.35
+    assert b0["cast"][0]["badge_text"] == "5 CM"
+    assert b0["cast"][1]["power_aura"] == "electric"
+    assert b0["cast"][1]["float_y"] == 0.75
+    assert b0["cast"][2]["scale"] == 2.2
+    assert b0["cast"][2]["float_y"] == 0.0
+    assert b0["cast"][2]["power_aura"] == "shield"
+
+    errors: list[str] = []
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True)
+        pg = b.new_page(viewport={"width": 1080, "height": 1920})
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.set_content(CARTOON_STAGE_HTML, wait_until="load")
+        b64 = pg.evaluate(
+            f"(() => {{ window.renderFrame({json.dumps(b0)}, 0.55, 3.0, 0.75, 1.4); return window.captureFrameB64(); }})()"
+        )
+        assert len(base64.b64decode(b64)) > 15_000
+        b.close()
+    assert errors == []
+
+
+
 
 
 

@@ -494,12 +494,15 @@ def is_whatif_topic(topic: str) -> bool:
     return t.startswith(prefixes) or any(k in t for k in keywords)
 
 
-_CREATIVE_STORY_MODES = {"whatif", "twist_story", "comedy_skit", "horror", "mystery", "movie_series", "custom"}
+_CREATIVE_STORY_MODES = {"whatif", "alt_world", "twist_story", "comedy_skit", "horror", "mystery", "movie_series", "custom"}
 
 _HORROR_MODE_PAT = re.compile(r"\b(horror|ghost|haunt|scary|coffin|creepy|stalker|shadow|cursed|demon|nightmare|whisper|3\s*am|3:14\s*am)\b")
 _COMEDY_MODE_PAT = re.compile(r"\b(comedy|funny|skit|intern|coffee\s+machine|awkward|prank|meme|npc|boss|fired|vendor|chai|vibecod)\b")
 _MOVIE_MODE_PAT = re.compile(r"\b(snowpiercer|severance|parasite|squid\s+game|inception|interstellar|movie|series|episode|tail\s+section)\b")
 _MYSTERY_MODE_PAT = re.compile(r"\b(mystery|detective|vanish|disappear|secret\s+door|clue|missing|locked\s+room|elevator)\b")
+_ALT_WORLD_MODE_PAT = re.compile(
+    r"\b(in\s+this\s+world|tiny\s+humans?|miniature|shrunk|giant\s+world|superpower\w*|floating\s+number|above\s+their\s+heads?|level\s+\d+|anti[- ]?gravity|bizarre\s+rule)\b"
+)
 
 
 def classify_story_mode(topic: str, requested_mode: str = "auto", *, has_custom_script: bool = False) -> str:
@@ -508,6 +511,8 @@ def classify_story_mode(topic: str, requested_mode: str = "auto", *, has_custom_
     if req != "auto" and req in (_CREATIVE_STORY_MODES | {"true_story"}):
         return req
     low = (topic or "").strip().lower()
+    if _ALT_WORLD_MODE_PAT.search(low):
+        return "alt_world"
     if is_whatif_topic(topic):
         return "whatif"
     if _MOVIE_MODE_PAT.search(low):
@@ -529,6 +534,17 @@ _STORY_STYLE_GUIDES = {
         "Beats 2-3: Protagonist or people test the rule with escalating stakes & clever bluffing. "
         "Beats 4-6: Cause-and-effect chaos where the lie/rule backfires publicly in front of everyone. "
         "Final Beat: Sharp ironic reversal (e.g. the boss lies too and exposes himself!) looping cleanly back to Beat 1."
+    ),
+    "alt_world": (
+        "GENRE: 'In This World' Alternate-Reality Visual Story (invent a fresh, wild world rule dynamically—NEVER reuse tired cliches!). "
+        "Make the world's physical/visual rule IMMEDIATELY obvious in frame 1 (e.g., miniature humans next to giant everyday props, wild superpowers with glowing auras, floating stats/curses over heads, gravity glitches, etc.). "
+        "Beat 1 (8-15 words): Plunge straight INTO someone living under that bizarre world's rule in high-stakes action or trouble! "
+        "Use `cast` procedural traits whenever the world involves size/powers/hovering/overhead stats: "
+        "`scale` (0.25-2.0, e.g. 0.32 for miniature people vs normal 1.0/1.8 objects/giants), "
+        "`power_aura` (''|fire|electric|psychic|shadow|ice|gold|shield), "
+        "`float_y` (0.0-1.6 to hover/levitate mid-air), and `badge_text` (short 1-10 char overhead tag like 'LVL 1', '3 CM', '0 VOLT' ONLY if the story explicitly features overhead tags/meters!). "
+        "Use `custom_props` with contrasting scales (`sx/sy/sz`) so the bizarre world looks unmistakable in 3D. "
+        "Beats 2-6: Show clever consequences & escalation of living inside this alternate world—ending on a visual shock/reversal looping back to Beat 1."
     ),
     "twist_story": (
         "GENRE: Airtight Plot-Twist Micro-Story (ZERO plot holes!). "
@@ -1129,6 +1145,7 @@ def _sanitize_storyboard_payload(
         if beat.get("sfx") not in valid_sfx:
             beat["sfx"] = SFXType.POP.value
 
+        valid_auras = {"", "fire", "electric", "psychic", "shadow", "ice", "gold", "shield"}
         sanitized_cast = []
         for ch in beat.get("cast") or []:
             if not isinstance(ch, dict):
@@ -1139,6 +1156,8 @@ def _sanitize_storyboard_payload(
             shirt = ch.get("shirt_style", "casual")
             acc = ch.get("accessory", "none")
             build = str(ch.get("body_build") or "average").strip().lower()
+            aura = str(ch.get("power_aura") or "").strip().lower()
+            badge = str(ch.get("badge_text") or "").strip()[:24]
             sanitized_cast.append(
                 {
                     "name": str(ch.get("name") or "Character")[:32],
@@ -1149,6 +1168,10 @@ def _sanitize_storyboard_payload(
                     "shirt_style": shirt if shirt in valid_shirts else "casual",
                     "accessory": acc if acc in valid_acc else "none",
                     "body_build": build if build in valid_builds else "average",
+                    "scale": _safe_float(ch.get("scale"), 1.0, 0.2, 2.2),
+                    "power_aura": aura if aura in valid_auras else "",
+                    "float_y": _safe_float(ch.get("float_y"), 0.0, 0.0, 2.5),
+                    "badge_text": badge,
                 }
             )
         beat["cast"] = sanitized_cast
@@ -1358,7 +1381,7 @@ def generate_grounded_script(
             "- NEVER use boring abstract text cards — use `shot_type: 'character_scene'` showing LIVE physical interaction + custom props, OR use `cutaway_document` / `cutaway_tag` ONLY when reading a handwritten note/recipe!\n"
             "- Populate BOTH `story_objects` (e.g. `television`, `doorbell_camera`, `lottery_ticket`, `projector`, `delivery_bag`, `smartphone`, `fountain`, `desk`, `sofa`, `stage`, `newspaper`, `vault_door`) AND rich labeled `custom_props` (`shape`: box|cylinder|sphere|cone|torus|arch|screen|plant|tree|vehicle|sign_board|shelf_rack|liquid_pour|paint_roller_wall|stopwatch_dial|swatch_card|floor_crack|bucket_bowl|table_counter|cell_bars, `label`: crisp readable label like 'P-618' or 'PAINT SHOP', `color` hex, `x/y/z`, `sx/sy/sz`, `motion`: static|spin|bob|pour|drip|glide|sway|pulse|paint_stroke|tick|grow) so the exact props described in that beat appear and animate on screen!\n"
             "- Match `prop` (`none|paint_roller|stopwatch|swatch_card|paint_can|spear|shield|sword|candle|crown|camera|laptop|phone|flashlight|key|book|knife|plate|box|bottle|flower|coffee|microphone|money_bag|cash_stack|blueprint|document|trophy|wrench|magnifying_glass|megaphone|briefcase`) whenever a character holds something!\n"
-            "- Give characters distinct silhouettes & costumes (`body_build`: slim|average|heavy|muscular, `hat`: none|cap|top_hat|bowler|beret|hard_hat|captain|detective|crown, `shirt_style`: hoodie|casual|suit|vest|lab_coat|overalls|uniform|tank_top|apron, `hair_style`: short|spiky|parted|curly|bun|hoodie|bald, `skin_tone`: warm|tan|fair|deep).\n"
+            "- Give characters distinct silhouettes & costumes (`body_build`: slim|average|heavy|muscular, `hat`: none|cap|top_hat|bowler|beret|hard_hat|captain|detective|crown, `shirt_style`: hoodie|casual|suit|vest|lab_coat|overalls|uniform|tank_top|apron, `hair_style`: short|spiky|parted|curly|bun|hoodie|bald, `skin_tone`: warm|tan|fair|deep). Optionally for alternate/fantasy worlds set `scale` (0.2-2.2, default 1.0), `power_aura` (''|fire|electric|psychic|shadow|ice|gold|shield), `float_y` (0.0-2.5), and `badge_text` (overhead tag <=16 chars).\n"
             "- Use expressive choreographed `action` (`paint_wall|pour|hold_card|drag|land_heavy|talk|walk|run|dance|raise_weapon|thrust|block|sweat|lean_in|peek|drop|nod|shiver|sneak|film|water_plant|type|recoil|whisper|shush|point|celebrate|panic|facepalm|stamp`) & `camera` (`top_down|prop_zoom|establishing_crane|crane_pullback|desk_closeup|impact_shake|over_shoulder|two_shot|close_up|dramatic_zoom|reaction_cut|dutch_tilt|orbit_pan|tracking_shot|handheld_shake|low_angle|wide_shot`)!\n"
             "- ACTION FIDELITY RULE (CRITICAL): Match `action` strictly to what happens in that beat's `narration`—use calm grounded poses (`talk|nod|lean_in|point|hold_card|type|film|whisper`) unless the line literally says someone is dancing (`dance`), cheering (`celebrate`), screaming (`panic`), running (`run`), or shivering (`shiver`)!\n"
             "- WORD-ANCHORED ACTION SYNC (`cues` — CRITICAL SO ACTIONS HAPPEN EXACTLY WHEN SPOKEN!):\n"
@@ -1411,8 +1434,8 @@ def generate_grounded_script(
             '      "prop": "phone",\n'
             '      "active_speaker": 0,\n'
             '      "cast": [\n'
-            '        {"name": "Hero", "hat": "none", "hair_style": "curly", "skin_tone": "warm", "outfit_color": "#2563eb", "shirt_style": "hoodie", "accessory": "glasses"},\n'
-            '        {"name": "Neighbor", "hat": "none", "hair_style": "spiky", "skin_tone": "tan", "outfit_color": "#0f172a", "shirt_style": "casual", "accessory": "none"}\n'
+            '        {"name": "Hero", "hat": "none", "hair_style": "curly", "skin_tone": "warm", "outfit_color": "#2563eb", "shirt_style": "hoodie", "accessory": "glasses", "scale": 1.0, "power_aura": "", "float_y": 0.0, "badge_text": ""},\n'
+            '        {"name": "Neighbor", "hat": "none", "hair_style": "spiky", "skin_tone": "tan", "outfit_color": "#0f172a", "shirt_style": "casual", "accessory": "none", "scale": 1.0, "power_aura": "", "float_y": 0.0, "badge_text": ""}\n'
             "      ]\n"
             "    }\n"
             "  ]\n"
@@ -1644,6 +1667,10 @@ _FALLBACK_TOPICS_BY_MODE = {
         "What if your bank balance decided which floor of a skyscraper you lived on",
         "What if you could sell your embarrassing memories for cash",
     ],
+    "alt_world": [
+        "In this world humans are 5 centimeters tall and rent rooms inside discarded sneaker boxes",
+        "Everyone is born with one random superpower except one boy whose power only charges toaster batteries",
+    ],
     "comedy_skit": [
         "A junior developer accidentally deletes production and blames the office coffee machine",
         "A strict boss installs an AI lie detector in the meeting room on April Fools Day",
@@ -1696,6 +1723,10 @@ _FALLBACK_TOPICS_BY_MODE_HI = {
         "क्या हो अगर हर किसी के घर के पीछे असली पैसों का पेड़ उग आए",
         "क्या हो अगर आपके बैंक बैलेंस से तय हो कि आप बिल्डिंग के किस फ्लोर पर रहेंगे",
         "क्या हो अगर दुनिया की हर मीठी कैंडी किसी और की पुरानी यादें दिखा दे",
+    ],
+    "alt_world": [
+        "इस दुनिया में हर इंसान सिर्फ 3 इंच का है और माचिस की डिब्बी में किराए पर रहता है",
+        "इस दुनिया में हर किसी के पास सुपरपावर है सिवाय एक लड़के के जिसकी पावर सिर्फ वाई-फ़ाई ऑन करती है",
     ],
     "comedy_skit": [
         "बॉस ने अप्रैल फूल पर मीटिंग रूम में सच बोलने वाली AI मशीन लगा दी",
@@ -1752,6 +1783,10 @@ def suggest_original_topics(
         else:
             mode_desc = {
                 "whatif": "imaginative 'What If...' thought experiments",
+                "alt_world": (
+                    "vivid 'In This World...' alternate-reality concepts—invent COMPLETELY ORIGINAL rules every time "
+                    "(micro/giant human sizes, absurd superpowers, weird gravity/time laws, bizarre social rules, monster roommates, etc.—NEVER repeat the same concept!)"
+                ),
                 "twist_story": "shocking plot-twist micro-stories (not 'What If')",
                 "comedy_skit": "hilarious relatable comedy/banter skits (workplace, friend, coding mishap, awkward misunderstandings)",
                 "horror": "chilling short horror stories (late-night dread, cursed objects, creepy twists)",
@@ -1759,7 +1794,7 @@ def suggest_original_topics(
                 "movie_series": "gripping story breakdowns or hidden twists of famous movies/series (e.g. Snowpiercer, Severance, Parasite, Dark, Inception, Squid Game)",
             }.get(
                 story_mode,
-                "a fresh DIVERSE MIX across Funny Comedy Skits, Horror Stories, Movie/Series Breakdowns, Plot Twists, Mysteries, and occasional 'What If' scenarios (never repeat similar themes!)",
+                "a fresh DIVERSE MIX across 'In This World' Alternate Realities (tiny humans, superpowers, weird laws), Funny Comedy Skits, Horror Stories, Movie/Series Breakdowns, Plot Twists, Mysteries, and 'What If' scenarios (never repeat similar themes!)",
             )
             sys_msg = (
                 f"You are an inventive YouTube Shorts showrunner. Invent fresh, fun, SUPER EASY-TO-UNDERSTAND story premises: {mode_desc}. "

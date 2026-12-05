@@ -1040,6 +1040,98 @@ def test_interval_cycle_20h_effective_gap_and_concurrent_slot_reservation(monkey
     assert len(ran2) == 1
 
 
+def test_preferred_publish_time_utc_and_queue_reschedule(tmp_path: Path, monkeypatch) -> None:
+    from datetime import datetime, timedelta, timezone
+    from creatoros.scheduler import compute_smart_publish_slot, reserve_smart_publish_slot
+
+    settings = Settings(db_path=tmp_path / "pref_time.db", cache_dir=tmp_path / ".c", output_dir=tmp_path / "out")
+    app = create_app(settings)
+    client = TestClient(app)
+
+    # 1. Save preferred_publish_time_utc on an automation cycle via REST API
+    res = client.post(
+        "/api/automation/cycles",
+        json={
+            "cycle_id": "cyc-daily-clock",
+            "name": "Evening Prime Slot",
+            "enabled": True,
+            "cadence_mode": "daily",
+            "run_hour_utc": 10,
+            "run_minute_utc": 0,
+            "preferred_publish_time_utc": "14:30",
+            "min_publish_delay_hours": 2,
+            "publish_gap_hours": 6,
+            "story_mode": "alt_world",
+            "language": "hinglish",
+        },
+    )
+    assert res.status_code == 200
+    saved_cycle = res.json()["cycle"]
+    assert saved_cycle["preferred_publish_time_utc"] == "14:30"
+    assert saved_cycle["story_mode"] == "alt_world"
+
+    # 2. Smart slot honors preferred clock time 14:30 UTC (after min delay, avoiding collisions by >= gap_hours)
+    base_now = datetime(2026, 12, 5, 9, 0, 0, tzinfo=timezone.utc)
+    slot1, _ = compute_smart_publish_slot(
+        settings,
+        min_delay_hours=2,
+        gap_hours=6,
+        preferred_time_utc="14:30",
+        now=base_now,
+    )
+    assert slot1 == datetime(2026, 12, 5, 14, 30, 0, tzinfo=timezone.utc)
+
+    res_s1, _ = reserve_smart_publish_slot(
+        settings,
+        min_delay_hours=2,
+        gap_hours=6,
+        preferred_time_utc="14:30",
+        now=base_now,
+    )
+    res_s2, _ = reserve_smart_publish_slot(
+        settings,
+        min_delay_hours=2,
+        gap_hours=6,
+        preferred_time_utc="14:30",
+        now=base_now,
+    )
+    assert res_s1 == datetime(2026, 12, 5, 14, 30, 0, tzinfo=timezone.utc)
+    # With 6h batch gap, 2nd slot spaces cleanly by +6h while preserving minute offset
+    assert res_s2 == datetime(2026, 12, 5, 20, 30, 0, tzinfo=timezone.utc)
+
+    # With daily-scale gap (>= 14h), collision bumps cleanly to exact preferred clock next day
+    slot_next_day, _ = compute_smart_publish_slot(
+        settings,
+        min_delay_hours=2,
+        gap_hours=20,
+        preferred_time_utc="14:30",
+        occupied=[res_s1],
+        now=base_now,
+    )
+    assert slot_next_day == datetime(2026, 12, 6, 14, 30, 0, tzinfo=timezone.utc)
+
+    # 3. Inline Smart Publish Queue reschedule via /api/jobs/{job_id}/queue-schedule
+    job_dir = settings.output_dir / "q-time-1"
+    job_dir.mkdir(parents=True, exist_ok=True)
+    (job_dir / "final_video.mp4").write_bytes(b"mp4")
+    jstore = JobStore(settings.db_path)
+    jstore.create_job("q-time-1", "Tiny Humans", job_dir, AspectRatio.SHORTS)
+    jstore.update_status("q-time-1", JobStatus.QA_PASSED, output_video_path=str(job_dir / "final_video.mp4"))
+
+    custom_iso = "2026-12-08T16:45:00Z"
+    q_res = client.post(
+        "/api/jobs/q-time-1/queue-schedule",
+        json={"privacy_status": "scheduled", "desired_publish_at": custom_iso},
+    )
+    assert q_res.status_code == 200
+    q_items = q_res.json()["queue"]
+    assert any(
+        item["job_id"] == "q-time-1" and item["projected_publish_at"].startswith("2026-12-08T16:45")
+        for item in q_items
+    )
+
+
+
 
 
 

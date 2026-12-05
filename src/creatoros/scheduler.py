@@ -6,6 +6,7 @@ from collections.abc import Callable
 import hashlib
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import threading
@@ -99,12 +100,23 @@ def _get_reserved_slots(cfg: Settings, now_ts: float | None = None) -> list[date
     return [dt for dt, _ in live]
 
 
+def _parse_hhmm(raw: str | None) -> tuple[int, int] | None:
+    m = re.match(r"^\s*(\d{1,2}):(\d{2})\s*$", str(raw or ""))
+    if not m:
+        return None
+    hh, mm = int(m.group(1)), int(m.group(2))
+    if 0 <= hh <= 23 and 0 <= mm <= 59:
+        return hh, mm
+    return None
+
+
 def reserve_smart_publish_slot(
     settings: Settings | None = None,
     *,
     min_delay_hours: int = 2,
     gap_hours: int = 6,
     requested_iso: str | None = None,
+    preferred_time_utc: str | None = None,
     now: datetime | None = None,
 ) -> tuple[datetime, str]:
     """Thread-safe atomic smart publish slot reservation preventing concurrent upload collisions."""
@@ -117,6 +129,7 @@ def reserve_smart_publish_slot(
             min_delay_hours=min_delay_hours,
             gap_hours=gap_hours,
             requested_iso=requested_iso,
+            preferred_time_utc=preferred_time_utc,
             occupied=occ,
             now=now,
         )
@@ -164,6 +177,7 @@ def compute_smart_publish_slot(
     min_delay_hours: int = 2,
     gap_hours: int = 6,
     requested_iso: str | None = None,
+    preferred_time_utc: str | None = None,
     occupied: list[datetime] | None = None,
     now: datetime | None = None,
 ) -> tuple[datetime, str]:
@@ -183,7 +197,29 @@ def compute_smart_publish_slot(
         )
         return pinned.replace(microsecond=0), reason
 
-    cand = (now_utc + timedelta(hours=max(1, int(min_delay_hours or 2)))).replace(microsecond=0)
+    base_earliest = (now_utc + timedelta(hours=max(1, int(min_delay_hours or 2)))).replace(microsecond=0)
+    pref_hm = _parse_hhmm(preferred_time_utc)
+    if pref_hm is not None:
+        hh, mm = pref_hm
+        cand = base_earliest.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        if cand < base_earliest:
+            cand = cand + timedelta(days=1)
+        step = timedelta(days=1) if gap >= timedelta(hours=14) else gap
+        shifted = False
+        for _ in range(45):
+            if any(abs((cand - o).total_seconds()) < gap.total_seconds() for o in occ_list):
+                cand = (cand + step).replace(microsecond=0)
+                shifted = True
+            else:
+                break
+        reason = (
+            f"Upload time {hh:02d}:{mm:02d} UTC (spaced {gap_hours}h+ from prior uploads)"
+            if shifted
+            else f"Preferred upload time {hh:02d}:{mm:02d} UTC"
+        )
+        return cand, reason
+
+    cand = base_earliest
     shifted_from: datetime | None = None
     for o in occ_list:
         if abs((cand - o).total_seconds()) < gap.total_seconds():
@@ -217,6 +253,7 @@ class DailyAutomationRunner:
         batch_index: int,
         gap_hours: int = 6,
         desired_publish_at: str | None = None,
+        preferred_time_utc: str | None = None,
         batch_occupied: list[datetime] | None = None,
     ) -> str | None:
         if mode == "none":
@@ -232,6 +269,7 @@ class DailyAutomationRunner:
                     min_delay_hours=max(1, schedule_delay_hours),
                     gap_hours=gap_hours,
                     requested_iso=desired_publish_at,
+                    preferred_time_utc=preferred_time_utc,
                 )
             else:
                 slot_dt, _ = compute_smart_publish_slot(
@@ -239,6 +277,7 @@ class DailyAutomationRunner:
                     min_delay_hours=max(1, schedule_delay_hours),
                     gap_hours=gap_hours,
                     requested_iso=desired_publish_at,
+                    preferred_time_utc=preferred_time_utc,
                     occupied=batch_occupied,
                 )
             publish_iso = slot_dt.replace(microsecond=0).isoformat().replace("+00:00", "Z")
@@ -465,6 +504,7 @@ class DailyAutomationRunner:
                                 batch_index=u_idx,
                                 gap_hours=gap_hours,
                                 desired_publish_at=q_item.desired_publish_at if q_item else None,
+                                preferred_time_utc=getattr(cfg, "preferred_publish_time_utc", ""),
                                 batch_occupied=batch_occupied,
                             )
                             if tag:

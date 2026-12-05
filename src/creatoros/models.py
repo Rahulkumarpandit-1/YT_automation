@@ -22,6 +22,7 @@ class VisualStyle(StrEnum):
 class StoryMode(StrEnum):
     AUTO = "auto"
     WHATIF = "whatif"
+    ALT_WORLD = "alt_world"
     TWIST_STORY = "twist_story"
     COMEDY_SKIT = "comedy_skit"
     HORROR = "horror"
@@ -126,6 +127,10 @@ class CharacterSpec(BaseModel):
     shirt_style: Literal["suit", "vest", "stripes", "lab_coat", "overalls", "hoodie", "casual", "uniform", "tank_top", "apron"] = "casual"
     accessory: Literal["none", "mustache", "glasses", "monocle", "beard"] = "none"
     body_build: Literal["slim", "average", "heavy", "muscular"] = "average"
+    scale: float = Field(default=1.0, ge=0.2, le=2.2)
+    power_aura: str = Field(default="", max_length=24)
+    float_y: float = Field(default=0.0, ge=0.0, le=2.5)
+    badge_text: str = Field(default="", max_length=24)
 
 
 class MediaCandidate(BaseModel):
@@ -425,6 +430,7 @@ class SchedulerSettings(BaseModel):
     upload_mode: Literal["none", "private", "unlisted", "public", "scheduled"] = "private"
     schedule_delay_hours: int = Field(default=2, ge=1, le=168)
     publish_gap_hours: int = Field(default=6, ge=1, le=72)
+    preferred_publish_time_utc: str = Field(default="", max_length=8)
     videos_per_run: int = Field(default=1, ge=1, le=5)
     aspect_ratio: AspectRatio = AspectRatio.SHORTS
     visual_style: VisualStyle = VisualStyle.CARTOON
