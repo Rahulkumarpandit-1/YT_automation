@@ -758,9 +758,9 @@ def _language_directive(language: str) -> str:
         )
     if lang == "hinglish":
         return (
-            "LANGUAGE RULE (CRITICAL HINGLISH FORMAT): This channel uses ENGLISH for reading + natural SPOKEN HINDI for voice:\n"
-            "- Write ALL `title_candidates`, `description`, `hook_summary`, `loop_bridge`, `hashtags`, `headline`, and EVERY beat's `caption` strictly in crisp, viral ENGLISH (Latin letters ONLY — NEVER Devanagari in titles, descriptions, or captions!).\n"
-            "- Write EVERY beat's spoken `narration` in ULTRA-NATURAL everyday spoken Indian Hindi (Devanagari script + casual spoken words like ऑफिस, बॉस, कॉफ़ी, फ़ोन written naturally in Hindi) so the voice actor speaks 100% authentic natural Hindi!\n"
+            "LANGUAGE RULE (CRITICAL HINGLISH FORMAT): This channel uses NATURAL HINGLISH (Hindi + English mix in Latin/Roman script) for ALL text viewers read, plus authentic spoken Hindi for voice:\n"
+            "- Write ALL `title_candidates`, `description`, `hook_summary`, `loop_bridge`, `headline`, and EVERY beat's `caption` strictly in natural everyday ROMAN HINGLISH (Hindi + casual English words written in Latin letters, e.g. 'Is shehar mein roz paiso ki baarish hoti hai!', 'Phone automatically reconnect ho gaya!'). NEVER write pure formal English sentences and NEVER put Devanagari in titles/captions!\n"
+            "- Write EVERY beat's spoken `narration` in ULTRA-NATURAL everyday spoken Indian Hindi (Devanagari script + casual English words like ऑफिस, बॉस, कॉफ़ी, फ़ोन written naturally in Hindi) so the voice actor speaks 100% authentic natural Hinglish/Hindi!\n"
             "- Keep JSON keys and enum fields (`setting`, `camera`, `mood`, `action`, `prop`, `shot_type`, `scene_palette`) in exact English enum values.\n"
         )
     return "LANGUAGE RULE: Write narration, titles, and captions in crisp, conversational everyday English.\n"
@@ -1767,7 +1767,11 @@ def suggest_original_topics(
     lang_note = (
         "Write the premise titles STRICTLY in natural everyday Devanagari Hindi script (हिंदी, e.g. 'बॉस ने मीटिंग रूम में सच बोलने वाली AI मशीन लगा दी')."
         if language == "hi"
-        else "Write crisp, scroll-stopping viral ENGLISH story premises (Latin script ONLY — NEVER Devanagari Hindi titles!)."
+        else (
+            "Write crisp, scroll-stopping viral ROMAN HINGLISH story premises (Hindi + casual English in Latin letters ONLY, e.g. 'Is shehar mein roz aasman se asli note baraste hain' — NEVER pure English and NEVER Devanagari!)."
+            if language == "hinglish"
+            else "Write crisp, scroll-stopping viral ENGLISH story premises (Latin script ONLY — NEVER Devanagari Hindi titles!)."
+        )
     )
     try:
         if story_mode == "true_story":
@@ -1808,7 +1812,7 @@ def suggest_original_topics(
             )
             usr_msg = (
                 f"STYLE/NICHE: {niche}\n"
-                f"OUTPUT TITLE LANGUAGE: {'Devanagari Hindi (हिंदी)' if language == 'hi' else 'Standard English ONLY (pure crisp English words, zero Hindi/Devanagari)'}\n"
+                f"OUTPUT TITLE LANGUAGE: {'Devanagari Hindi (हिंदी)' if language == 'hi' else ('Roman Hinglish (Hindi + English in Latin letters ONLY)' if language == 'hinglish' else 'Standard English ONLY (pure crisp English words, zero Hindi/Devanagari)')}\n"
                 f"AVOID PAST TOPICS: {sorted(blocked)[:40]}\n"
                 f"Return strict JSON with {count} distinct gripping story premises:\n"
                 '{"topics": ["..."]}'

@@ -1485,7 +1485,7 @@ function solveArmTargets(action, opts, gt, isWalking, stepRate, isRight) {
 
   // Overhead dynamic badge / stat / rule tag (`badge_text`, e.g. 'LVL 1', '3 CM', '0 VOLT')
   const badgeStr = String(spec.badge_text || '').trim().slice(0, 22);
-  if (badgeStr) {
+  if (badgeStr && badgeStr.toLowerCase() !== 'none' && badgeStr.toLowerCase() !== 'null') {
     const bTex = makeCanvasTex('badge_' + badgeStr, 320, 96, (g, w, h) => {
       g.clearRect(0, 0, w, h);
       g.fillStyle = 'rgba(15, 23, 42, 0.92)';
@@ -1502,8 +1502,8 @@ function solveArmTargets(action, opts, gt, isWalking, stepRate, isRight) {
       g.fillText(badgeStr, w / 2, h / 2 + 2, w - 48);
     });
     const badgeSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: bTex, transparent: true }));
-    badgeSprite.scale.set(1.75, 0.52, 1);
-    badgeSprite.position.set(0, 2.92, 0.12);
+    badgeSprite.scale.set(1.45, 0.44, 1);
+    badgeSprite.position.set(0, 3.35, 0.35);
     root.add(badgeSprite);
   }
 
