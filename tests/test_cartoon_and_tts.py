@@ -1583,6 +1583,58 @@ def test_phase2_determinism_on_twos_springs_and_phoneme_lip_sync() -> None:
     assert errors == []
 
 
+def test_phase3_camera_cue_cadence_and_effects_render() -> None:
+    import json
+    from playwright.sync_api import sync_playwright
+    from creatoros.aligner import resolve_beat_cues
+    from creatoros.models import StoryboardBeat, WordTimestamp
+
+    # Beat > 2.2s with zero explicit cues gets automatic alternating camera cues <= 2.0s apart
+    long_beat = StoryboardBeat(
+        beat_id="p3_b1",
+        narration="Suddenly the vault door swung open and cash flew across the room",
+        camera="two_shot",
+        scene_type=SceneType.STAT_CALLOUT,
+        stat_value="₹500",
+        cues=[],
+    )
+    words = [
+        WordTimestamp(word=w, start=round(i * 0.42, 2), end=round((i + 1) * 0.42, 2))
+        for i, w in enumerate(long_beat.narration.split())
+    ]
+    resolved = resolve_beat_cues(long_beat, words, beat_start=0.0, beat_dur=5.0)
+    cam_cues = [c for c in resolved if c.camera]
+    assert len(cam_cues) >= 2
+    times = [0.0] + [c.t_offset_sec for c in cam_cues] + [5.0]
+    assert all((times[k + 1] - times[k]) <= 2.05 for k in range(len(times) - 1))
+    cams = [long_beat.camera] + [c.camera for c in cam_cues]
+    assert all(cams[k] != cams[k + 1] for k in range(len(cams) - 1))
+
+    # Render stat_callout counter + speed_lines + whip_left cleanly in Playwright
+    sc = {
+        "beat_id": "p3_b1",
+        "setting": "vault_bank",
+        "shot_type": "character_scene",
+        "scene_type": "stat_callout",
+        "stat_value": "₹500",
+        "camera": "dramatic_zoom",
+        "transition": "whip_left",
+        "cast": [{"name": "Hero", "outfit_color": "#2563eb"}],
+        "cues": [c.model_dump(mode="json") for c in resolved],
+    }
+    errors: list[str] = []
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True)
+        pg = b.new_page(viewport={"width": 1080, "height": 1920})
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.set_content(CARTOON_STAGE_HTML, wait_until="load")
+        b64 = pg.evaluate(f"(() => {{ window.renderFrame({json.dumps(sc)}, 0.40, 5.0, 0.50, 0.40); return window.captureFrameB64(); }})()")
+        assert len(base64.b64decode(b64)) > 12_000
+        b.close()
+    assert errors == []
+
+
+
 
 
 

@@ -3033,7 +3033,7 @@ function drawBadge(headline, subtext) {
 }
 
 function drawTransitionOverlay(transType, localSec) {
-  const dur = 0.20;
+  const dur = 0.14;
   if (!transType || transType === 'cut' || localSec >= dur) return;
   const t = Math.max(0, Math.min(1, localSec / dur));
   const ease = 1 - Math.pow(1 - t, 3);
@@ -3043,26 +3043,69 @@ function drawTransitionOverlay(transType, localSec) {
     const x = dir * ease * 1080;
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(x, 0, 1080, 1920);
-    // Speed lines
-    ctx.fillStyle = 'rgba(255,255,255,0.22)';
-    for (let i = 0; i < 8; i++) {
-      ctx.fillRect((x + dir * (120 * i)) % 1200, 180 + i * 210, 420, 14);
+    ctx.fillStyle = 'rgba(255,255,255,0.28)';
+    for (let i = 0; i < 10; i++) {
+      ctx.fillRect((x + dir * (110 * i)) % 1200, 140 + i * 175, 480, 14);
     }
   } else if (transType === 'iris_pop') {
-    const rad = ease * 1250;
+    const rad = ease * 1300;
     ctx.beginPath();
     ctx.rect(0, 0, 1080, 1920);
     ctx.arc(540, 960, Math.max(10, rad), 0, Math.PI * 2, true);
     ctx.fillStyle = '#090d16';
     ctx.fill('evenodd');
   } else if (transType === 'zoom_punch') {
-    ctx.fillStyle = `rgba(255,255,255,${(1 - ease) * 0.45})`;
-    ctx.fillRect(0, 0, 1080, 1920);
+    // Fast radial speed-line punch instead of white flash wash
+    ctx.strokeStyle = `rgba(255,255,255,${(1 - ease) * 0.42})`;
+    ctx.lineWidth = 6;
+    for (let i = 0; i < 14; i++) {
+      const ang = (i * Math.PI * 2) / 14;
+      ctx.beginPath();
+      ctx.moveTo(540 + Math.cos(ang) * 320, 960 + Math.sin(ang) * 420);
+      ctx.lineTo(540 + Math.cos(ang) * 980, 960 + Math.sin(ang) * 1200);
+      ctx.stroke();
+    }
   } else if (transType === 'fade_black') {
-    ctx.fillStyle = `rgba(8,12,20,${1 - ease})`;
-    ctx.fillRect(0, 0, 1080, 1920);
+    // Fast 4-frame smear wipe instead of slow black fade
+    const yWipe = ease * 1920;
+    ctx.fillStyle = 'rgba(8,12,20,0.88)';
+    ctx.fillRect(0, yWipe, 1080, 1920 - yWipe);
   }
   ctx.restore();
+}
+
+function drawCueEffectsOverlay(cam, globalFx, globalFxAge, beat, localSec) {
+  // Radial speed lines during dramatic zoom / speed_lines cue
+  if (cam === 'dramatic_zoom' || globalFx === 'speed_lines') {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+    ctx.lineWidth = 4;
+    for (let i = 0; i < 16; i++) {
+      const ang = (i * Math.PI * 2) / 16 + (localSec * 0.4);
+      ctx.beginPath();
+      ctx.moveTo(540 + Math.cos(ang) * 360, 960 + Math.sin(ang) * 520);
+      ctx.lineTo(540 + Math.cos(ang) * 980, 960 + Math.sin(ang) * 1220);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  // Animated number counter overlay for stat_callout beats
+  if (beat && beat.scene_type === 'stat_callout' && beat.stat_value) {
+    const m = String(beat.stat_value).match(/^([^\d]*)(\d+(?:\.\d+)?)(.*)$/);
+    if (m) {
+      const p = Math.min(1.0, localSec / 0.65);
+      const target = parseFloat(m[2]);
+      const curVal = Number.isInteger(target) ? Math.round(target * p) : (target * p).toFixed(1);
+      ctx.save();
+      ctx.font = '900 54px "Montserrat", "Nirmala UI", "Arial Black", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(15,23,42,0.84)';
+      ctx.beginPath(); ctx.roundRect(300, 190, 480, 82, 18); ctx.fill();
+      ctx.fillStyle = '#facc15';
+      ctx.fillText(`${m[1]}${curVal}${m[3]}`, 540, 248);
+      ctx.restore();
+    }
+  }
 }
 
 // ---------- Data-Driven Parametric 3D Prop Builder (Zero Hardcoding!) ----------
@@ -3445,12 +3488,15 @@ function sampleSplineCam(pts, t) {
 
 function computeCameraPose(cam, opts) {
   const { focusX, driftX, trainClackY, normT, localSec, globalSec, cast, coords, speakerIdx, staging, forceWide, camAge, globalFx, globalFxAge } = opts;
-  const fastNorm = Math.max(normT, Math.min(1.0, localSec / 2.4));
+  const fastNorm = Math.max(normT, Math.min(1.0, localSec / 2.2));
   const smoothT = fastNorm * fastNorm * (3 - 2 * fastNorm);
   const breatheY = Math.sin(globalSec * 2.6) * 0.045;
+  // Low-amplitude deterministic handheld micro-shake so no frame is ever frozen
+  const hhX = Math.sin(globalSec * 19.0) * 0.015;
+  const hhY = Math.cos(globalSec * 14.3) * 0.011;
   let fov = 40;
   let rotZ = Math.sin(globalSec * 1.45) * 0.011;
-  let pos = [driftX * 0.85, 2.25 + trainClackY + breatheY, (cast.length >= 3 ? 8.3 : 7.4) - smoothT * 0.36];
+  let pos = [driftX * 0.85 + hhX, 2.25 + trainClackY + breatheY + hhY, (cast.length >= 3 ? 8.3 : 7.4) - smoothT * 0.36];
   let look = [focusX * 0.25, 2.05, -0.5];
 
   if (staging === 'spy_balcony') {
@@ -3674,22 +3720,27 @@ function inferStoryObjectsFromBeat(beat) {
     group.add(contactShadow);
   });
 
-  if (cueState.globalFx === 'flash' && cueState.globalFxAge < 0.45) {
+  const isBeatZero = Boolean(beat.is_beat_zero || beat.beat_id === 'beat_1');
+  if (!isBeatZero && cueState.globalFx === 'flash' && cueState.globalFxAge < 0.067) {
     const flash = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.65 * (1.0 - cueState.globalFxAge * 1.4)),
+      new THREE.OctahedronGeometry(0.65 * (1.0 - cueState.globalFxAge * 8.0)),
       toonMat(0xfef08a, { emissive: 0xfacc15, emissiveIntensity: 1.0 })
     );
     flash.position.set(0, 1.55, 0.65); flash.rotation.y = globalSec * 12;
     group.add(flash);
   }
 
-  const isBeatZero = Boolean(beat.is_beat_zero || beat.beat_id === 'beat_1');
   let cam = forceWide ? 'wide_shot' : cueState.cam;
   let prevCam = forceWide ? 'wide_shot' : cueState.prevCam;
   if (isBeatZero && ['wide_shot', 'establishing_crane', 'crane_pullback', 'top_down'].includes(cam)) {
     cam = 'dramatic_zoom';
     prevCam = 'dramatic_zoom';
+  } else if (cam === 'wide_shot' && localSec >= 1.5) {
+    cam = 'close_up';
   }
+  beat._activeCam = cam;
+  beat._globalFx = cueState.globalFx;
+  beat._globalFxAge = cueState.globalFxAge;
   const focusIdx = cam === 'reaction_cut' && cast.length > 1 ? (speakerIdx === 0 ? 1 : 0) : speakerIdx;
   const focusX = cast.length > 1 ? coords[focusIdx][0] * 0.85 : 0;
   const driftX = Math.sin(localSec * 1.3) * 0.14;
@@ -3797,6 +3848,7 @@ window.renderFrame = function(beat, localSec, beatDur, mouthOpen, globalSec, fra
   // Keep Shorts frame clean like RicksClips3000 (no yellow HUD pill covering top of head)
 
   const effTrans = (beat.is_beat_zero || beat.beat_id === 'beat_1') ? 'cut' : (beat.transition || 'cut');
+  drawCueEffectsOverlay(beat._activeCam || beat.camera, beat._globalFx, beat._globalFxAge, beat, localSec);
   drawTransitionOverlay(effTrans, localSec);
 
   clearGroupEphemera(activeGroup);

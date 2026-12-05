@@ -1182,6 +1182,12 @@ def _sanitize_storyboard_payload(
             beat["scene_palette"] = "warm_day"
         if beat.get("transition") not in valid_trans or i == 0:
             beat["transition"] = "cut" if i == 0 else "whip_left"
+        # Never repeat the exact same camera on two consecutive beats
+        if i > 0:
+            prev_cam = str((payload.get("beats") or [])[i - 1].get("camera") or "")
+            if beat.get("camera") == prev_cam:
+                cam_alts = ["close_up", "over_shoulder", "dramatic_zoom", "reaction_cut", "dutch_tilt", "two_shot"]
+                beat["camera"] = next((c for c in cam_alts if c != prev_cam), "close_up")
         if i == 0:
             beat["shot_type"] = "character_scene"
             if beat.get("camera") == "wide_shot":
@@ -1523,9 +1529,9 @@ def generate_grounded_script(
             "- Use expressive choreographed `action` (`paint_wall|pour|hold_card|drag|land_heavy|talk|walk|run|dance|raise_weapon|thrust|block|sweat|lean_in|peek|drop|nod|shiver|sneak|film|water_plant|type|recoil|whisper|shush|point|celebrate|panic|facepalm|stamp`) & `camera` (`top_down|prop_zoom|establishing_crane|crane_pullback|desk_closeup|impact_shake|over_shoulder|two_shot|close_up|dramatic_zoom|reaction_cut|dutch_tilt|orbit_pan|tracking_shot|handheld_shake|low_angle|wide_shot`)!\n"
             "- ACTION FIDELITY RULE (CRITICAL): Match `action` strictly to what happens in that beat's `narration`—use calm grounded poses (`talk|nod|lean_in|point|hold_card|type|film|whisper`) unless the line literally says someone is dancing (`dance`), cheering (`celebrate`), screaming (`panic`), running (`run`), or shivering (`shiver`)!\n"
             "- WORD-ANCHORED ACTION SYNC (`cues` — CRITICAL SO ACTIONS HAPPEN EXACTLY WHEN SPOKEN!):\n"
-            "  Include 2 to 3 `cues` per beat tied to exact 1-3 word phrases inside `narration`! Each cue triggers right when the narrator speaks `trigger_phrase`:\n"
-            "  `{\"trigger_phrase\": \"sparkled\", \"actor\": 1, \"action\": \"block\", \"mood\": \"smug\", \"camera\": \"dramatic_zoom\", \"prop\": \"shield\", \"prop_fx\": \"sparkle\", \"sfx\": \"ding\"}`.\n"
-            "  Use `prop_fx` (`sparkle|flash|shake|web|nest|sweat|dust|glow`) for visual comedy/impact moments (e.g. `web`+`nest` when waiting a long time, `sweat` when nervous, `sparkle` on gleaming shields/gold, `flash`+`shake` on strikes)!\n"
+            "  Include 2 to 3 `cues` per beat every 1.5-2.0s tied to exact 1-3 word phrases inside `narration`, alternating `close_up`, `two_shot`, `over_shoulder`, `reaction_cut`, `dramatic_zoom` (NEVER repeat the same camera twice in a row!):\n"
+            "  `{\"trigger_phrase\": \"sparkled\", \"actor\": 1, \"action\": \"block\", \"mood\": \"smug|smirk|laughing|shocked\", \"camera\": \"dramatic_zoom\", \"prop\": \"shield\", \"prop_fx\": \"sparkle\", \"sfx\": \"ding\"}`.\n"
+            "  Use `prop_fx` (`sparkle|flash|shake|speed_lines|web|nest|sweat|dust|glow`) for visual comedy/impact moments!\n"
             "- Pick `weather` matching scenario: `snow` (blizzard/winter), `rain` (storm), `night_stars` (outdoor night), `embers` (danger/fire), `clouds` (daytime outdoor sky only — NEVER clouds inside rooms!), `clear`, or `none`.\n"
             "- Pick `staging`: `spy_balcony`, `bed_danger`, `desk_work`, `money_harvest`, `center_object`, `dialogue_pair`, or `hero_solo`.\n"
             "- ONLY choose a `setting` that matches the real story location (`medieval_bridge|blacksmith_shop|royal_tent|train_car|snowy_rails|apartment_room|city_avenue|cafe_street|village_square|office_desk|grand_hall|courtroom|workshop_lab|outback_plains|ocean_ship|vault_bank|space_cosmos`) — do NOT teleport characters to unrelated places!\n"
