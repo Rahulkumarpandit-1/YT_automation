@@ -427,14 +427,14 @@ function setSkyAndLight(paletteName, sunRig, ambRig, rimRig) {
   ambRig.intensity = p.ambInt;
   if (rimRig) {
     rimRig.color.set(paletteName === 'noir_night' || paletteName === 'tension_red' ? 0x60a5fa : (p.lowMid || p.sun));
-    rimRig.intensity = (paletteName === 'noir_night' || paletteName === 'tension_red') ? 1.05 : 0.78;
+    rimRig.intensity = (paletteName === 'noir_night' || paletteName === 'tension_red') ? 1.15 : 0.90;
   }
 }
 
-// Persistent 3-Point Stylized Rig (Warm Key + Cool Shadow Fill + Silhouette Rim Backlight)
-const ambLight = new THREE.HemisphereLight(0xe0f2fe, 0x1e293b, 0.72);
+// Persistent 3-Point Stylized Rig + Overhead Warm Spotlight Pool (RicksClips3000 Contrast)
+const ambLight = new THREE.HemisphereLight(0xdbeafe, 0x0f172a, 0.44);
 scene.add(ambLight);
-const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.42);
+const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.28);
 sunLight.position.set(14, 19, 12);
 sunLight.castShadow = true;
 sunLight.shadow.mapSize.set(1024, 1024);
@@ -445,9 +445,14 @@ sunLight.shadow.camera.right = 18;
 sunLight.shadow.camera.top = 18;
 sunLight.shadow.camera.bottom = -18;
 scene.add(sunLight);
-const rimLight = new THREE.DirectionalLight(0x60a5fa, 0.78);
+const rimLight = new THREE.DirectionalLight(0x60a5fa, 0.90);
 rimLight.position.set(-10, 12, -14);
 scene.add(rimLight);
+const stageSpot = new THREE.SpotLight(0xfff3c4, 1.95, 26, Math.PI * 0.28, 0.52, 1.2);
+stageSpot.position.set(0.5, 9.5, 3.8);
+stageSpot.target.position.set(0, 1.2, 0);
+scene.add(stageSpot);
+scene.add(stageSpot.target);
 
 // ---------- Expressive Hybrid 3D+2D Character Builder ----------
 const SKIN_PALETTES = {
@@ -1044,14 +1049,13 @@ function buildHairMesh(hairStyle, outfitColorInt) {
   const hairMat = toonMat(hairCol);
   if (hairStyle === 'bald') return g;
   if (hairStyle === 'spiky') {
-    for (let i = -2; i <= 2; i++) {
-      const sp = makeMesh(new THREE.ConeGeometry(0.14, 0.34, 6), hairMat, 1.05);
-      sp.position.set(i * 0.14, 0.28 - Math.abs(i) * 0.03, -0.02);
-      sp.rotation.z = -i * 0.22;
-      g.add(sp);
-    }
-    const cap = makeMesh(new THREE.SphereGeometry(0.605, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.48), hairMat, 1.03);
-    cap.rotation.x = -0.30; cap.position.y = -0.35; g.add(cap);
+    const cap = makeMesh(new THREE.SphereGeometry(0.585, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.46), hairMat, 1.05);
+    cap.rotation.x = -0.26; cap.position.y = -0.34; g.add(cap);
+    const quiff = makeMesh(new THREE.SphereGeometry(0.24, 14, 10), hairMat, 1.06);
+    quiff.scale.set(1.35, 0.72, 1.15);
+    quiff.position.set(0.06, 0.20, 0.16);
+    quiff.rotation.z = -0.18;
+    g.add(quiff);
   } else if (hairStyle === 'curly') {
     const backCap = makeMesh(new THREE.SphereGeometry(0.61, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.54), hairMat, 1.03);
     backCap.rotation.x = -0.40; backCap.position.y = -0.35; g.add(backCap);
@@ -1107,11 +1111,11 @@ function buildCharacter(spec, opts) {
   const stepRate = isRunning ? 8.2 : (isDancing ? 6.8 : 4.8);
   const stepBob = isWalking ? Math.abs(Math.sin(gt * stepRate)) * 0.045 : (isDancing ? Math.abs(Math.sin(gt * 6.8)) * 0.075 : 0);
   const pantsCol = (spec.shirt_style === 'suit' || spec.shirt_style === 'uniform' || spec.shirt_style === 'overalls' || spec.shirt_style === 'tux')
-    ? shadeHex(colorInt, 0.58)
-    : 0x1e293b;
-  const shoeCol = spec.shirt_style === 'suit' ? 0x11131a : 0x27272a;
+    ? shadeHex(colorInt, 0.35)
+    : 0x09090b;
+  const shoeCol = 0x0f172a;
 
-  [-0.17, 0.17].forEach((lx, idx) => {
+  [-0.14, 0.14].forEach((lx, idx) => {
     const phase = idx === 0 ? 0 : Math.PI;
     const stride = isWalking
       ? Math.sin(gt * stepRate + phase) * (isRunning ? 0.45 : 0.30)
@@ -1124,27 +1128,24 @@ function buildCharacter(spec, opts) {
     hip.position.set(lx + shiverX, 0.90 + crouchDrop + stepBob, 0);
     hip.rotation.x = stride;
     if (isDancing) hip.rotation.z = Math.sin(gt * 6.8) * 0.06;
-    const hipBall = makeMesh(new THREE.SphereGeometry(0.068, 12, 10), toonMat(pantsCol), 1.02);
+    const hipBall = makeMesh(new THREE.SphereGeometry(0.048, 10, 8), toonMat(pantsCol), 1.02);
     hip.add(hipBall);
-    const thigh = makeMesh(new THREE.CylinderGeometry(0.068, 0.058, 0.45, 12), toonMat(pantsCol), 1.03);
+    const thigh = makeMesh(new THREE.CylinderGeometry(0.046, 0.042, 0.45, 10), toonMat(pantsCol), 1.03);
     thigh.position.y = -0.225;
     hip.add(thigh);
 
     const knee = new THREE.Group();
     knee.position.y = -0.45;
     knee.rotation.x = kneeBend;
-    const kneeCap = makeMesh(new THREE.SphereGeometry(0.056, 10, 8), toonMat(pantsCol), 1.02);
+    const kneeCap = makeMesh(new THREE.SphereGeometry(0.042, 8, 8), toonMat(pantsCol), 1.02);
     knee.add(kneeCap);
-    const shin = makeMesh(new THREE.CylinderGeometry(0.056, 0.048, 0.45, 12), toonMat(pantsCol), 1.03);
+    const shin = makeMesh(new THREE.CylinderGeometry(0.042, 0.038, 0.45, 10), toonMat(pantsCol), 1.03);
     shin.position.y = -0.225;
     knee.add(shin);
-    const shoe = makeMesh(new THREE.SphereGeometry(0.116, 12, 10), toonMat(shoeCol), 1.05);
-    shoe.scale.set(0.95, 0.54, 1.54);
-    shoe.position.set(0, -0.44, 0.07);
+    const shoe = makeMesh(new THREE.SphereGeometry(0.095, 10, 8), toonMat(shoeCol), 1.05);
+    shoe.scale.set(0.90, 0.52, 1.48);
+    shoe.position.set(0, -0.44, 0.06);
     knee.add(shoe);
-    const sole = makeMesh(new THREE.BoxGeometry(0.19, 0.032, 0.31), toonMat(0xf1f5f9), 1.02);
-    sole.position.set(0, -0.49, 0.07);
-    knee.add(sole);
 
     hip.add(knee);
     root.add(hip);
@@ -1177,20 +1178,32 @@ function buildCharacter(spec, opts) {
   neck.position.set(0, 1.18, 0.02);
   upperPivot.add(neck);
 
-  // Stylized tapered pill torso with body_build silhouette + rich patterned costume
+  // Sleek Stickman-Cartoon Torso (clean tapered jacket/shirt silhouette—no fat egg!)
   const outfitHexStr = spec.outfit_color || '#1e293b';
   const outfitTex = getOutfitTex(outfitHexStr, spec.shirt_style || 'casual');
   const buildType = (spec.body_build || 'average').toLowerCase();
-  const buildX = buildType === 'heavy' ? 1.24 : (buildType === 'muscular' ? 1.08 : (buildType === 'slim' ? 0.72 : 0.86));
-  const buildZ = buildType === 'heavy' ? 0.94 : (buildType === 'slim' ? 0.54 : 0.64);
-  const torso = makeMesh(new THREE.SphereGeometry(0.54, 24, 18), toonMat(0xffffff, { map: outfitTex }), 1.045);
-  torso.scale.set(buildX, 1.28 + breath, buildZ);
-  torso.position.y = 0.54;
+  const buildX = buildType === 'heavy' ? 1.18 : (buildType === 'muscular' ? 1.06 : (buildType === 'slim' ? 0.82 : 0.94));
+  const buildZ = buildType === 'heavy' ? 0.95 : 0.68;
+  const torso = makeMesh(
+    new THREE.CylinderGeometry(0.24 * buildX, 0.16 * buildX, 0.94, 16),
+    toonMat(0xffffff, { map: outfitTex }),
+    1.07
+  );
+  torso.scale.set(1.0, 1.0 + breath * 0.6, buildZ);
+  torso.position.y = 0.56;
   upperPivot.add(torso);
+  const shoulders = makeMesh(
+    new THREE.CylinderGeometry(0.10, 0.10, 0.52 * buildX, 10),
+    toonMat(colorInt),
+    1.07
+  );
+  shoulders.rotation.z = Math.PI / 2;
+  shoulders.position.set(0, 0.98, 0.0);
+  upperPivot.add(shoulders);
 
   const sleeveTint = (spec.shirt_style === 'suit' || spec.shirt_style === 'hoodie' || spec.shirt_style === 'lab_coat' || spec.shirt_style === 'tux' || spec.shirt_style === 'uniform')
-    ? shadeHex(colorInt, 0.74)
-    : 0x222228;
+    ? shadeHex(colorInt, 0.70)
+    : 0x09090b;
 
   // Clothing details (suit, vest, overalls, hoodie, uniform badge+belt, apron, tank_top)
   if (spec.shirt_style === 'suit' || spec.shirt_style === 'lab_coat') {
@@ -1350,13 +1363,13 @@ function solveArmTargets(action, opts, gt, isWalking, stepRate, isRight) {
   const curL = solveArmTargets(action, poseOptsL, gt, isWalking, stepRate, false);
   const prvL = opts.prevAction ? solveArmTargets(opts.prevAction, poseOptsL, gt, isWalking, stepRate, false) : curL;
   const lArm = makeJointedArm(lerpA(prvL.upZ, curL.upZ), lerpA(prvL.upX, curL.upX), lerpA(prvL.elbZ, curL.elbZ), lerpA(prvL.elbX, curL.elbX), 'none', sleeveTint, litSkinHex, false);
-  lArm.position.set(-0.37, 0.92, 0.04);
+  lArm.position.set(-0.27 * buildX, 0.96, 0.02);
   upperPivot.add(lArm);
 
   const curR = solveArmTargets(action, poseOptsL, gt, isWalking, stepRate, true);
   const prvR = opts.prevAction ? solveArmTargets(opts.prevAction, poseOptsL, gt, isWalking, stepRate, true) : curR;
   const rArm = makeJointedArm(lerpA(prvR.upZ, curR.upZ), lerpA(prvR.upX, curR.upX), lerpA(prvR.elbZ, curR.elbZ), lerpA(prvR.elbX, curR.elbX), heldProp, sleeveTint, litSkinHex, true);
-  rArm.position.set(0.37, 0.92, 0.04);
+  rArm.position.set(0.27 * buildX, 0.96, 0.02);
   upperPivot.add(rArm);
 
   // Story comedy/impact overlays attached to active actors (`web`, `sparkle`, `nest`)
@@ -1392,7 +1405,7 @@ function solveArmTargets(action, opts, gt, isWalking, stepRate, isRight) {
   const mouthShapeMix = Math.sin(gt * 9.5) > 0.25 ? 1 : 0;
   const faceTex = makeFaceTexture(opts.mood || 'deadpan', mouth, blink, spec.accessory || 'none', opts.lookDir || 0, spec.skin_tone || 'warm', mouthShapeMix);
   const headMat = new THREE.MeshBasicMaterial({ map: faceTex });
-  const headMesh = makeMesh(new THREE.SphereGeometry(0.58, 28, 22), headMat, 1.045);
+  const headMesh = makeMesh(new THREE.SphereGeometry(0.56, 28, 22), headMat, 1.07);
   headMesh.rotation.y = -Math.PI / 2;
   headPivot.add(headMesh);
 
@@ -1420,16 +1433,7 @@ function solveArmTargets(action, opts, gt, isWalking, stepRate, isRight) {
     bird.position.set(0, 0.90, 0.03);
     headPivot.add(bird);
   }
-  if (opts.mood === 'shocked' || opts.mood === 'panic' || action === 'panic' || action === 'recoil') {
-    const bang = new THREE.Group();
-    const stem = makeMesh(new THREE.BoxGeometry(0.11, 0.34, 0.08), toonMat(0xfef08a, { emissive: 0xf59e0b, emissiveIntensity: 0.75 }), 1.06);
-    stem.position.y = 0.22; bang.add(stem);
-    const dot = makeMesh(new THREE.SphereGeometry(0.065, 8, 8), toonMat(0xef4444, { emissive: 0xdc2626, emissiveIntensity: 0.85 }), 1.06);
-    bang.add(dot);
-    bang.position.set(0.42, 0.72 + Math.abs(Math.sin(gt * 7.5)) * 0.14, 0.12);
-    bang.rotation.z = -0.18;
-    headPivot.add(bang);
-  } else if (opts.mood === 'worried' || action === 'peek') {
+  if (opts.mood === 'worried' || action === 'peek') {
     const qDot = makeMesh(new THREE.OctahedronGeometry(0.11), toonMat(0x38bdf8, { emissive: 0x0ea5e9, emissiveIntensity: 0.8 }), 1.06);
     qDot.position.set(-0.46, 0.68 + Math.sin(gt * 5.0) * 0.08, 0.1);
     qDot.rotation.y = gt * 3.0;
@@ -3656,10 +3660,7 @@ window.renderFrame = function(beat, localSec, beatDur, mouthOpen, globalSec) {
   ctx.fillStyle = vig;
   ctx.fillRect(0, 1380, 1080, 540);
 
-  const effShotType = (beat.shot_type === 'cutaway_tag' || beat.shot_type === 'cutaway_sign') ? 'character_scene' : (beat.shot_type || 'character_scene');
-  if (effShotType === 'character_scene' && (beat.scene_type === 'hook_card' || beat.scene_type === 'stat_callout' || beat.shot_type === 'cutaway_tag' || beat.shot_type === 'cutaway_sign')) {
-    drawBadge(beat.stat_value ? `${beat.stat_value} ${beat.stat_label}`.trim() : (beat.prop_text || beat.headline), beat.subtext);
-  }
+  // Keep Shorts frame clean like RicksClips3000 (no yellow HUD pill covering top of head)
 
   drawTransitionOverlay(beat.transition || 'cut', localSec);
 
