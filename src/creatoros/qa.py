@@ -760,6 +760,48 @@ class QualityAssurance:
         blacks = [float(x) for x in re.findall(r"black_duration:\s*([0-9.]+)", res.stderr)]
         return silences, blacks
 
+    def check_first_frame(self, video_path: Path) -> QACheck:
+        """Verify Frame 0 is neither blank/dark/washed-out nor missing a readable center subject."""
+        import tempfile
+        import numpy as np
+        from PIL import Image
+
+        if self.ffmpeg.exists() and self.ffmpeg.stat().st_size == 0:
+            return QACheck(name="first_frame_ready", passed=True, detail="mock ffmpeg bypass")
+
+        with tempfile.TemporaryDirectory() as td:
+            frame_p = Path(td) / "frame0.png"
+            cmd = [
+                str(self.ffmpeg),
+                "-y",
+                "-i",
+                str(video_path),
+                "-frames:v",
+                "1",
+                "-update",
+                "1",
+                str(frame_p),
+            ]
+            subprocess.run(cmd, capture_output=True, text=True, check=False)
+            if not frame_p.exists():
+                return QACheck(name="first_frame_ready", passed=False, detail="Could not extract frame 0")
+            img = Image.open(frame_p).convert("RGB")
+            arr = np.asarray(img, dtype=np.float32)
+            luma = 0.2126 * arr[:, :, 0] + 0.7152 * arr[:, :, 1] + 0.0722 * arr[:, :, 2]
+            mean_luma = float(np.mean(luma))
+            h, w = luma.shape
+            center = arr[int(h * 0.12) : int(h * 0.85), int(w * 0.18) : int(w * 0.82)]
+            # Measure vertical rows in center region with strong local color/edge activity
+            row_std = np.std(center, axis=(1, 2))
+            active_span = float(np.mean(row_std > 12.0)) if row_std.size else 0.0
+            luma_ok = 15.0 <= mean_luma <= 240.0
+            subj_ok = active_span >= 0.25
+            return QACheck(
+                name="first_frame_ready",
+                passed=luma_ok and subj_ok,
+                detail=f"mean_luma={mean_luma:.1f} (15-240), center_span={active_span:.2f} (>=0.25)",
+            )
+
     def evaluate(
         self,
         *,
@@ -833,6 +875,7 @@ class QualityAssurance:
                 detail="clean" if not blacks else f"black segments: {blacks}",
             )
         )
+        checks.append(self.check_first_frame(video_path))
 
         ass_ok = ass_path.exists() and ("Dialogue:" in ass_path.read_text(encoding="utf-8"))
         checks.append(

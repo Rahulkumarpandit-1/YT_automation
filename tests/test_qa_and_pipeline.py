@@ -501,6 +501,60 @@ def test_weak_hook_and_stiff_dialogue_trigger_script_doctor_and_qa_penalty(monke
     assert strong_report.hook_score > weak_report.hook_score
 
 
+def test_phase1_first_frame_qa_and_beat0_rules(tmp_path: Path) -> None:
+    import subprocess
+    from creatoros.llm import _sanitize_storyboard_payload
+    from creatoros.qa import QualityAssurance
+
+    # 1. Beat 0 forced transition='cut', no wide_shot, and non-deadpan mood
+    payload = {
+        "topic": "Secret Door",
+        "beats": [
+            {
+                "beat_id": "beat_1",
+                "narration": "A hidden door opened in my room at midnight!",
+                "scene_type": "hook_card",
+                "setting": "apartment_room",
+                "shot_type": "cutaway_tag",
+                "camera": "wide_shot",
+                "transition": "iris_pop",
+                "mood": "deadpan",
+                "action": "recoil",
+                "cast": [{"name": "Alex"}],
+            }
+        ],
+    }
+    _sanitize_storyboard_payload(payload, valid_facts=set(), valid_media=[], visual_style="cartoon", is_creative=True)
+    b0 = payload["beats"][0]
+    assert b0["transition"] == "cut"
+    assert b0["camera"] == "dramatic_zoom"
+    assert b0["shot_type"] == "character_scene"
+    assert b0["mood"] != "deadpan"
+
+    # 2. check_first_frame fails on black video and passes on patterned bright subject
+    ffmpeg_bin = Settings().resolve_ffmpeg()
+    qa = QualityAssurance(Settings())
+
+    black_mp4 = tmp_path / "black.mp4"
+    subprocess.run(
+        [str(ffmpeg_bin), "-y", "-f", "lavfi", "-i", "color=c=black:s=270x480:d=0.5", str(black_mp4)],
+        capture_output=True,
+        check=True,
+    )
+    res_black = qa.check_first_frame(black_mp4)
+    assert not res_black.passed
+
+    good_mp4 = tmp_path / "good.mp4"
+    subprocess.run(
+        [str(ffmpeg_bin), "-y", "-f", "lavfi", "-i", "testsrc2=s=270x480:d=0.5", str(good_mp4)],
+        capture_output=True,
+        check=True,
+    )
+    res_good = qa.check_first_frame(good_mp4)
+    assert res_good.passed
+
+
+
 
 
 

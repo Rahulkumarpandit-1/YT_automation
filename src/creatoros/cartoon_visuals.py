@@ -1090,7 +1090,7 @@ function buildCharacter(spec, opts) {
   const breath = Math.sin(gt * 2.2) * 0.016;
   const mouth = opts.mouthOpen || 0;
   const action = opts.action || 'talk';
-  const entryPop = Math.min(1.0, lt / 0.22);
+  const entryPop = opts.noEntryPop ? 1.0 : Math.min(1.0, lt / 0.22);
   const scalePop = entryPop < 1.0 ? (0.94 + 0.06 * easeOutBack(entryPop)) : 1.0;
   const reactT = Math.min(lt, opts.cueAge != null ? opts.cueAge : 9.0);
   const reactPulse = reactT < 0.26 ? Math.sin((reactT / 0.26) * Math.PI) * 0.085 : 0;
@@ -3583,6 +3583,7 @@ function inferStoryObjectsFromBeat(beat) {
       turnY: (act === 'walk' || act === 'run') ? 0.55 : (staging === 'spy_balcony' && idx === 0 ? -2.55 : (cast.length > 1 ? (coords[idx][0] < 0 ? 0.34 : -0.34) : 0)),
       gt: globalSec + idx * 0.7,
       lt: localSec,
+      noEntryPop: Boolean(beat.is_beat_zero || beat.beat_id === 'beat_1'),
     });
     toDispose.push(...actor.disposableTextures);
     const floatY = Math.max(0, Math.min(2.5, Number(ch.float_y) || 0));
@@ -3607,8 +3608,13 @@ function inferStoryObjectsFromBeat(beat) {
     group.add(flash);
   }
 
-  const cam = forceWide ? 'wide_shot' : cueState.cam;
-  const prevCam = forceWide ? 'wide_shot' : cueState.prevCam;
+  const isBeatZero = Boolean(beat.is_beat_zero || beat.beat_id === 'beat_1');
+  let cam = forceWide ? 'wide_shot' : cueState.cam;
+  let prevCam = forceWide ? 'wide_shot' : cueState.prevCam;
+  if (isBeatZero && ['wide_shot', 'establishing_crane', 'crane_pullback', 'top_down'].includes(cam)) {
+    cam = 'dramatic_zoom';
+    prevCam = 'dramatic_zoom';
+  }
   const focusIdx = cam === 'reaction_cut' && cast.length > 1 ? (speakerIdx === 0 ? 1 : 0) : speakerIdx;
   const focusX = cast.length > 1 ? coords[focusIdx][0] * 0.85 : 0;
   const driftX = Math.sin(localSec * 1.3) * 0.14;
@@ -3708,7 +3714,8 @@ window.renderFrame = function(beat, localSec, beatDur, mouthOpen, globalSec) {
 
   // Keep Shorts frame clean like RicksClips3000 (no yellow HUD pill covering top of head)
 
-  drawTransitionOverlay(beat.transition || 'cut', localSec);
+  const effTrans = (beat.is_beat_zero || beat.beat_id === 'beat_1') ? 'cut' : (beat.transition || 'cut');
+  drawTransitionOverlay(effTrans, localSec);
 
   clearGroupEphemera(activeGroup);
   toDispose.forEach((t) => t.dispose());
@@ -3780,6 +3787,20 @@ class CartoonRenderer:
             def _open_stage_page():
                 pg = context.new_page()
                 pg.set_content(CARTOON_STAGE_HTML, wait_until="load")
+                warm_beat = json.dumps({
+                    "beat_id": "warmup",
+                    "setting": "apartment_room",
+                    "shot_type": "character_scene",
+                    "scene_palette": "warm_day",
+                    "camera": "close_up",
+                    "transition": "cut",
+                    "action": "talk",
+                    "mood": "excited",
+                    "is_beat_zero": True,
+                    "cast": [{"name": "Warm", "outfit_color": "#2563eb"}],
+                })
+                for _ in range(2):
+                    pg.evaluate(f"(() => {{ window.renderFrame({warm_beat}, 0.0, 2.0, 0.2, 0.0); return window.captureFrameB64(); }})()")
                 return pg
 
             page = _open_stage_page()
@@ -3793,6 +3814,7 @@ class CartoonRenderer:
                     out_mp4 = visuals_dir / f"{ab.beat_id}.mp4"
                     beat_payload = {
                         "beat_id": sb.beat_id,
+                        "is_beat_zero": b_idx == 0,
                         "scene_type": sb.scene_type.value,
                         "headline": sb.headline,
                         "subtext": sb.subtext,
@@ -3804,7 +3826,7 @@ class CartoonRenderer:
                         "prop_text": sb.prop_text,
                         "scene_palette": sb.scene_palette,
                         "weather": sb.weather,
-                        "transition": sb.transition,
+                        "transition": "cut" if b_idx == 0 else sb.transition,
                         "staging": sb.staging,
                         "speak_mode": sb.speak_mode,
                         "split_view": sb.split_view.model_dump() if sb.split_view else None,
@@ -3861,7 +3883,7 @@ class CartoonRenderer:
                             frame_res = page.evaluate(js_expr)
                             b64 = frame_res["b64"]
                             jpg_bytes = base64.b64decode(b64)
-                            if frame_res.get("lost") or (local_sec >= 0.30 and len(jpg_bytes) < 5500):
+                            if frame_res.get("lost") or len(jpg_bytes) < 2800:
                                 logger.warning("WebGL stage recovery triggered on %s frame %d; resetting browser stage.", ab.beat_id, local_f)
                                 try:
                                     page.close()

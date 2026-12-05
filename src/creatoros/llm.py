@@ -1180,8 +1180,14 @@ def _sanitize_storyboard_payload(
         beat["custom_props"] = clean_props
         if beat.get("scene_palette") not in valid_palettes:
             beat["scene_palette"] = "warm_day"
-        if beat.get("transition") not in valid_trans:
-            beat["transition"] = "iris_pop" if i == 0 else "whip_left"
+        if beat.get("transition") not in valid_trans or i == 0:
+            beat["transition"] = "cut" if i == 0 else "whip_left"
+        if i == 0:
+            beat["shot_type"] = "character_scene"
+            if beat.get("camera") == "wide_shot":
+                beat["camera"] = "dramatic_zoom"
+            if beat.get("mood") == "deadpan":
+                beat["mood"] = "shocked" if beat.get("action") in ("recoil", "panic", "film", "peek") else "excited"
         private_rooms = {"apartment_room", "workshop_lab", "blacksmith_shop", "vault_bank", "royal_tent", "space_cosmos"}
         default_crowd = 0 if beat.get("setting") in private_rooms else 2
         try:
