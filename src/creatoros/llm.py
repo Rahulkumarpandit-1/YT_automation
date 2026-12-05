@@ -1237,6 +1237,22 @@ def _sanitize_storyboard_payload(
         elif cur_act == "panic" and not re.search(r"\b(scream\w*|yell\w*|panic\w*|crash\w*|fire|alarm\w*|run|running|emergency)\b|चिल्ला|चीख|हड़कंप", n_low_act):
             beat["action"] = "recoil" if re.search(r"\b(shock\w*|froze|gasp\w*|stare\w*|saw)\b|देखा|दंग|हैरान", n_low_act) else "talk"
 
+        # Prevent stiff frozen 'talk' pose during silent narrator beats; match physical story acting
+        if beat.get("speak_mode") == "narrator" and beat.get("action") == "talk":
+            b_mood = str(beat.get("mood") or "").lower()
+            if re.search(r"\b(phone|call|ring|screen|camera|photo|video|laptop)\b|फ़ोन|कॉल|कैमरा|लैपटॉप|स्क्रीन", n_low_act):
+                beat["action"] = "film"
+            elif re.search(r"\b(window|curtain|door|peek|look|outside|crept|stepped|dark|shadow)\b|खिड़की|पर्द|दरवाज़|बाहर|झाँक|देखा", n_low_act):
+                beat["action"] = "peek" if re.search(r"window|curtain|peek|look|खिड़की|झाँक", n_low_act) else "sneak"
+            elif re.search(r"\b(trembl\w*|shiver\w*|scared|afraid|fear|cold)\b|कांप|डर|सन्न|होश", n_low_act) or b_mood in ("worried", "sweating"):
+                beat["action"] = "shiver" if re.search(r"कांप|trembl|shiver|डर", n_low_act) else "recoil"
+            elif b_mood in ("shocked", "panic", "wide_eyed") or i == 0:
+                beat["action"] = "recoil"
+
+        # Dark moody horror/night rooms should never use bright default pink/cyan furniture
+        if beat.get("scene_palette") in ("noir_night", "tension_red") and (beat.get("arch_theme") or "default") == "default":
+            beat["arch_theme"] = "spooky_haunted"
+
         if not beat.get("cues"):
             n_low = narr.lower()
             cue_rules = [
@@ -1340,17 +1356,17 @@ def generate_grounded_script(
         )
     elif lang_norm == "hinglish":
         lang_voice_rule = (
-            "- `narration` MUST be spoken in natural everyday Indian Hindi (Devanagari + casual words like ऑफिस, बॉस, लैपटॉप). "
-            "`caption`, `title_candidates`, and `description` (write 2-3 compelling sentences summarizing the stakes without spoiling the ending!) MUST be punchy viral ENGLISH!\n"
+            "- `narration` MUST be spoken in natural everyday Indian Hindi (Devanagari + casual words like ऑफिस, बॉस, लैपटॉप, फ़ोन). "
+            "`caption`, `title_candidates`, `headline`, `subtext`, and `description` MUST ALL be in natural **ROMAN HINGLISH** (Hindi + casual English words in Latin letters, e.g. 'Raat ke 3 baje anjaan number se call aaya!' — NEVER pure English translations like 'At 3 AM an unknown number called!').\n"
         )
         example_block = (
-            "SCROLL-STOPPER QUALITY EXAMPLES (HINGLISH = PUNCHY ENGLISH TITLES/CAPTIONS + NATURAL SPOKEN HINDI):\n"
-            "  BAD Beat 1 (BLAND SUMMARY — VIEWERS SCROLL PAST!): 'बॉस का मग झूठ पकड़ता है' / 'Your boss has a lie-detector coffee mug.'\n"
-            "  GREAT Beat 1 (INSTANT CONFLICT HOOK!): 'दो घंटे लेट आने पर मैंने बॉस से झूठ बोला—पर उनका कॉफ़ी मग अचानक लाल जल उठा!' | caption: 'Two hours late, I lied to my boss—then his mug glowed neon red!'\n"
+            "SCROLL-STOPPER QUALITY EXAMPLES (HINGLISH = ROMAN HINGLISH TITLES/CAPTIONS + NATURAL SPOKEN HINDI VOICE):\n"
+            "  BAD Beat 1 (BLAND OR ENGLISH CAPTION!): 'बॉस का मग झूठ पकड़ता है' | caption: 'Your boss has a lie-detector coffee mug.'\n"
+            "  GREAT Beat 1 (INSTANT HOOK + ROMAN HINGLISH CAPTION!): 'दो घंटे लेट आने पर मैंने बॉस से झूठ बोला—पर उनका कॉफ़ी मग अचानक लाल जल उठा!' | caption: 'Do ghante late aane par maine boss se jhoot bola—par unka mug laal jal utha!'\n"
             "  BAD Filler Beat 2 (BORING!): 'राहुल ने आराम से ऑफिस में एंट्री ली' ('Rahul walked in and made an excuse')\n"
-            "  GREAT Beat 2 (STAKES!): 'मग की चमक देख पूरा ऑफिस सन्न रह गया, और बॉस मुस्कुराते हुए पास आए।' | caption: 'The whole floor froze as the boss slowly walked toward my desk.'\n"
+            "  GREAT Beat 2 (STAKES!): 'मग की चमक देख पूरा ऑफिस सन्न रह गया, और बॉस मुस्कुराते हुए पास आए।' | caption: 'Mug ki chamak dekh poora office sann reh gaya, aur boss paas aaye.'\n"
             "  BAD Stiff Dialogue: '\"आप लेट क्यों हो गए भाई?\"' (A boss NEVER calls an employee 'भाई' like that!)\n"
-            "  GREAT Dialogue: 'बॉस ने ताली बजाकर पूछा, \"राहुल, सुबह दस बजे कौन-सा जाम था ज़रा दिखाना?\"' (speak_mode: 'dialogue') | caption: '\"Rahul, show me this 10 AM traffic jam—mug is watching!\"'\n"
+            "  GREAT Dialogue: 'बॉस ने ताली बजाकर पूछा, \"राहुल, सुबह दस बजे कौन-सा जाम था ज़रा दिखाना?\"' (speak_mode: 'dialogue') | caption: '\"Rahul, subah 10 baje kaun sa jam tha zara dikhana?\"'\n"
             "  LOGIC RULE: Every twist MUST obey real logic (e.g., if a prank uses a hidden Bluetooth speaker, say it played fake sound—NEVER claim an audio speaker streamed live video!).\n"
         )
     else:
@@ -1364,8 +1380,8 @@ def generate_grounded_script(
         )
 
     if is_creative and visual_style == "cartoon" and aspect_ratio == AspectRatio.SHORTS:
-        target_words = "60 to 85 words total STRICTLY (20-30 seconds spoken — peak Shorts 100%+ loop retention window!)"
-        beat_count = "6 to 8 fast punchy scenes (2.5-3.8 seconds per scene!)"
+        target_words = "65 to 85 words total STRICTLY (20-28 seconds spoken — peak Shorts 100%+ loop retention window!)"
+        beat_count = "8 to 10 fast punchy scenes (6-11 words per beat, 1.8-2.8 seconds per cut — NEVER hold one static scene for 5+ seconds!)"
         genre_guide = _STORY_STYLE_GUIDES.get(resolved_genre, _STORY_STYLE_GUIDES["twist_story"])
         draft_system = (
             "You are a master viral YouTube Shorts 3D animation storyteller whose videos stop viewers in 1 second and hold >100% retention.\n"
@@ -1628,7 +1644,8 @@ def generate_grounded_script(
                     "1. FIX WEAK HOOK (Beat 1): If Beat 1 reads like a bland summary or repeats the title, rewrite Beat 1 (8-15 words) to drop viewers directly into conflict, danger, or an outrageous confrontation! CRITICAL FOR ALT_WORLD: if genre is ALT_WORLD, Beat 1 MUST keep starting with 'इस शहर में लोग...' (Hindi/Hinglish spoken narration), 'Is shehar mein log...' (Hinglish caption), or 'In this town, people...' (English)!\n"
                     "2. FIX ALL PLOT HOLES & ILLOGIC: Verify every object, clue, and character reaction makes 100% real sense (no Bluetooth speakers streaming video, no absurd unexplained leaps). Cut boring filler lines like 'he walked into the room peacefully and made an excuse'—replace with real action or snappy dialogue!\n"
                     "3. FIX NATURAL HINGLISH/HINDI: Make dialogue authentic (real boss/friend/neighbor tone, never 'भाई?' from an angry boss!), punchy, and emotionally expressive with mix of narrator + character `speak_mode: 'dialogue'`.\n"
-                    "4. NAIL THE ENDING TWIST & LOOP: Ensure the final beat delivers a genuinely clever, satisfying twist connected directly to Beat 1.\n"
+                    "4. FAST 2-SECOND CUTS & HOOK: Keep Beat 1 to 6-11 words with dramatic action (`recoil`/`film`/`peek`/`panic`, NEVER `talk`). Split any long 15+ word beat into two quick beats with distinct cameras (`dramatic_zoom`, `over_shoulder`, `close_up`, `dutch_tilt`) so animation never stalls!\n"
+                    "5. NAIL THE ENDING TWIST & LOOP: Ensure the final beat delivers a genuinely clever, satisfying twist connected directly to Beat 1.\n"
                     "Keep character names/outfits consistent, keep `cues` trigger_phrases matching exact words inside updated `narration`, and vary `camera` shots!\n"
                     f"{lang_block}"
                 )

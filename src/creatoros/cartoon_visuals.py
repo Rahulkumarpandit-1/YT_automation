@@ -1350,6 +1350,9 @@ function solveArmTargets(action, opts, gt, isWalking, stepRate, isRight) {
     upZ = 0.26 + swing; upX = -0.22 - speechWave * 0.14; elbZ = 0.42 + speechWave * 0.18; elbX = -0.56 - swing;
   } else if (isWalking) {
     upX = -Math.sin(gt * stepRate) * 0.34; elbX = -0.22;
+  } else if (opts.mood === 'worried' || opts.mood === 'sweating' || opts.mood === 'shocked' || opts.mood === 'panic') {
+    // Tense guarded posture instead of stiff arms glued to sides during narrator beats
+    upZ = 0.20; upX = -0.32; elbZ = 0.48; elbX = -0.68;
   }
   return { upZ, upX, elbZ, elbX };
 }
@@ -1910,41 +1913,42 @@ function buildWorld(settingRaw, themeRaw) {
       animItems.push({ mesh: leaves, type: 'sway', baseY: 3.35 });
     });
   } else if (setting === 'apartment_room') {
-    const fl = makeMesh(new THREE.PlaneGeometry(24, 24), toonMat(0xffffff, { map: getWoodTex() }), 0, false, true);
+    const isSpooky = theme === 'spooky_haunted';
+    const fl = makeMesh(new THREE.PlaneGeometry(24, 24), toonMat(isSpooky ? 0x334155 : 0xffffff, { map: getWoodTex() }), 0, false, true);
     fl.rotation.x = -Math.PI / 2; fl.position.z = -3; world.add(fl);
-    const back = makeMesh(new THREE.BoxGeometry(24, 14, 0.5), toonMat(0xffffff, { map: getProceduralTex('#334155', 'plaster', 4, 2) }), 0);
+    const back = makeMesh(new THREE.BoxGeometry(24, 14, 0.5), toonMat(isSpooky ? 0x1e293b : 0xffffff, { map: getProceduralTex(isSpooky ? '#0f172a' : '#334155', 'plaster', 4, 2) }), 0);
     back.position.set(0, 7, -10.5); world.add(back);
-    const baseboard = makeMesh(new THREE.BoxGeometry(24, 0.55, 0.6), toonMat(0x1e293b), 1.02);
+    const baseboard = makeMesh(new THREE.BoxGeometry(24, 0.55, 0.6), toonMat(isSpooky ? 0x090d16 : 0x1e293b), 1.02);
     baseboard.position.set(0, 0.28, -10.35); world.add(baseboard);
     // Warm patterned area rug
-    const rug = makeMesh(new THREE.BoxGeometry(7.8, 0.05, 5.2), toonMat(0x7f1d1d, { map: getDamaskTex() }), 1.02, false, true);
+    const rug = makeMesh(new THREE.BoxGeometry(7.8, 0.05, 5.2), toonMat(isSpooky ? 0x3f0d12 : 0x7f1d1d, { map: getDamaskTex() }), 1.02, false, true);
     rug.position.set(0, 0.025, -2.5); world.add(rug);
     // Curtained night window + framed art
-    const win = makeMesh(new THREE.BoxGeometry(4.4, 4.4, 0.2), toonMat(0x38bdf8, { emissive: 0x0284c7, emissiveIntensity: 0.45 }), 1.04);
+    const win = makeMesh(new THREE.BoxGeometry(4.4, 4.4, 0.2), toonMat(isSpooky ? 0x1e3a8a : 0x38bdf8, { emissive: isSpooky ? 0x0f172a : 0x0284c7, emissiveIntensity: isSpooky ? 0.30 : 0.45 }), 1.04);
     win.position.set(-4.2, 5.8, -10.1); world.add(win);
     [-6.55, -1.85].forEach((cx) => {
-      const drape = makeMesh(new THREE.BoxGeometry(0.75, 4.9, 0.28), toonMat(0x991b1b), 1.03);
+      const drape = makeMesh(new THREE.BoxGeometry(0.75, 4.9, 0.28), toonMat(isSpooky ? 0x0f172a : 0x991b1b), 1.03);
       drape.position.set(cx, 5.8, -9.95); world.add(drape);
     });
-    const poster = makeMesh(new THREE.BoxGeometry(2.6, 3.4, 0.16), toonMat(0xf59e0b), 1.04);
+    const poster = makeMesh(new THREE.BoxGeometry(2.6, 3.4, 0.16), toonMat(isSpooky ? 0x334155 : 0xf59e0b), 1.04);
     poster.position.set(3.8, 5.6, -10.1); world.add(poster);
     // Plush sofa with back cushions & pillows
-    const couch = makeMesh(new THREE.BoxGeometry(5.8, 1.15, 2.2), toonMat(0xbe123c), 1.03, true, true);
+    const couch = makeMesh(new THREE.BoxGeometry(5.8, 1.15, 2.2), toonMat(isSpooky ? 0x1e293b : 0xbe123c), 1.03, true, true);
     couch.position.set(-0.6, 0.58, -5.8); world.add(couch);
-    const couchBack = makeMesh(new THREE.BoxGeometry(5.8, 1.35, 0.45), toonMat(0x9f1239), 1.03);
+    const couchBack = makeMesh(new THREE.BoxGeometry(5.8, 1.35, 0.45), toonMat(isSpooky ? 0x0f172a : 0x9f1239), 1.03);
     couchBack.position.set(-0.6, 1.35, -6.72); world.add(couchBack);
     [-2.4, 1.2].forEach((px, pi) => {
-      const pillow = makeMesh(new THREE.BoxGeometry(0.75, 0.72, 0.28), toonMat(pi === 0 ? 0xfacc15 : 0x38bdf8), 1.04);
+      const pillow = makeMesh(new THREE.BoxGeometry(0.75, 0.72, 0.28), toonMat(isSpooky ? 0x334155 : (pi === 0 ? 0xfacc15 : 0x38bdf8)), 1.04);
       pillow.position.set(px, 1.35, -6.2); pillow.rotation.z = pi === 0 ? 0.18 : -0.18; world.add(pillow);
     });
     // Coffee table + Smart TV media console
-    const coffeeTbl = makeMesh(new THREE.BoxGeometry(2.8, 0.58, 1.35), toonMat(0x78350f), 1.03);
+    const coffeeTbl = makeMesh(new THREE.BoxGeometry(2.8, 0.58, 1.35), toonMat(isSpooky ? 0x3f2314 : 0x78350f), 1.03);
     coffeeTbl.position.set(-0.6, 0.29, -3.4); world.add(coffeeTbl);
     const tvStand = makeMesh(new THREE.BoxGeometry(3.8, 1.15, 1.2), toonMat(0x1e293b), 1.03);
     tvStand.position.set(3.9, 0.58, -4.6); world.add(tvStand);
     const tvBezel = makeMesh(new THREE.BoxGeometry(3.2, 1.85, 0.18), toonMat(0x0f172a), 1.04);
     tvBezel.position.set(3.9, 2.25, -4.6); tvBezel.rotation.y = -0.28; world.add(tvBezel);
-    const monitor = makeMesh(new THREE.BoxGeometry(2.9, 1.6, 0.08), toonMat(0x22d3ee, { emissive: 0x0891b2, emissiveIntensity: 0.65 }), 1.02);
+    const monitor = makeMesh(new THREE.BoxGeometry(2.9, 1.6, 0.08), toonMat(isSpooky ? 0x1e293b : 0x22d3ee, { emissive: isSpooky ? 0x0f172a : 0x0891b2, emissiveIntensity: isSpooky ? 0.22 : 0.65 }), 1.02);
     monitor.position.set(3.86, 2.25, -4.5); monitor.rotation.y = -0.28; world.add(monitor);
   } else if (setting === 'grand_hall') {
     const fl = makeMesh(new THREE.PlaneGeometry(24, 34), toonMat(0xffffff, { map: getMarbleTex() }), 0, false, true);
