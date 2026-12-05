@@ -431,6 +431,7 @@ class SchedulerSettings(BaseModel):
     schedule_delay_hours: int = Field(default=2, ge=1, le=168)
     publish_gap_hours: int = Field(default=6, ge=1, le=72)
     preferred_publish_time_utc: str = Field(default="", max_length=8)
+    preferred_publish_times_utc: list[str] = Field(default_factory=list)
     videos_per_run: int = Field(default=1, ge=1, le=5)
     aspect_ratio: AspectRatio = AspectRatio.SHORTS
     visual_style: VisualStyle = VisualStyle.CARTOON

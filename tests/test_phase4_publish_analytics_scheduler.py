@@ -1131,6 +1131,92 @@ def test_preferred_publish_time_utc_and_queue_reschedule(tmp_path: Path, monkeyp
     )
 
 
+def test_per_video_upload_times_and_auto_best_time(tmp_path: Path, monkeypatch) -> None:
+    from datetime import datetime, timezone
+    from creatoros.scheduler import DailyAutomationRunner, compute_smart_publish_slot
+
+    settings = Settings(
+        db_path=tmp_path / "slots2.db",
+        cache_dir=tmp_path / ".c",
+        output_dir=tmp_path / "out",
+        YOUTUBE_CLIENT_SECRETS_FILE=str(tmp_path / ".c" / "yt_secret.json"),
+    )
+    settings.youtube_token_file.parent.mkdir(parents=True, exist_ok=True)
+    settings.youtube_token_file.write_text('{"token":"fake"}', encoding="utf-8")
+
+    # Auto Best Time selects two distinct prime-time slots without manual gap math
+    base_now = datetime(2026, 12, 5, 5, 0, 0, tzinfo=timezone.utc)
+    b1, reason1 = compute_smart_publish_slot(settings, auto_best_time=True, occupied=[], now=base_now)
+    b2, reason2 = compute_smart_publish_slot(settings, auto_best_time=True, occupied=[b1], now=base_now)
+    assert "Auto Best Time" in reason1
+    assert "Auto Best Time" in reason2
+    assert b1 != b2
+    assert abs((b2 - b1).total_seconds()) >= 3 * 3600
+
+    # Per-video explicit times (e.g. 12:30 and 15:00 — only 2.5h apart) are honored directly in 2-video cycle
+    client = TestClient(create_app(settings))
+    res = client.post(
+        "/api/automation/cycles",
+        json={
+            "cycle_id": "cyc-two-slots",
+            "name": "2x Daily Direct Times",
+            "enabled": True,
+            "videos_per_run": 2,
+            "upload_mode": "scheduled",
+            "preferred_publish_times_utc": ["12:30", "15:00"],
+        },
+    )
+    assert res.status_code == 200
+    assert res.json()["cycle"]["preferred_publish_times_utc"] == ["12:30", "15:00"]
+
+    intel = IntelStore(settings.db_path)
+    intel.add_topic_ideas(
+        [
+            TopicIdea(topic_id="t1", topic="Town One", angle="A", hook_concept="H", score=0.95, status=TopicStatus.PENDING),
+            TopicIdea(topic_id="t2", topic="Town Two", angle="A", hook_concept="H", score=0.92, status=TopicStatus.PENDING),
+        ]
+    )
+
+    counter = 0
+
+    def fake_run(self, topic: str, *, aspect_ratio=AspectRatio.SHORTS, **kwargs):
+        nonlocal counter
+        counter += 1
+        jid = f"two-{counter}"
+        jdir = settings.output_dir / jid
+        jdir.mkdir(parents=True, exist_ok=True)
+        (jdir / "final_video.mp4").write_bytes(b"mp4")
+        j = self.store.create_job(jid, topic, jdir, aspect_ratio)
+        j = self.store.update_status(jid, JobStatus.QA_PASSED, output_video_path=str(jdir / "final_video.mp4"))
+        qa = QAReport(passed=True, video_path=str(jdir / "final_video.mp4"), duration_sec=25.0, width=1080, height=1920, checks=[])
+        return j, None, qa
+
+    monkeypatch.setattr("creatoros.scheduler.VideoFactoryPipeline.run", fake_run)
+
+    scheduled_times: list[str] = []
+
+    def fake_upload(self, job_id: str, *, privacy_status=PublishStatus.PRIVATE, scheduled_publish_at=None, **kwargs):
+        scheduled_times.append(str(scheduled_publish_at))
+        return PublishedVideoRecord(
+            youtube_video_id=f"yt_{job_id}",
+            job_id=job_id,
+            title=job_id,
+            privacy_status=PublishStatus.SCHEDULED if scheduled_publish_at else privacy_status,
+            scheduled_publish_at=scheduled_publish_at,
+        )
+
+    monkeypatch.setattr("creatoros.scheduler.YouTubePublisher.upload_job", fake_upload)
+    monkeypatch.setattr("creatoros.scheduler.YouTubeAnalyticsSync.sync_all", lambda self: [])
+
+    runner = DailyAutomationRunner(settings)
+    rec = runner.run_once(cycle_id="cyc-two-slots", enforce_critic_gate=False)
+    assert rec.status == "SUCCEEDED"
+    assert len(scheduled_times) == 2
+    assert "T12:30:00Z" in scheduled_times[0]
+    assert "T15:00:00Z" in scheduled_times[1]
+
+
+
 
 
 

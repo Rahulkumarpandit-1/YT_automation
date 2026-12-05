@@ -1980,12 +1980,12 @@ STUDIO_HTML = """<!DOCTYPE html>
             </div>
             <div>
               <label>Videos Per Cycle</label>
-              <select id="auto-videos-count">
-                <option value="1">1 Video / Day</option>
-                <option value="2">2 Videos / Day</option>
-                <option value="3">3 Videos / Day</option>
-                <option value="4">4 Videos / Day</option>
-                <option value="5">5 Videos / Day</option>
+              <select id="auto-videos-count" onchange="renderUploadSlotInputs()">
+                <option value="1">1 Video / Cycle</option>
+                <option value="2">2 Videos / Cycle</option>
+                <option value="3">3 Videos / Cycle</option>
+                <option value="4">4 Videos / Cycle</option>
+                <option value="5">5 Videos / Cycle</option>
               </select>
             </div>
           </div>
@@ -2016,34 +2016,18 @@ STUDIO_HTML = """<!DOCTYPE html>
           </div>
           <div id="auto-local-hint" style="font-size:11px;color:var(--blue);margin:-4px 0 10px 0;"></div>
 
-          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
-            <div>
-              <label>YouTube Upload Mode</label>
-              <select id="auto-upload-mode">
-                <option value="private">Upload Private (Safe Review)</option>
-                <option value="scheduled">Upload &amp; Auto-Schedule</option>
-                <option value="unlisted">Upload Unlisted</option>
-                <option value="public">Auto-Publish Public Live</option>
-                <option value="none">Render Locally Only</option>
-              </select>
-            </div>
-            <div>
-              <label>First Delay (Hours)</label>
-              <input id="auto-delay-hours" type="number" min="1" max="168" value="2" />
-            </div>
-            <div>
-              <label>Upload Gap (Hours)</label>
-              <input id="auto-gap-hours" type="number" min="1" max="72" value="6" title="Minimum hours kept between manual or automated uploads" oninput="window._gapEditedManually=true;updateLocalRunTimeHint()" />
-            </div>
+          <div style="margin-bottom:8px;">
+            <label>YouTube Upload Mode</label>
+            <select id="auto-upload-mode" onchange="renderUploadSlotInputs()">
+              <option value="scheduled">Upload &amp; Auto-Schedule (Daily Slots)</option>
+              <option value="private">Upload Private (Safe Review)</option>
+              <option value="unlisted">Upload Unlisted</option>
+              <option value="public">Auto-Publish Public Live</option>
+              <option value="none">Render Locally Only</option>
+            </select>
           </div>
 
-          <div style="display:grid;grid-template-columns:1fr auto;gap:8px;align-items:end;margin-bottom:8px;">
-            <div>
-              <label>Target YouTube Upload Time (Your Local Time &bull; optional)</label>
-              <input id="auto-upload-time" type="time" style="margin-bottom:0;" title="Leave blank to schedule automatically after First Delay, or pick your preferred evening/morning publish clock time" oninput="updateLocalRunTimeHint()" />
-            </div>
-            <button type="button" class="btn secondary" style="padding:8px 12px;font-size:11.5px;" onclick="document.getElementById('auto-upload-time').value='';updateLocalRunTimeHint();">Use Auto Delay</button>
-          </div>
+          <div id="auto-upload-slots-wrap" style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px;"></div>
 
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
             <div>
@@ -3288,12 +3272,46 @@ function onCadenceModeChange() {
 }
 
 function onIntervalHoursInput() {
-  const iv = parseInt(document.getElementById('auto-interval-hours')?.value || '24', 10);
-  const gapEl = document.getElementById('auto-gap-hours');
-  if (gapEl && !window._gapEditedManually && !Number.isNaN(iv) && iv >= 1) {
-    gapEl.value = String(Math.min(72, iv));
-  }
   updateLocalRunTimeHint();
+}
+
+function renderUploadSlotInputs(existingUtcList) {
+  const wrap = document.getElementById('auto-upload-slots-wrap');
+  if (!wrap) return;
+  const count = Math.max(1, Math.min(5, parseInt(document.getElementById('auto-videos-count')?.value || '1', 10) || 1));
+  const mode = document.getElementById('auto-upload-mode')?.value || 'scheduled';
+  if (mode !== 'scheduled') {
+    wrap.innerHTML = `<div style="font-size:11.5px;color:var(--muted);padding:6px 10px;border:1px dashed var(--line);border-radius:10px;">Upload times apply when Upload Mode is <b>Upload &amp; Auto-Schedule</b> (currently: ${esc(mode)}).</div>`;
+    updateLocalRunTimeHint();
+    return;
+  }
+  const currentLocal = Array.isArray(existingUtcList)
+    ? existingUtcList.map(u => utcHhmmToLocal(u || ''))
+    : Array.from({ length: 5 }, (_, idx) => (document.getElementById(`auto-upload-slot-${idx}`)?.value || '').trim());
+  let html = '';
+  for (let i = 0; i < count; i++) {
+    const val = currentLocal[i] || '';
+    html += `
+      <div style="display:grid;grid-template-columns:1fr auto;gap:8px;align-items:end;">
+        <div>
+          <label>Video ${i + 1} Upload Time (Your Local Time &bull; blank = Auto Best Time)</label>
+          <input id="auto-upload-slot-${i}" type="time" value="${esc(val)}" style="margin-bottom:0;" oninput="updateLocalRunTimeHint()" />
+        </div>
+        <button type="button" class="btn secondary" style="padding:8px 11px;font-size:11.5px;" onclick="const el=document.getElementById('auto-upload-slot-${i}');if(el)el.value='';updateLocalRunTimeHint();">Auto Best Time</button>
+      </div>`;
+  }
+  wrap.innerHTML = html;
+  updateLocalRunTimeHint();
+}
+
+function collectUploadSlotTimesUtc() {
+  const count = Math.max(1, Math.min(5, parseInt(document.getElementById('auto-videos-count')?.value || '1', 10) || 1));
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const v = (document.getElementById(`auto-upload-slot-${i}`)?.value || '').trim();
+    out.push(v ? localHhmmToUtc(v) : '');
+  }
+  return out;
 }
 
 function utcHhmmToLocal(utcStr) {
@@ -3315,19 +3333,24 @@ function localHhmmToUtc(localStr) {
 function updateLocalRunTimeHint() {
   const mode = document.getElementById('auto-cadence-mode')?.value || 'daily';
   const iv = parseInt(document.getElementById('auto-interval-hours')?.value || '24', 10);
-  const gap = parseInt(document.getElementById('auto-gap-hours')?.value || '6', 10);
-  const upLocal = (document.getElementById('auto-upload-time')?.value || '').trim();
-  const upNote = upLocal ? ` \u2022 Target publish @ ${upLocal} local` : '';
+  const count = Math.max(1, Math.min(5, parseInt(document.getElementById('auto-videos-count')?.value || '1', 10) || 1));
+  const slotLabels = [];
+  for (let i = 0; i < count; i++) {
+    const v = (document.getElementById(`auto-upload-slot-${i}`)?.value || '').trim();
+    slotLabels.push(v ? `${v}` : 'Auto Best Time');
+  }
+  const upMode = document.getElementById('auto-upload-mode')?.value || 'scheduled';
+  const upNote = upMode === 'scheduled' ? ` \u2022 Upload: ${slotLabels.join(', ')}` : '';
   const el = document.getElementById('auto-local-hint');
   if (mode === 'interval') {
-    if (el) el.textContent = `Repeats automatically every ${iv}h \u2022 Min ${gap}h spacing${upNote}`;
+    if (el) el.textContent = `Repeats automatically every ${iv}h${upNote}`;
     return;
   }
   const h = parseInt(document.getElementById('auto-hour')?.value || '6', 10);
   const m = parseInt(document.getElementById('auto-minute')?.value || '0', 10);
   const d = new Date();
   d.setUTCHours(isNaN(h) ? 6 : h, isNaN(m) ? 0 : m, 0, 0);
-  if (el) el.textContent = `Runs daily at ${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')} UTC (~${d.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})} local) \u2022 Min ${gap}h gap${upNote}`;
+  if (el) el.textContent = `Runs daily at ${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')} UTC (~${d.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})} local)${upNote}`;
 }
 
 async function saveClientSecret() {
@@ -3642,7 +3665,12 @@ async function loadPublishAndAutomation() {
       const cadenceBadge = c.cadence_mode === 'interval'
         ? `Every ${c.cycle_interval_hours || 24}h`
         : `${hh}:${mm} UTC (${localLabel} local)`;
-      const upBadge = c.preferred_publish_time_utc ? ` &bull; Publish @ ${utcHhmmToLocal(c.preferred_publish_time_utc)} local` : '';
+      const slotList = Array.isArray(c.preferred_publish_times_utc) && c.preferred_publish_times_utc.length
+        ? c.preferred_publish_times_utc
+        : (c.preferred_publish_time_utc ? [c.preferred_publish_time_utc] : []);
+      const upBadge = (c.upload_mode || 'private') === 'scheduled'
+        ? ` &bull; Upload: ${slotList.length ? slotList.map(u => u ? (utcHhmmToLocal(u) + ' local') : 'Auto Best Time').join(', ') : 'Auto Best Time'}`
+        : '';
       return `
         <div class="beat-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 11px;${activeBorder}">
           <div style="min-width:0;">
@@ -3651,7 +3679,7 @@ async function loadPublishAndAutomation() {
               <span class="pill ${c.enabled ? 'QA_PASSED' : 'paused'}">${c.enabled ? 'ACTIVE' : 'PAUSED'}</span>
             </div>
             <div style="font-size:11px;color:var(--muted);margin-top:2px;">
-              ${cadenceBadge} &bull; ${c.publish_gap_hours || 6}h upload gap${upBadge} &bull; ${c.videos_per_run || 1}x &bull; ${esc(c.upload_mode || 'private')} &bull; Gate &ge;${c.min_publish_score ?? 76}/100${c.last_run_date ? ` &bull; Last: ${esc(c.last_run_date)}` : ''}
+              ${cadenceBadge}${upBadge} &bull; ${c.videos_per_run || 1}x &bull; ${esc(c.upload_mode || 'private')} &bull; Gate &ge;${c.min_publish_score ?? 76}/100${c.last_run_date ? ` &bull; Last: ${esc(c.last_run_date)}` : ''}
             </div>
           </div>
           <div style="display:flex;gap:5px;flex-shrink:0;flex-wrap:wrap;">
@@ -3808,11 +3836,10 @@ function populateCycleForm(s, autoData) {
   document.getElementById('auto-hour').value = String(s.daily_hour_utc ?? 6);
   document.getElementById('auto-minute').value = String(s.daily_minute_utc || 0);
   document.getElementById('auto-upload-mode').value = String(s.upload_mode || (s.auto_upload_private ? 'private' : 'none'));
-  document.getElementById('auto-delay-hours').value = String(s.schedule_delay_hours || 2);
-  const gapEl = document.getElementById('auto-gap-hours');
-  if (gapEl) gapEl.value = String(s.publish_gap_hours || 6);
-  const upTimeEl = document.getElementById('auto-upload-time');
-  if (upTimeEl) upTimeEl.value = utcHhmmToLocal(s.preferred_publish_time_utc || '');
+  const slotList = Array.isArray(s.preferred_publish_times_utc) && s.preferred_publish_times_utc.length
+    ? s.preferred_publish_times_utc
+    : (s.preferred_publish_time_utc ? [s.preferred_publish_time_utc] : []);
+  renderUploadSlotInputs(slotList);
   document.getElementById('auto-story-mode').value = String(s.story_mode || 'auto');
   document.getElementById('auto-voice').value = String(s.voice || 'Puck');
   document.getElementById('auto-lang').value = String(s.language || 'hinglish');
@@ -3978,9 +4005,10 @@ async function saveAutomation(asNew=false) {
     daily_minute_utc: parseInt(document.getElementById('auto-minute').value || '0', 10),
     upload_mode,
     auto_upload_private: upload_mode !== 'none',
-    schedule_delay_hours: parseInt(document.getElementById('auto-delay-hours').value || '2', 10),
-    publish_gap_hours: parseInt(document.getElementById('auto-gap-hours')?.value || '6', 10),
-    preferred_publish_time_utc: localHhmmToUtc(document.getElementById('auto-upload-time')?.value || ''),
+    schedule_delay_hours: 2,
+    publish_gap_hours: 6,
+    preferred_publish_times_utc: collectUploadSlotTimesUtc(),
+    preferred_publish_time_utc: (collectUploadSlotTimesUtc().find(x => Boolean(x)) || ''),
     story_mode: document.getElementById('auto-story-mode').value || 'auto',
     voice: document.getElementById('auto-voice').value || 'Puck',
     language: document.getElementById('auto-lang').value || 'hinglish',
