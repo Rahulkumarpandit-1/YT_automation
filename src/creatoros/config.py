@@ -37,6 +37,16 @@ def _discover_binary(explicit: str | None, name: str) -> Path | None:
         for match in root.rglob(exe_name):
             if match.is_file():
                 return match
+
+    if name == "ffmpeg":
+        try:
+            import imageio_ffmpeg
+
+            exe = Path(imageio_ffmpeg.get_ffmpeg_exe())
+            if exe.is_file():
+                return exe
+        except Exception:
+            pass
     return None
 
 
@@ -85,7 +95,7 @@ class Settings(BaseSettings):
     gemini_tts_voice: str = Field(default="Puck", alias="GEMINI_TTS_VOICE")
     default_language: Literal["hi", "hinglish", "en"] = Field(default="hinglish", alias="CREATOROS_LANGUAGE")
     kokoro_voice: str = "am_michael"
-    kokoro_speed: float = 1.06
+    kokoro_speed: float = 1.12
     target_lufs: float = -14.0
     ambient_volume_db: float = -18.0
 
@@ -94,7 +104,7 @@ class Settings(BaseSettings):
     default_visual_style: Literal["cartoon", "documentary"] = "cartoon"
     default_fps: int = 30
     animate_on_twos: bool = True
-    whisper_model_size: str = "base"
+    whisper_model_size: str = "small"
 
     @property
     def models_dir(self) -> Path:

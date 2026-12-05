@@ -3878,11 +3878,15 @@ class CartoonRenderer:
 
     @staticmethod
     def _launch_browser(playwright_ctx):
+        import sys
+
+        gl_args = (
+            ["--use-gl=angle", "--use-angle=d3d11", "--enable-webgl", "--ignore-gpu-blocklist"]
+            if sys.platform == "win32"
+            else ["--use-gl=angle", "--use-angle=swiftshader", "--enable-webgl", "--ignore-gpu-blocklist"]
+        )
         try:
-            return playwright_ctx.chromium.launch(
-                headless=True,
-                args=["--use-gl=angle", "--use-angle=d3d11", "--enable-webgl", "--ignore-gpu-blocklist"],
-            )
+            return playwright_ctx.chromium.launch(headless=True, args=gl_args)
         except Exception:
             return playwright_ctx.chromium.launch(headless=True)
 

@@ -810,6 +810,7 @@ class QualityAssurance:
         script: VideoScript,
         dossier: ResearchDossier,
         aspect_ratio: AspectRatio = AspectRatio.SHORTS,
+        aligned_beats: list[Any] | None = None,
     ) -> QAReport:
         """Run full QA suite and return structured pass/fail report."""
         checks: list[QACheck] = []
@@ -842,8 +843,8 @@ class QualityAssurance:
         )
 
         if aspect_ratio == AspectRatio.SHORTS:
-            dur_ok = 12.0 <= duration <= 58.0
-            dur_detail = f"{duration:.2f}s (Shorts target 12s-58s)"
+            dur_ok = 12.0 <= duration <= 40.0
+            dur_detail = f"{duration:.2f}s (Shorts target 12s-40s)"
         else:
             dur_ok = duration >= 12.0
             dur_detail = f"{duration:.2f}s"
@@ -877,7 +878,8 @@ class QualityAssurance:
         )
         checks.append(self.check_first_frame(video_path))
 
-        ass_ok = ass_path.exists() and ("Dialogue:" in ass_path.read_text(encoding="utf-8"))
+        ass_raw = ass_path.read_text(encoding="utf-8") if ass_path.exists() else ""
+        ass_ok = bool(ass_raw and ("Dialogue:" in ass_raw))
         checks.append(
             QACheck(
                 name="subtitles_present",
@@ -885,6 +887,47 @@ class QualityAssurance:
                 detail="ASS dialogue lines verified" if ass_ok else "Missing or empty ASS subtitles",
             )
         )
+        # Safe-zone caption placement check for Shorts (MarginL>=60, MarginR>=60, MarginV>=460)
+        safe_ok = True
+        safe_detail = "caption safe-zone verified"
+        style_m = re.search(r"^Style:\s*Default,(.+)$", ass_raw, flags=re.MULTILINE)
+        if style_m and aspect_ratio == AspectRatio.SHORTS:
+            cols = [c.strip() for c in style_m.group(1).split(",")]
+            if len(cols) >= 22:
+                try:
+                    m_l, m_r, m_v = int(cols[-4]), int(cols[-3]), int(cols[-2])
+                    safe_ok = (m_l >= 60 and m_r >= 60 and m_v >= 460)
+                    safe_detail = f"MarginL={m_l}, MarginR={m_r}, MarginV={m_v} (Shorts safe >=60,>=60,>=460)"
+                except ValueError:
+                    pass
+        checks.append(QACheck(name="caption_safe_zone", passed=safe_ok, detail=safe_detail))
+
+        # Beat-0 shot framing check (never wide_shot on frame 0)
+        if script.beats:
+            b0 = script.beats[0]
+            b0_ok = (b0.camera != "wide_shot") and (b0.shot_type == "character_scene")
+            checks.append(
+                QACheck(
+                    name="beat0_closeup_framing",
+                    passed=b0_ok,
+                    detail=f"camera={b0.camera}, shot_type={b0.shot_type}",
+                )
+            )
+
+        # Longest held shot check (<= 2.5s between camera changes)
+        if aligned_beats:
+            max_hold = 0.0
+            for ab in aligned_beats:
+                pts = [0.0] + sorted(c.t_offset_sec for c in (getattr(ab, "cues", None) or []) if c.camera) + [ab.duration_sec]
+                for k in range(len(pts) - 1):
+                    max_hold = max(max_hold, pts[k + 1] - pts[k])
+            checks.append(
+                QACheck(
+                    name="max_held_shot_cadence",
+                    passed=max_hold <= 2.55,
+                    detail=f"longest_held_shot={max_hold:.2f}s (<=2.5s target)",
+                )
+            )
 
         valid_fact_ids = {f.fact_id for f in dossier.facts}
         needs_cite = any(b.requires_citation for b in script.beats)

@@ -554,6 +554,94 @@ def test_phase1_first_frame_qa_and_beat0_rules(tmp_path: Path) -> None:
     assert res_good.passed
 
 
+def test_phase5_config_sidechain_48khz_and_qa_gates(monkeypatch, tmp_path: Path) -> None:
+    from creatoros.composer import VideoComposer
+    from creatoros.models import AlignedBeat, ResolvedCue
+
+    s_default = Settings()
+    assert s_default.whisper_model_size == "small"
+    assert s_default.kokoro_speed == 1.12
+    assert s_default.animate_on_twos is True
+
+    # Verify composer adds sidechaincompress, aresample=48000, and fontsdir
+    ffmpeg = tmp_path / "ffmpeg.exe"
+    ffprobe = tmp_path / "ffprobe.exe"
+    ffmpeg.write_bytes(b"")
+    ffprobe.write_bytes(b"")
+    cfg = Settings(
+        cache_dir=tmp_path / ".c",
+        CREATOROS_FFMPEG_BIN=str(ffmpeg),
+        CREATOROS_FFPROBE_BIN=str(ffprobe),
+    )
+    v1 = tmp_path / "b1.mp4"
+    v1.write_bytes(b"v1")
+    wav = tmp_path / "narr.wav"
+    wav.write_bytes(b"w")
+    amb = tmp_path / "amb.wav"
+    amb.write_bytes(b"a")
+    ass = tmp_path / "sub.ass"
+    ass.write_text(
+        "[V4+ Styles]\nStyle: Default,Montserrat,96,&H00FFFFFF,&H0000D4FF,&H00000000,&H90000000,-1,0,0,0,100,100,0,0,1,10,4,2,60,60,300,1\n"
+        "[Events]\nDialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,Hi\n",
+        encoding="utf-8",
+    )
+
+    seen_cmds: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        seen_cmds.append([str(c) for c in cmd])
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    VideoComposer(cfg).compose(
+        script=_sample_script(),
+        aligned_beats=[AlignedBeat(beat_id="b1", start_sec=0.0, end_sec=3.5, duration_sec=3.5, audio_path=str(wav), visual_path=str(v1))],
+        narration_wav=wav,
+        ass_path=ass,
+        out_video_path=tmp_path / "final.mp4",
+        work_dir=tmp_path,
+    )
+    mix_cmd_str = " ".join(seen_cmds[-1])
+    assert "sidechaincompress=" in mix_cmd_str
+    assert "aresample=48000" in mix_cmd_str
+    assert "fontsdir=" in mix_cmd_str
+
+    # Verify Phase 5 QA gates flag >40s duration, wide Beat 0, >2.5s held shot, and low MarginV
+    out_mp4 = tmp_path / "final.mp4"
+    out_mp4.write_bytes(b"mp4")
+
+    def fake_qa_run(cmd, **kwargs):
+        cs = " ".join(str(x) for x in cmd)
+        if str(ffprobe) in str(cmd[0]):
+            return subprocess.CompletedProcess(
+                cmd,
+                0,
+                stdout=json.dumps({"streams": [{"codec_type": "video", "width": 1080, "height": 1920}, {"codec_type": "audio"}], "format": {"duration": "44.0"}}),
+                stderr="",
+            )
+        if "loudnorm=" in cs:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr='{"input_i": "-14.0", "input_tp": "-1.2"}')
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_qa_run)
+    bad_script = _sample_script()
+    bad_script.beats[0].camera = "wide_shot"
+    rep = QualityAssurance(cfg).evaluate(
+        video_path=out_mp4,
+        ass_path=ass,
+        script=bad_script,
+        dossier=_sample_dossier(),
+        aspect_ratio=AspectRatio.SHORTS,
+        aligned_beats=[AlignedBeat(beat_id="b1", start_sec=0.0, end_sec=3.5, duration_sec=3.5, audio_path=str(wav), cues=[ResolvedCue(t_offset_sec=0.0)])],
+    )
+    checks = {c.name: c.passed for c in rep.checks}
+    assert checks["duration_bounds"] is False
+    assert checks["caption_safe_zone"] is False
+    assert checks["beat0_closeup_framing"] is False
+    assert checks["max_held_shot_cadence"] is False
+
+
+
 
 
 

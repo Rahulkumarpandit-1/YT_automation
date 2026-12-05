@@ -415,6 +415,7 @@ class VideoFactoryPipeline:
                 script=script,
                 dossier=dossier,
                 aspect_ratio=job.aspect_ratio,
+                aligned_beats=aligned_beats,
             )
             qa_path.write_text(qa.model_dump_json(indent=2), encoding="utf-8")
 
@@ -485,7 +486,7 @@ class VideoFactoryPipeline:
                         CartoonRenderer(self.settings).render_cartoon_thumbnail(script, thumb_png)
                     else:
                         composer2.render_thumbnail(script=script, media_candidates=dossier.media_candidates, out_path=thumb_png, aspect_ratio=job.aspect_ratio)
-                    qa = QualityAssurance(self.settings).evaluate(video_path=final_mp4, ass_path=ass_path, script=script, dossier=dossier, aspect_ratio=job.aspect_ratio)
+                    qa = QualityAssurance(self.settings).evaluate(video_path=final_mp4, ass_path=ass_path, script=script, dossier=dossier, aspect_ratio=job.aspect_ratio, aligned_beats=aligned_beats)
                     qa_path.write_text(qa.model_dump_json(indent=2), encoding="utf-8")
                     prod_review = evaluate_production_readiness(
                         script,

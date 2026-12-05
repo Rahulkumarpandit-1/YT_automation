@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 import subprocess
 from pathlib import Path
 
@@ -71,20 +72,26 @@ class VideoComposer:
             if music_dir.exists()
             else []
         )
-        music_path = custom_tracks[0] if custom_tracks else ambient_path
+        music_path = random.choice(custom_tracks) if custom_tracks else ambient_path
 
         inputs: list[str] = ["-i", str(stitched_video), "-i", str(narration_wav)]
-        filter_parts: list[str] = [
-            "[1:a]aresample=44100,aformat=channel_layouts=stereo[voice]"
-        ]
+        has_music = music_path.exists()
+        filter_parts: list[str] = (
+            ["[1:a]aresample=48000,aformat=channel_layouts=stereo,asplit=2[voice][v_sc]"]
+            if has_music
+            else ["[1:a]aresample=48000,aformat=channel_layouts=stereo[voice]"]
+        )
         mix_labels: list[str] = ["[voice]"]
         input_idx = 2
 
-        if music_path.exists():
+        if has_music:
             inputs.extend(["-stream_loop", "-1", "-i", str(music_path)])
             filter_parts.append(
-                f"[{input_idx}:a]aresample=44100,aformat=channel_layouts=stereo,"
-                f"volume={self.settings.ambient_volume_db}dB[amb]"
+                f"[{input_idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
+                f"volume={self.settings.ambient_volume_db}dB[amb_raw]"
+            )
+            filter_parts.append(
+                "[amb_raw][v_sc]sidechaincompress=threshold=0.04:ratio=6:attack=25:release=250[amb]"
             )
             mix_labels.append("[amb]")
             input_idx += 1
@@ -105,7 +112,7 @@ class VideoComposer:
             delay_ms = max(0, int(round(t_sec * 1000)))
             inputs.extend(["-i", str(wav)])
             filter_parts.append(
-                f"[{input_idx}:a]aresample=44100,aformat=channel_layouts=stereo,"
+                f"[{input_idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
                 f"adelay={delay_ms}|{delay_ms},volume=-10dB[sfx_{input_idx}]"
             )
             mix_labels.append(f"[sfx_{input_idx}]")
@@ -114,7 +121,7 @@ class VideoComposer:
         amix_inputs = "".join(mix_labels)
         filter_parts.append(
             f"{amix_inputs}amix=inputs={len(mix_labels)}:duration=first:dropout_transition=0:normalize=0,"
-            f"loudnorm=I={self.settings.target_lufs}:TP=-1.0:LRA=9[aout]"
+            f"loudnorm=I={self.settings.target_lufs}:TP=-1.0:LRA=9,aresample=48000[aout]"
         )
 
         ass_escaped = escape_ffmpeg_filter_path(ass_path)
