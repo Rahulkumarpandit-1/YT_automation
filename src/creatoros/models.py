@@ -103,17 +103,26 @@ class PropPrimitive(BaseModel):
     shape: Literal[
         "box", "cylinder", "sphere", "cone", "torus", "arch", "screen", "plant", "tree", "vehicle",
         "sign_board", "shelf_rack", "liquid_pour", "paint_roller_wall", "stopwatch_dial",
-        "swatch_card", "floor_crack", "bucket_bowl", "table_counter", "cell_bars",
+        "swatch_card", "floor_crack", "bucket_bowl", "table_counter", "cell_bars", "ring", "star_cluster",
     ] = "box"
     color: str = "#64748b"
     label: str = ""
+    emissive: str = ""
+    emissiveIntensity: float = 0.9
+    opacity: float = 1.0
     x: float = 0.0
     y: float = 0.5
     z: float = 0.0
     sx: float = 1.0
     sy: float = 1.0
     sz: float = 1.0
-    motion: Literal["static", "spin", "bob", "pour", "drip", "glide", "sway", "pulse", "paint_stroke", "tick", "grow"] = "static"
+    rx: float = 0.0
+    ry: float = 0.0
+    rz: float = 0.0
+    motion: Literal[
+        "static", "spin", "bob", "pour", "drip", "glide", "sway", "pulse",
+        "paint_stroke", "tick", "grow", "travel_x", "orbit", "flicker_fade", "trail",
+    ] = "static"
 
 
 class CharacterSpec(BaseModel):

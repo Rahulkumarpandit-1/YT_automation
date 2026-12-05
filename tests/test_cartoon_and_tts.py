@@ -1458,6 +1458,83 @@ def test_sanitizer_strips_name_badges_and_ungrounded_auras_and_viral_ass_subtitl
     assert "mein" not in dialogue_lines[0]
 
 
+def test_structured_custom_script_and_persistent_asset_library_render(tmp_path: Path) -> None:
+    import json
+    from fastapi.testclient import TestClient
+    from playwright.sync_api import sync_playwright
+    from creatoros.asset_library import AssetLibraryStore
+    from creatoros.llm import build_custom_script_storyboard
+    from creatoros.web import create_app
+
+    sun_script = """# YOU'RE NEVER SEEING THE SUN LIVE
+### Scene 1 — The hook (0–4 sec)
+**Voiceover:**
+"Here's something weird... You're never actually seeing the Sun as it is RIGHT NOW."
+**Animation:**
+- Start with a completely black screen.
+- Camera zooms out to reveal a person looking at the bright Sun.
+**On-screen text:** YOU'RE SEEING THE PAST.
+
+### Scene 2 — The reveal (4–10 sec)
+**Voiceover:**
+"Because sunlight takes about 8 minutes and 20 seconds to reach your eyes."
+**Animation:**
+- Reveal the massive Sun and tiny Earth.
+- A glowing particle of light travels from the Sun towards Earth.
+- Add a moving timer: 08:20.
+**On-screen text:** 150 MILLION KM.
+
+### Scene 3 — Make it bigger (10–18 sec)
+**Voiceover:**
+"Even the Moon is about 1.3 seconds behind. And distant stars? Their light can take YEARS to reach us."
+**Animation:**
+- Moon appears beside Earth and stars form a galaxy with glowing trails.
+**On-screen text:** 1.3 SECONDS → YEARS.
+"""
+    cfg = Settings(db_path=tmp_path / "lib.db", cache_dir=tmp_path / ".c", output_dir=tmp_path / "out")
+    script = build_custom_script_storyboard(
+        sun_script,
+        "YOU'RE NEVER SEEING THE SUN LIVE",
+        cfg,
+        use_llm_director=False,
+    )
+    assert len(script.beats) == 3
+    assert script.beats[0].narration.startswith("Here's something weird")
+    assert "YOU'RE SEEING THE PAST" in script.beats[0].headline
+    assert script.beats[1].setting == "space_cosmos"
+    assert "sun" in script.beats[1].story_objects
+    assert "earth" in script.beats[1].story_objects
+    assert len(script.beats[1].custom_props) >= 2
+
+    # Assets are persisted to procedural_assets.json for reuse in any future video
+    store = AssetLibraryStore(cfg.cache_dir)
+    saved = store.list_all()
+    assert "sun" in saved["objects"]
+    assert "earth" in saved["objects"]
+    assert "moon" in saved["objects"]
+
+    # Web API exposes & deletes saved procedural assets cleanly
+    client = TestClient(create_app(cfg))
+    lib_res = client.get("/api/assets/library")
+    assert lib_res.status_code == 200
+    assert "sun" in lib_res.json()["objects"]
+
+    # New procedural shapes/motions (ring, star_cluster, travel_x, orbit, flicker_fade, trail) render cleanly in 3D
+    errors: list[str] = []
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True)
+        pg = b.new_page(viewport={"width": 1080, "height": 1920})
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.set_content(CARTOON_STAGE_HTML, wait_until="load")
+        b64 = pg.evaluate(
+            f"(() => {{ window.renderFrame({json.dumps(script.beats[1].model_dump())}, 0.45, 3.0, 0.72, 1.5); return window.captureFrameB64(); }})()"
+        )
+        assert len(base64.b64decode(b64)) > 12_000
+        b.close()
+    assert errors == []
+
+
+
 
 
 

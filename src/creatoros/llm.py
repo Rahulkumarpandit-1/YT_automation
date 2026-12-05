@@ -623,6 +623,34 @@ def _split_custom_script_lines(raw_text: str) -> list[str]:
     return merged
 
 
+def _parse_structured_custom_script(raw_text: str) -> list[dict[str, str]] | None:
+    """Parse structured markdown scene scripts (Scene / Voiceover / Animation / On-screen text)."""
+    txt = (raw_text or "").replace("\r\n", "\n").strip()
+    if not re.search(r"(?im)^(?:#{1,4}\s*)?scene\s+\d+", txt):
+        return None
+    blocks = re.split(r"(?im)^(?=#{1,4}\s*scene\s+\d+|scene\s+\d+\b)", txt)
+    scenes: list[dict[str, str]] = []
+    for blk in blocks:
+        blk = blk.strip()
+        if not blk or not re.match(r"(?i)^(?:#{1,4}\s*)?scene\s+\d+", blk):
+            continue
+        vo_m = re.search(
+            r"(?is)\*{0,2}voiceover\s*:?\*{0,2}\s*\n?(.*?)(?=\n\s*\*{0,2}(?:animation|on-?screen\s*text)\s*:?\*{0,2}|\Z)",
+            blk,
+        )
+        an_m = re.search(
+            r"(?is)\*{0,2}animation\s*:?\*{0,2}\s*\n?(.*?)(?=\n\s*\*{0,2}(?:on-?screen\s*text|voiceover)\s*:?\*{0,2}|\Z)",
+            blk,
+        )
+        os_m = re.search(r"(?is)\*{0,2}on-?screen\s*text\s*:?\*{0,2}\s*(.+)$", blk)
+        vo = re.sub(r'^["“”\*\s]+|["“”\*\s]+$', "", (vo_m.group(1) if vo_m else "").strip())
+        an = re.sub(r"\s+", " ", (an_m.group(1) if an_m else "").replace("\n", "; ").strip())
+        ost = re.sub(r'^["“”\*\s]+|["“”\*\s]+$', "", (os_m.group(1).splitlines()[0] if os_m else "").strip())
+        if vo:
+            scenes.append({"narration": vo, "animation": an, "on_screen_text": ost})
+    return scenes if len(scenes) >= 2 else None
+
+
 def build_custom_script_storyboard(
     custom_script: str,
     topic: str,
@@ -632,8 +660,11 @@ def build_custom_script_storyboard(
     preserve_exact_words: bool = True,
     use_llm_director: bool = True,
 ) -> VideoScript:
-    """Turn user's raw script into a multi-angle 3D animated storyboard (optionally 0-token local)."""
-    lines = _split_custom_script_lines(custom_script)
+    """Turn user's raw or structured scene script into a multi-angle 3D animated storyboard + auto-saved assets."""
+    from creatoros.asset_library import resolve_and_cache_missing_assets
+
+    structured_scenes = _parse_structured_custom_script(custom_script)
+    lines = [s["narration"] for s in structured_scenes] if structured_scenes else _split_custom_script_lines(custom_script)
     clean_title = (topic.strip() if topic.strip() and topic.strip().lower() != "auto" else lines[0][:48]).strip()
 
     settings_cycle = ["village_square", "city_avenue", "cafe_street", "apartment_room", "office_desk", "grand_hall", "vault_bank"]
@@ -664,14 +695,28 @@ def build_custom_script_storyboard(
                 if preserve_exact_words
                 else "Keep the user's exact story and meaning while lightly smoothing phrasing for spoken Shorts rhythm."
             )
+            scene_lines_desc = "\n".join(
+                f"{i+1}. VOICEOVER: {ln}"
+                + (
+                    f"\n   VISUAL/ANIMATION DIRECTION: {structured_scenes[i]['animation']}"
+                    if structured_scenes and structured_scenes[i].get("animation")
+                    else ""
+                )
+                + (
+                    f"\n   ON-SCREEN TEXT: {structured_scenes[i]['on_screen_text']}"
+                    if structured_scenes and structured_scenes[i].get("on_screen_text")
+                    else ""
+                )
+                for i, ln in enumerate(lines)
+            )
             dir_prompt = (
                 f"TITLE/PREMISE: {clean_title}\n"
                 f"{mode_rule}\n"
                 f"SCRIPT LINES ({len(lines)} beats):\n"
-                + "\n".join(f"{i+1}. {ln}" for i, ln in enumerate(lines))
+                + scene_lines_desc
                 + "\n\nValid `setting`: medieval_bridge, blacksmith_shop, royal_tent, village_square, city_avenue, cafe_street, apartment_room, office_desk, grand_hall, courtroom, workshop_lab, outback_plains, ocean_ship, vault_bank, space_cosmos (ONLY pick settings matching the real story location!).\n"
                 "Valid `staging`: dialogue_pair, hero_solo, spy_balcony, desk_work, bed_danger, money_harvest, center_object.\n"
-                "Valid `story_objects` (0-3 items per beat matching THAT beat's action!): potted_plant, plastic_plant, watering_can, balcony_railing, zoom_reticle_hud, acid_bottle, drip_pipe, bed_frame, money_tree, coding_desk, dual_monitors, skyscraper_floors, vault_safe, treasure_chest.\n"
+                "For `story_objects` (0-3 items per beat): use any built-in object OR invent any needed object name (e.g. `sun`, `earth`, `moon`, `photon_particle`, `galaxy_stars`, `countdown_timer`) — missing 3D objects are automatically synthesized and saved to the asset library!\n"
                 "Valid `camera`: establishing_crane, crane_pullback, desk_closeup, impact_shake, two_shot, over_shoulder, close_up, reaction_cut, dramatic_zoom, dutch_tilt, orbit_pan, low_angle, wide_shot.\n"
                 "Valid `transition`: whip_left, whip_right, zoom_punch, iris_pop, fade_black, cut.\n"
                 "Valid `shot_type`: use `character_scene` on EVERY action/story beat; use `cutaway_newspaper`, `cutaway_document`, or `cutaway_blueprint` ONLY when literally reading a newspaper, official order, or blueprint (NEVER `cutaway_tag` or `cutaway_sign`).\n"
@@ -695,6 +740,7 @@ def build_custom_script_storyboard(
                 data["topic"] = clean_title
                 data["llm_provider_used"] = provider
                 _sanitize_storyboard_payload(data, valid_facts=set(), valid_media=[], visual_style="cartoon", is_creative=True)
+                resolve_and_cache_missing_assets(data, settings, router=router)
                 return VideoScript.model_validate(data)
         except Exception:
             pass
@@ -705,33 +751,48 @@ def build_custom_script_storyboard(
     beats: list[StoryboardBeat] = []
     for i, text in enumerate(lines):
         st = SceneType.HOOK_CARD if i == 0 else (SceneType.OUTRO_LOOP if i == len(lines) - 1 else SceneType.TIMELINE_CARD)
+        anim_txt = (structured_scenes[i].get("animation", "") if structured_scenes and i < len(structured_scenes) else "").lower()
+        ost_txt = (structured_scenes[i].get("on_screen_text", "") if structured_scenes and i < len(structured_scenes) else "")
+        combined_ctx = f"{text.lower()} {anim_txt}"
+        inferred_objs: list[str] = []
+        for kw, obj_k in (
+            ("sun", "sun"), ("earth", "earth"), ("moon", "moon"),
+            ("light", "photon_particle"), ("particle", "photon_particle"),
+            ("galaxy", "galaxy_stars"), ("star", "galaxy_stars"),
+            ("timer", "countdown_timer"), ("08:20", "countdown_timer"),
+            ("code", "dual_monitors"), ("money", "money_tree"), ("पैस", "money_tree"),
+        ):
+            if kw in combined_ctx and obj_k not in inferred_objs and len(inferred_objs) < 3:
+                inferred_objs.append(obj_k)
+        is_space = any(w in combined_ctx for w in ("sun", "earth", "moon", "galaxy", "star", "universe", "space"))
         beats.append(
             StoryboardBeat(
                 beat_id=f"beat_{i+1}",
                 narration=text,
                 scene_type=st,
-                headline=clean_title[:40] if i == 0 else "",
+                headline=(ost_txt[:40] if ost_txt else (clean_title[:40] if i == 0 else "")),
                 subtext="",
                 sfx=SFXType.POP if i == 0 else (SFXType.IMPACT if i == len(lines) - 2 else SFXType.WHOOSH),
                 requires_citation=False,
                 source_fact_ids=[],
-                setting=settings_cycle[i % len(settings_cycle)],
+                setting="space_cosmos" if is_space else settings_cycle[i % len(settings_cycle)],
                 camera=cameras_cycle[i % len(cameras_cycle)],
                 transition=trans_cycle[i % len(trans_cycle)] if i > 0 else "iris_pop",
-                staging="center_object" if i % 2 == 1 else "dialogue_pair",
-                story_objects=["dual_monitors"] if "code" in text.lower() else (["money_tree"] if "money" in text.lower() or "पैस" in text else []),
-                bg_crowd=3 if settings_cycle[i % len(settings_cycle)] in ("village_square", "city_avenue", "cafe_street") else 1,
+                staging="center_object" if (i % 2 == 1 or is_space) else "dialogue_pair",
+                story_objects=inferred_objs,
+                bg_crowd=0 if is_space else (3 if settings_cycle[i % len(settings_cycle)] in ("village_square", "city_avenue", "cafe_street") else 1),
                 mood=moods_cycle[i % len(moods_cycle)],
                 action=actions_cycle[i % len(actions_cycle)],
                 prop=props_cycle[i % len(props_cycle)],
                 shot_type="character_scene",
                 prop_text="",
-                scene_palette=palettes_cycle[i % len(palettes_cycle)],
+                scene_palette="noir_night" if is_space else palettes_cycle[i % len(palettes_cycle)],
+                weather="night_stars" if is_space else "auto",
                 active_speaker=i % 2,
                 cast=default_cast,
             )
         )
-    return VideoScript(
+    fallback_payload = VideoScript(
         topic=clean_title,
         title_candidates=[clean_title[:60], f"{clean_title[:45]} 😱", "Wait Until The End!"],
         description=custom_script.strip()[:300],
@@ -739,9 +800,11 @@ def build_custom_script_storyboard(
         hook_summary=lines[0],
         loop_bridge=lines[-1],
         llm_provider_used="custom_script_local",
-        fact_check_notes=["User-provided custom script directed with local 3D multi-camera engine (0 LLM tokens)."],
+        fact_check_notes=["User-provided custom script directed with local 3D multi-camera engine + procedural asset library."],
         beats=beats,
-    )
+    ).model_dump()
+    resolve_and_cache_missing_assets(fallback_payload, settings, router=None)
+    return VideoScript.model_validate(fallback_payload)
 
 
 def _language_directive(language: str) -> str:
@@ -802,9 +865,12 @@ def _sanitize_storyboard_payload(
     valid_prop_shapes = {
         "box", "cylinder", "sphere", "cone", "torus", "arch", "screen", "plant", "tree", "vehicle",
         "sign_board", "shelf_rack", "liquid_pour", "paint_roller_wall", "stopwatch_dial",
-        "swatch_card", "floor_crack", "bucket_bowl", "table_counter", "cell_bars",
+        "swatch_card", "floor_crack", "bucket_bowl", "table_counter", "cell_bars", "ring", "star_cluster",
     }
-    valid_prop_motions = {"static", "spin", "bob", "pour", "drip", "glide", "sway", "pulse", "paint_stroke", "tick", "grow"}
+    valid_prop_motions = {
+        "static", "spin", "bob", "pour", "drip", "glide", "sway", "pulse", "paint_stroke", "tick", "grow",
+        "travel_x", "orbit", "flicker_fade", "trail",
+    }
     valid_sfx = {s.value for s in SFXType}
     valid_scenes = {s.value for s in SceneType}
 
@@ -1104,26 +1170,13 @@ def _sanitize_storyboard_payload(
                 if any(k in beat_only_ctx for k in kws) and obj_name not in clean_objs:
                     clean_objs.append(obj_name)
         beat["story_objects"] = clean_objs[:4]
+        from creatoros.asset_library import sanitize_prop_part
+
         clean_props = []
-        for cp in (beat.get("custom_props") or [])[:5]:
+        for cp in (beat.get("custom_props") or [])[:8]:
             if not isinstance(cp, dict):
                 continue
-            sh = cp.get("shape", "box")
-            mo = cp.get("motion", "static")
-            clean_props.append(
-                {
-                    "shape": sh if sh in valid_prop_shapes else "box",
-                    "color": str(cp.get("color") or "#64748b")[:16],
-                    "label": str(cp.get("label") or "")[:24],
-                    "x": _safe_float(cp.get("x"), 0.0, -3.5, 3.5),
-                    "y": _safe_float(cp.get("y"), 0.6, 0.0, 4.5),
-                    "z": _safe_float(cp.get("z"), 0.0, -4.5, 2.5),
-                    "sx": _safe_float(cp.get("sx"), 1.0, 0.2, 4.0),
-                    "sy": _safe_float(cp.get("sy"), 1.0, 0.2, 4.0),
-                    "sz": _safe_float(cp.get("sz"), 1.0, 0.2, 4.0),
-                    "motion": mo if mo in valid_prop_motions else "static",
-                }
-            )
+            clean_props.append(sanitize_prop_part(cp))
         beat["custom_props"] = clean_props
         if beat.get("scene_palette") not in valid_palettes:
             beat["scene_palette"] = "warm_day"
@@ -1730,6 +1783,9 @@ def generate_grounded_script(
             is_creative=is_creative,
             fallback_facts=fallback_facts,
         )
+        from creatoros.asset_library import resolve_and_cache_missing_assets
+
+        resolve_and_cache_missing_assets(payload, settings, router=router)
 
         return VideoScript.model_validate(payload)
     except Exception:

@@ -3002,6 +3002,17 @@ function buildCustomProp(spec, globalSec) {
   const col = parseInt((spec.color || '#64748b').replace('#', ''), 16) || 0x64748b;
   const colHex = spec.color || '#64748b';
   const sx = spec.sx || 1.0, sy = spec.sy || 1.0, sz = spec.sz || 1.0;
+  const emCol = spec.emissive ? (parseInt(String(spec.emissive).replace('#', ''), 16) || col) : null;
+  const matOpts = {};
+  if (emCol !== null) {
+    matOpts.emissive = emCol;
+    matOpts.emissiveIntensity = spec.emissiveIntensity != null ? spec.emissiveIntensity : 0.9;
+  }
+  if (spec.opacity != null && spec.opacity < 1.0) {
+    matOpts.transparent = true;
+    matOpts.opacity = spec.opacity;
+  }
+  const propMat = (cOverride, extra) => toonMat(cOverride != null ? cOverride : col, Object.assign({}, matOpts, extra || {}));
 
   let mesh;
   if (shape === 'sign_board' || shape === 'swatch_card') {
@@ -3097,8 +3108,23 @@ function buildCustomProp(spec, globalSec) {
   } else if (shape === 'cylinder') {
     mesh = makeMesh(new THREE.CylinderGeometry(0.45 * sx, 0.45 * sx, 1.0 * sy, 14), toonMat(col), 1.04);
   } else if (shape === 'sphere') {
-    mesh = makeMesh(new THREE.SphereGeometry(0.55, 16, 14), toonMat(col), 1.04);
+    mesh = makeMesh(new THREE.SphereGeometry(0.55, 16, 14), propMat(), 1.04);
     mesh.scale.set(sx, sy, sz);
+  } else if (shape === 'ring') {
+    mesh = makeMesh(new THREE.TorusGeometry(0.55 * sx, 0.08, 10, 28), propMat(), 1.03);
+    mesh.rotation.x = Math.PI * 0.42;
+  } else if (shape === 'star_cluster') {
+    mesh = new THREE.Group();
+    for (let si = 0; si < 8; si++) {
+      const ang = (si * Math.PI * 2) / 8 + globalSec * 0.4;
+      const rad = 0.65 + (si % 3) * 0.45;
+      const star = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.11 + (si % 2) * 0.05),
+        propMat(0xfef08a, { emissive: emCol || 0xfde047, emissiveIntensity: 1.2 })
+      );
+      star.position.set(Math.cos(ang) * rad * sx, ((si % 3) - 1) * 0.55 * sy, Math.sin(ang) * rad * 0.5);
+      mesh.add(star);
+    }
   } else if (shape === 'cone') {
     mesh = makeMesh(new THREE.ConeGeometry(0.55 * sx, 1.2 * sy, 10), toonMat(col), 1.04);
   } else if (shape === 'torus') {
@@ -3156,7 +3182,19 @@ function buildCustomProp(spec, globalSec) {
   else if (motion === 'bob') dy = Math.sin(globalSec * 3.0) * 0.16;
   else if (motion === 'sway') g.rotation.z = Math.sin(globalSec * 2.2) * 0.14;
   else if (motion === 'glide') dx = ((globalSec * 2.2 + 6) % 12) - 6;
-  else if (motion === 'pulse' || motion === 'grow') { const p = 1.0 + Math.sin(globalSec * 5.0) * 0.08; g.scale.set(p, p, p); }
+  else if (motion === 'travel_x') {
+    dx = ((globalSec * 2.8) % 4.6) - 2.3;
+    dy = Math.sin(globalSec * 5.0) * 0.10;
+  } else if (motion === 'orbit') {
+    dx = Math.cos(globalSec * 1.6) * 1.4;
+    dz = Math.sin(globalSec * 1.6) * 0.9;
+  } else if (motion === 'flicker_fade') {
+    const f = Math.max(0.15, 0.5 + 0.5 * Math.sin(globalSec * 9.0) * Math.exp(-(globalSec % 4.0) * 0.6));
+    g.scale.set(f, f, f);
+  } else if (motion === 'trail') {
+    g.rotation.y = globalSec * 0.9;
+    dz = (globalSec * 0.6) % 1.8;
+  } else if (motion === 'pulse' || motion === 'grow') { const p = 1.0 + Math.sin(globalSec * 5.0) * 0.08; g.scale.set(p, p, p); }
   else if (motion === 'pour' || motion === 'drip') {
     if (motion === 'pour' && shape !== 'liquid_pour') g.rotation.z = -0.55 - Math.sin(globalSec * 2.0) * 0.1;
     for (let di = 0; di < 4; di++) {

@@ -419,6 +419,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         saved = SchedulerStore(cfg.db_path).set_default_voice(req.voice)
         return {"default_voice": saved}
 
+    @app.get("/api/assets/library")
+    def list_procedural_asset_library() -> dict:
+        from creatoros.asset_library import AssetLibraryStore
+
+        return AssetLibraryStore(cfg.cache_dir).list_all()
+
+    @app.delete("/api/assets/library/{kind}/{name}")
+    def delete_procedural_asset(kind: str, name: str) -> dict:
+        from creatoros.asset_library import AssetLibraryStore
+
+        ok = AssetLibraryStore(cfg.cache_dir).delete(kind, name)
+        if not ok:
+            raise HTTPException(status_code=404, detail="Saved asset not found")
+        return {"deleted": True, "kind": kind, "name": name}
+
     @app.get("/api/jobs")
     def list_jobs() -> list[dict]:
         store = JobStore(cfg.db_path)

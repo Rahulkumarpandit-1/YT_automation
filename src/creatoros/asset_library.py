@@ -1,0 +1,282 @@
+"""Persistent procedural 3D asset library (auto-creates & caches missing objects, worlds, and characters)."""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+from pathlib import Path
+from typing import Any
+
+# Built-in 3D object keys already handled natively inside cartoon_visuals.py (`buildStoryObject`)
+BUILTIN_STORY_OBJECTS = {
+    "potted_plant", "plastic_plant", "watering_can", "acid_bottle", "drip_pipe",
+    "balcony_railing", "zoom_reticle_hud", "bed_frame", "money_tree", "coding_desk",
+    "dual_monitors", "skyscraper_floors", "vault_safe", "treasure_chest", "candy_jar",
+    "lie_detector", "coffee_machine", "fridge", "pizza", "mirror", "emu", "wheat_crop",
+    "army_truck", "television", "doorbell_camera", "lottery_ticket", "projector",
+    "delivery_bag", "smartphone", "fountain", "stage", "desk", "sofa", "newspaper",
+    "vault_door", "phone", "laptop",
+}
+
+_LIB_LOCK = threading.Lock()
+
+
+def _canon_key(raw: str) -> str:
+    return re.sub(r"[^a-z0-9_]+", "_", (raw or "").strip().lower()).strip("_")[:48]
+
+
+def _clamp_f(val: Any, default: float, lo: float, hi: float) -> float:
+    try:
+        return max(lo, min(hi, float(val)))
+    except (TypeError, ValueError):
+        return default
+
+
+def sanitize_prop_part(part: dict[str, Any]) -> dict[str, Any]:
+    """Normalize one procedural 3D primitive part for cartoon_visuals.buildCustomProp."""
+    valid_shapes = {
+        "box", "cylinder", "sphere", "cone", "torus", "arch", "screen", "plant", "tree",
+        "vehicle", "sign_board", "shelf_rack", "liquid_pour", "paint_roller_wall",
+        "stopwatch_dial", "swatch_card", "floor_crack", "bucket_bowl", "table_counter",
+        "cell_bars", "ring", "star_cluster",
+    }
+    valid_motions = {
+        "static", "spin", "bob", "pour", "drip", "glide", "sway", "pulse",
+        "paint_stroke", "tick", "grow", "travel_x", "orbit", "flicker_fade", "trail",
+    }
+    sh = str(part.get("shape") or "sphere").strip().lower()
+    mo = str(part.get("motion") or "static").strip().lower()
+    out: dict[str, Any] = {
+        "shape": sh if sh in valid_shapes else "sphere",
+        "color": str(part.get("color") or "#f8fafc")[:16],
+        "label": str(part.get("label") or "")[:24],
+        "x": _clamp_f(part.get("x"), 0.0, -4.5, 4.5),
+        "y": _clamp_f(part.get("y"), 1.2, -1.0, 5.5),
+        "z": _clamp_f(part.get("z"), -1.5, -8.0, 3.0),
+        "sx": _clamp_f(part.get("sx"), 1.0, 0.1, 5.0),
+        "sy": _clamp_f(part.get("sy"), 1.0, 0.1, 5.0),
+        "sz": _clamp_f(part.get("sz"), 1.0, 0.1, 5.0),
+        "rx": _clamp_f(part.get("rx"), 0.0, -3.2, 3.2),
+        "ry": _clamp_f(part.get("ry"), 0.0, -3.2, 3.2),
+        "rz": _clamp_f(part.get("rz"), 0.0, -3.2, 3.2),
+        "motion": mo if mo in valid_motions else "static",
+    }
+    emissive = str(part.get("emissive") or "").strip()[:16]
+    if emissive:
+        out["emissive"] = emissive
+        out["emissiveIntensity"] = _clamp_f(part.get("emissiveIntensity"), 0.9, 0.0, 2.5)
+    if part.get("opacity") is not None:
+        out["opacity"] = _clamp_f(part.get("opacity"), 1.0, 0.05, 1.0)
+    return out
+
+
+class AssetLibraryStore:
+    """Thread-safe JSON library persisting generated 3D objects, worlds, and character presets."""
+
+    def __init__(self, cache_dir: Path) -> None:
+        self.path = cache_dir / "procedural_assets.json"
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+
+    def _load(self) -> dict[str, dict[str, Any]]:
+        if not self.path.exists():
+            return {"objects": {}, "worlds": {}, "characters": {}}
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            return {
+                "objects": dict(data.get("objects") or {}),
+                "worlds": dict(data.get("worlds") or {}),
+                "characters": dict(data.get("characters") or {}),
+            }
+        except Exception:
+            return {"objects": {}, "worlds": {}, "characters": {}}
+
+    def _save(self, data: dict[str, dict[str, Any]]) -> None:
+        self.path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    def list_all(self) -> dict[str, dict[str, Any]]:
+        with _LIB_LOCK:
+            return self._load()
+
+    def get_object(self, name: str) -> list[dict[str, Any]] | None:
+        k = _canon_key(name)
+        if not k:
+            return None
+        with _LIB_LOCK:
+            entry = self._load()["objects"].get(k)
+            if isinstance(entry, dict) and isinstance(entry.get("parts"), list):
+                return [sanitize_prop_part(p) for p in entry["parts"]]
+        return None
+
+    def save_object(self, name: str, parts: list[dict[str, Any]], *, source: str = "llm") -> None:
+        k = _canon_key(name)
+        if not k or not parts:
+            return
+        clean = [sanitize_prop_part(p) for p in parts[:6] if isinstance(p, dict)]
+        if not clean:
+            return
+        with _LIB_LOCK:
+            data = self._load()
+            data["objects"][k] = {"name": k, "parts": clean, "source": source}
+            self._save(data)
+
+    def get_world(self, name: str) -> dict[str, Any] | None:
+        k = _canon_key(name)
+        with _LIB_LOCK:
+            return self._load()["worlds"].get(k) if k else None
+
+    def save_world(self, name: str, world_entry: dict[str, Any]) -> None:
+        k = _canon_key(name)
+        if not k or not isinstance(world_entry, dict):
+            return
+        with _LIB_LOCK:
+            data = self._load()
+            data["worlds"][k] = world_entry
+            self._save(data)
+
+    def get_character(self, name: str) -> dict[str, Any] | None:
+        k = _canon_key(name)
+        with _LIB_LOCK:
+            return self._load()["characters"].get(k) if k else None
+
+    def save_character(self, name: str, spec: dict[str, Any]) -> None:
+        k = _canon_key(name)
+        if not k or not isinstance(spec, dict):
+            return
+        with _LIB_LOCK:
+            data = self._load()
+            data["characters"][k] = spec
+            self._save(data)
+
+    def delete(self, kind: str, name: str) -> bool:
+        k = _canon_key(name)
+        if kind not in ("objects", "worlds", "characters") or not k:
+            return False
+        with _LIB_LOCK:
+            data = self._load()
+            if k in data[kind]:
+                del data[kind][k]
+                self._save(data)
+                return True
+        return False
+
+
+def _heuristic_object_blueprint(name: str) -> list[dict[str, Any]]:
+    """Deterministic fallback blueprint when offline so unknown 3D objects still render cleanly."""
+    k = _canon_key(name)
+    if "sun" in k:
+        return [
+            {"shape": "sphere", "color": "#facc15", "emissive": "#f59e0b", "emissiveIntensity": 1.35, "x": -1.6, "y": 2.8, "z": -3.2, "sx": 1.8, "sy": 1.8, "sz": 1.8, "motion": "pulse"},
+            {"shape": "ring", "color": "#fde047", "emissive": "#fbbf24", "emissiveIntensity": 0.9, "opacity": 0.55, "x": -1.6, "y": 2.8, "z": -3.2, "sx": 2.3, "sy": 2.3, "sz": 2.3, "motion": "spin"},
+        ]
+    if "earth" in k or "planet" in k:
+        return [
+            {"shape": "sphere", "color": "#2563eb", "emissive": "#1d4ed8", "emissiveIntensity": 0.35, "x": 1.4, "y": 1.8, "z": -2.2, "sx": 0.65, "sy": 0.65, "sz": 0.65, "motion": "spin"},
+            {"shape": "sphere", "color": "#22c55e", "x": 1.45, "y": 1.9, "z": -1.9, "sx": 0.28, "sy": 0.22, "sz": 0.22, "motion": "bob"},
+        ]
+    if "moon" in k:
+        return [
+            {"shape": "sphere", "color": "#e2e8f0", "emissive": "#94a3b8", "emissiveIntensity": 0.25, "x": -0.3, "y": 2.4, "z": -2.6, "sx": 0.42, "sy": 0.42, "sz": 0.42, "motion": "orbit"},
+        ]
+    if "photon" in k or "light_particle" in k or "flash" in k:
+        return [
+            {"shape": "sphere", "color": "#fef08a", "emissive": "#fde047", "emissiveIntensity": 1.6, "x": 0.0, "y": 2.2, "z": -2.0, "sx": 0.26, "sy": 0.26, "sz": 0.26, "motion": "travel_x"},
+        ]
+    if "galaxy" in k or "star" in k:
+        return [
+            {"shape": "star_cluster", "color": "#fef08a", "emissive": "#60a5fa", "emissiveIntensity": 1.2, "x": 0.0, "y": 2.4, "z": -3.5, "sx": 1.6, "sy": 1.6, "sz": 1.6, "motion": "trail"},
+        ]
+    if "timer" in k or "clock" in k:
+        return [
+            {"shape": "stopwatch_dial", "color": "#0f172a", "label": "08:20", "x": 0.0, "y": 3.1, "z": -1.2, "sx": 1.0, "sy": 1.0, "sz": 1.0, "motion": "tick"},
+        ]
+    return [
+        {"shape": "sign_board", "color": "#38bdf8", "label": k.replace("_", " ").upper()[:18], "x": 0.8, "y": 1.8, "z": -1.8, "sx": 0.9, "sy": 0.9, "sz": 0.9, "motion": "bob"},
+    ]
+
+
+def resolve_and_cache_missing_assets(
+    payload: dict[str, Any],
+    settings: Any,
+    *,
+    router: Any = None,
+) -> dict[str, int]:
+    """Ensure any unknown `story_objects` in payload are synthesized once, saved to library, and injected as `custom_props`."""
+    store = AssetLibraryStore(settings.cache_dir)
+    missing: list[str] = []
+    seen_missing: set[str] = set()
+    resolved_cache: dict[str, list[dict[str, Any]]] = {}
+
+    beats = payload.get("beats") or []
+    for b in beats:
+        if not isinstance(b, dict):
+            continue
+        for obj in b.get("story_objects") or []:
+            k = _canon_key(str(obj))
+            if not k or k in BUILTIN_STORY_OBJECTS or k in resolved_cache:
+                continue
+            cached = store.get_object(k)
+            if cached:
+                resolved_cache[k] = cached
+            elif k not in seen_missing:
+                seen_missing.add(k)
+                missing.append(k)
+
+        # Save reusable non-generic character presets by name when they have distinct world traits
+        for ch in b.get("cast") or []:
+            if isinstance(ch, dict) and ch.get("name"):
+                cname = _canon_key(str(ch["name"]))
+                if cname and cname not in ("hero", "narrator", "character", "friend", "witness") and (
+                    float(ch.get("scale", 1.0)) != 1.0 or ch.get("power_aura") or float(ch.get("float_y", 0.0)) > 0
+                ):
+                    if not store.get_character(cname):
+                        store.save_character(cname, ch)
+
+    synthesized_count = 0
+    if missing and router is not None:
+        try:
+            sys_msg = (
+                "You are a 3D Procedural Asset Designer for Three.js Shorts. "
+                "Design compact, recognizable multi-part 3D blueprints (1 to 4 geometric parts per object) for each requested object name. "
+                "Valid shapes: sphere, cylinder, box, cone, torus, ring, star_cluster, screen, sign_board, stopwatch_dial, vehicle, tree, plant. "
+                "Valid motions: static, spin, bob, pulse, travel_x, orbit, flicker_fade, trail, tick, sway, glide. "
+                "Return strict JSON: {\"objects\": {\"<name>\": [{\"shape\":..., \"color\":\"#hex\", \"emissive\":\"#hex\", \"emissiveIntensity\":1.0, \"opacity\":1.0, \"x\":0, \"y\":2.0, \"z\":-2.5, \"sx\":1.0, \"sy\":1.0, \"sz\":1.0, \"motion\":\"pulse\", \"label\":\"\"}]}}"
+            )
+            usr_msg = f"TOPIC: {payload.get('topic', '')}\nMISSING 3D OBJECTS: {missing[:10]}"
+            data, _ = router.complete_json(sys_msg, usr_msg)
+            objs = data.get("objects") if isinstance(data, dict) else {}
+            if isinstance(objs, dict):
+                for m_name in missing:
+                    parts = objs.get(m_name)
+                    if isinstance(parts, list) and parts:
+                        clean = [sanitize_prop_part(p) for p in parts[:5] if isinstance(p, dict)]
+                        if clean:
+                            store.save_object(m_name, clean, source="llm")
+                            resolved_cache[m_name] = clean
+                            synthesized_count += 1
+        except Exception:
+            pass
+
+    for m_name in missing:
+        if m_name not in resolved_cache:
+            bp = _heuristic_object_blueprint(m_name)
+            store.save_object(m_name, bp, source="heuristic")
+            resolved_cache[m_name] = bp
+            synthesized_count += 1
+
+    # Inject saved blueprints into beat.custom_props so cartoon_visuals renders them immediately
+    reused_count = 0
+    for b in beats:
+        if not isinstance(b, dict):
+            continue
+        existing_props = list(b.get("custom_props") or [])
+        for obj in b.get("story_objects") or []:
+            k = _canon_key(str(obj))
+            if k in resolved_cache:
+                reused_count += 1
+                for part in resolved_cache[k]:
+                    if len(existing_props) < 8:
+                        existing_props.append(dict(part))
+        b["custom_props"] = existing_props
+
+    return {"synthesized": synthesized_count, "injected": reused_count}
