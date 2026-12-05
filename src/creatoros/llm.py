@@ -501,7 +501,7 @@ _COMEDY_MODE_PAT = re.compile(r"\b(comedy|funny|skit|intern|coffee\s+machine|awk
 _MOVIE_MODE_PAT = re.compile(r"\b(snowpiercer|severance|parasite|squid\s+game|inception|interstellar|movie|series|episode|tail\s+section)\b")
 _MYSTERY_MODE_PAT = re.compile(r"\b(mystery|detective|vanish|disappear|secret\s+door|clue|missing|locked\s+room|elevator)\b")
 _ALT_WORLD_MODE_PAT = re.compile(
-    r"\b(in\s+this\s+(world|town|city|village)|in\s+a\s+town|tiny\s+humans?|miniature|shrunk|giant\s+world|superpower\w*|floating\s+number|above\s+their\s+heads?|level\s+\d+|anti[- ]?gravity|bizarre\s+rule)\b"
+    r"\b(in\s+this\s+(world|town|city|village)|in\s+a\s+town|iss?\s+sh[ae]h?[ae]r\s+m[ae]i?n?|tiny\s+humans?|miniature|shrunk|giant\s+world|superpower\w*|floating\s+number|above\s+their\s+heads?|level\s+\d+|anti[- ]?gravity|bizarre\s+rule)\b"
     r"|इस\s+(शहर|गाँव|दुनिया)\s+में"
 )
 
@@ -538,7 +538,7 @@ _STORY_STYLE_GUIDES = {
     ),
     "alt_world": (
         "GENRE: 'In This Town / World' Alternate-Reality Visual Story (invent a fresh, wild rule dynamically—NEVER reuse tired cliches!). "
-        "OPENING HOOK RULE (MANDATORY): Beat 1 (8-16 words) MUST literally start with 'In this town, ...' (for English) or 'इस शहर में...' / 'इस गाँव में...' (for Hindi/Hinglish), immediately dropping viewers into the town's bizarre rule AND a character caught in trouble/action! "
+        "OPENING HOOK RULE (MANDATORY): Beat 1 (8-16 words) MUST literally start with 'In this town, people...' (English), 'इस शहर में लोग...' (Hindi/Hinglish spoken `narration`), and 'Is shehar mein log...' (Hinglish `caption`/`headline`), immediately dropping viewers into the town's bizarre rule AND a character caught in trouble/action! "
         "Make the town's physical/visual rule IMMEDIATELY obvious in frame 1 (e.g., miniature humans next to giant everyday props, wild superpowers with glowing auras, floating stats/curses over heads, falling objects/weather, gravity glitches, etc.). "
         "Use `cast` procedural traits whenever the world involves size/powers/hovering/overhead stats: "
         "`scale` (0.25-2.0, e.g. 0.32 for miniature people vs normal 1.0/1.8 objects/giants), "
@@ -1789,7 +1789,7 @@ def suggest_original_topics(
             mode_desc = {
                 "whatif": "imaginative 'What If...' thought experiments",
                 "alt_world": (
-                    "vivid 'In This Town...' alternate-reality story premises—EVERY topic MUST start with 'In this town, ...' (English) or 'इस शहर में ...' (Hindi), "
+                    "vivid 'In This Town...' alternate-reality story premises—EVERY topic MUST start with 'In this town, people...' (English), 'Is shehar mein log...' (Hinglish), or 'इस शहर में लोग...' (Hindi), "
                     "inventing COMPLETELY ORIGINAL bizarre town rules every time "
                     "(micro/giant human sizes, absurd superpowers, weird weather/rainfall, weird gravity/time laws, bizarre social rules, etc.—NEVER repeat the same concept!)"
                 ),
