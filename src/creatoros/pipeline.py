@@ -313,9 +313,12 @@ class VideoFactoryPipeline:
                     if vis_crit["flagged_beats"] and (vis_crit["overall_visual_score"] < 72 or not vis_crit["passed"]):
                         ab_by_id = {ab.beat_id: ab for ab in aligned_beats}
                         sb_by_id = {sb.beat_id: sb for sb in script.beats}
+                        first_beat_id = script.beats[0].beat_id if script.beats else None
                         for fb in vis_crit["flagged_beats"][:2]:
                             bid = fb.get("beat_id")
                             rec_cam = fb.get("recommended_camera")
+                            if bid == first_beat_id and rec_cam == "wide_shot":
+                                rec_cam = "dramatic_zoom"
                             if bid in sb_by_id and bid in ab_by_id and rec_cam in valid_rec_cams and sb_by_id[bid].camera != rec_cam:
                                 sb_by_id[bid].camera = rec_cam
                                 repair_targets.append(ab_by_id[bid])

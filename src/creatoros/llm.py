@@ -1642,7 +1642,7 @@ def generate_grounded_script(
             '      "shot_type": "character_scene",\n'
             '      "prop_text": "",\n'
             '      "scene_palette": "warm_day",\n'
-            '      "camera": "wide_shot",\n'
+            '      "camera": "dramatic_zoom",\n'
             '      "mood": "smug",\n'
             '      "action": "point",\n'
             '      "prop": "megaphone",\n'

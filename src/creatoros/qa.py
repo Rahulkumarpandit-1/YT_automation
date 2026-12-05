@@ -328,6 +328,7 @@ def evaluate_rendered_keyframes(
     keyframes: list[tuple[str, object, Path]] = []
     frame_stats: list[dict] = []
 
+    first_beat_id = beats[0].beat_id if beats else None
     for b in beats:
         kf = visuals_dir / f"{b.beat_id}_keyframe.jpg"
         st = _inspect_keyframe_image(kf)
@@ -341,7 +342,7 @@ def evaluate_rendered_keyframes(
             flagged.append({
                 "beat_id": b.beat_id,
                 "issue": f"Scene is too dark (luma={st['mean_luma']})",
-                "recommended_camera": "wide_shot",
+                "recommended_camera": "dramatic_zoom" if b.beat_id == first_beat_id else "wide_shot",
             })
         elif st["mean_luma"] > 246.0:
             sc -= 30
@@ -386,7 +387,7 @@ def evaluate_rendered_keyframes(
                     "You are a 3D Animation Visual QA Director. Inspect these rendered video keyframes matching each beat below:\n"
                     f"{json.dumps(beat_summary, ensure_ascii=False)}\n"
                     "Check: (1) Do characters, expressions, props/objects, and background clearly match the narration? "
-                    "(2) Are any subjects blocked, tiny, dark, or badly framed?\n"
+                    "(2) Are any subjects blocked, tiny, dark, or badly framed? Never recommend wide_shot for the first beat.\n"
                     'Return ONLY valid JSON: {"visual_score": 0-100, "critique": "1-2 concise sentences", '
                     '"flagged_beats": [{"beat_id": "...", "issue": "...", "recommended_camera": "wide_shot|close_up|dramatic_zoom|prop_zoom|orbit_pan"}]}'
                 )
@@ -415,10 +416,14 @@ def evaluate_rendered_keyframes(
                         critique_note = str(parsed["critique"]).strip()[:260]
                     for fb in (parsed.get("flagged_beats") or [])[:4]:
                         if isinstance(fb, dict) and fb.get("beat_id"):
+                            bid = str(fb["beat_id"])
+                            rec_cam = str(fb.get("recommended_camera") or "dramatic_zoom")
+                            if bid == first_beat_id and rec_cam == "wide_shot":
+                                rec_cam = "dramatic_zoom"
                             flagged.append({
-                                "beat_id": str(fb["beat_id"]),
+                                "beat_id": bid,
                                 "issue": str(fb.get("issue") or "Visual framing improvement suggested")[:140],
-                                "recommended_camera": str(fb.get("recommended_camera") or "wide_shot"),
+                                "recommended_camera": rec_cam,
                             })
                     vision_used = True
         except Exception:
