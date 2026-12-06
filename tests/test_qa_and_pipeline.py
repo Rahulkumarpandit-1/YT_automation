@@ -668,6 +668,56 @@ def test_script_engagement_pinned_comment_and_genre_guard() -> None:
     assert payload["pinned_comment"] in desc
 
 
+def test_phase_s0_audit_helpers(tmp_path: Path) -> None:
+    import importlib.util
+    import sys
+    from PIL import Image, ImageDraw
+
+    spec = importlib.util.spec_from_file_location(
+        "audit_videos", Path(__file__).resolve().parents[1] / "scripts" / "audit_videos.py"
+    )
+    assert spec and spec.loader
+    av = importlib.util.module_from_spec(spec)
+    sys.modules["audit_videos"] = av
+    spec.loader.exec_module(av)
+
+    # Top-edge head crop detector: plain sky -> False; dark outline + upper skin -> True
+    sky = Image.new("RGB", (270, 480), (45, 110, 210))
+    assert av._is_top_edge_head_crop(sky)[0] is False
+
+    cropped = Image.new("RGB", (270, 480), (45, 110, 210))
+    d = ImageDraw.Draw(cropped)
+    d.rectangle([80, 0, 190, 22], fill=(35, 38, 48))
+    d.rectangle([82, 16, 188, 95], fill=(240, 200, 165))
+    assert av._is_top_edge_head_crop(cropped)[0] is True
+
+    ass_file = tmp_path / "subs.ass"
+    ass_file.write_text(
+        "[Script Info]\nPlayResY: 1920\n[V4+ Styles]\n"
+        "Style: Default,Montserrat,96,&H00FFFFFF,&H003CE6FF,&H000B0F19,&H96000000,-1,0,0,0,100,100,0,0,1,10,4,2,60,60,500,1\n",
+        encoding="utf-8",
+    )
+    mv, y_pct = av._parse_caption_position(ass_file)
+    assert mv == 500
+    assert y_pct == 74.0
+
+    sc = _sample_script()
+    sc.beats[0].prop = "document"
+    sc.beats[0].prop_text = ""
+    sc.beats[0].headline = "IGNORED"
+    sc.beats[1].prop = "document"
+    sc.beats[1].prop_text = "CONTRACT"
+    assert av._count_blank_held_props(sc) == 1
+
+    rows = [
+        {"genre": "horror", "duration_sec": 24.0, "camera_changes": 10, "longest_held_shot_sec": 2.4, "first_frame_luma": 100.0, "head_crop_frames": 0, "blank_held_props": 1, "caption_bottom_pct": 74.0},
+    ]
+    summ = av.summarize_by_genre(rows)
+    assert summ[0]["genre"] == "horror"
+    assert summ[0]["total_blank_held_props"] == 1
+
+
+
 
 
 
