@@ -205,7 +205,7 @@ class VideoFactoryPipeline:
                     and job.aspect_ratio == AspectRatio.SHORTS
                     and (self.settings.gemini_api_key or self.settings.groq_api_key or self.settings.openrouter_api_key)
                 ):
-                    ok_hook, _ = check_first_line_hook(script, genre=effective_story_mode, language=effective_lang)
+                    ok_hook, _ = check_first_line_hook(script, genre=effective_story_mode, language=effective_lang, settings=self.settings)
                     if not ok_hook:
                         _emit("script", 20, "Opening hook rejected by QA rules; regenerating Beat 0 once...")
                         try:
@@ -214,6 +214,7 @@ class VideoFactoryPipeline:
                                 self.settings,
                                 genre=effective_story_mode,
                                 language=effective_lang,
+                                context=dossier.summary,
                             )
                         except Exception:
                             pass

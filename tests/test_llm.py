@@ -327,6 +327,8 @@ def test_phase_s7_hook_candidates_validation_and_qa_retry(tmp_path) -> None:
                 "opener": "फ्रिज से 3 बजे किसी की सांस आई!",
                 "caption": "Fridge se 3 baje kisi ki saans aayi!",
                 "visual_element": "glowing_fridge_lock",
+                "rank": 1,
+                "rank_reason": "Strongest 3 AM threat",
                 "curiosity": 9, "curiosity_reason": "oddity",
                 "specificity": 8, "specificity_reason": "3 AM time",
                 "clarity": 9, "clarity_reason": "instant",
@@ -336,6 +338,8 @@ def test_phase_s7_hook_candidates_validation_and_qa_retry(tmp_path) -> None:
                 "opener": "क्यों मेरे पुराने फ्रिज में ताला लगा है?",
                 "caption": "Kyun mere fridge mein taala laga hai?",
                 "visual_element": "padlock",
+                "rank": 2,
+                "rank_reason": "Clear question",
                 "curiosity": 7, "curiosity_reason": "q",
                 "specificity": 7, "specificity_reason": "lock",
                 "clarity": 8, "clarity_reason": "clear",
@@ -345,6 +349,8 @@ def test_phase_s7_hook_candidates_validation_and_qa_retry(tmp_path) -> None:
                 "opener": "सुबह तक फ्रिज का तापमान -40 हो गया!",
                 "caption": "Temp -40 ho gaya!",
                 "visual_element": "frost -40",
+                "rank": 3,
+                "rank_reason": "Frost detail",
                 "curiosity": 6, "curiosity_reason": "cold",
                 "specificity": 8, "specificity_reason": "-40",
                 "clarity": 7, "clarity_reason": "ok",
@@ -395,5 +401,112 @@ def test_phase_s7_hook_candidates_validation_and_qa_retry(tmp_path) -> None:
     ok_bad, _ = check_first_line_hook(sc, genre="horror", language="hinglish")
     assert ok_bad is False
     repaired = regenerate_opening_hook_beat0(sc, settings, genre="horror", language="hinglish")
-    assert check_first_line_hook(repaired, genre="horror", language="hinglish")[0] is True
+    assert check_first_line_hook(repaired, genre="horror", language="hinglish", settings=settings)[0] is True
+
+
+@respx.mock
+def test_s7_followup_tighten_premise_rank_script_and_factcheck(tmp_path) -> None:
+    from creatoros.llm import _score_hook_candidates_list, _verify_hook_claims_against_sources, validate_opening_hook
+
+    cfg = Settings(GEMINI_API_KEY="fake-gemini", cache_dir=tmp_path, hook_max_words_en=10, hook_max_words_hi=12)
+    assert cfg.hook_word_limit("en") == 10
+    assert cfg.hook_word_limit("hinglish") == 12
+    assert cfg.hook_word_limit("hi") == 12
+
+    # 1. Word limit difference (11 words passes Hindi/Hinglish <=12, fails English <=10)
+    hi_11 = "आज सुबह हमारे शहर में इंसान पाँच सेंटीमीटर छोटा होकर उठा कैसे!"
+    assert validate_opening_hook(hi_11, genre="alt_world", language="hinglish", topic="इस शहर में लोग हर सुबह 5 सेंटीमीटर छोटे होकर उठते हैं", settings=cfg)[0] is True
+    en_11 = "One two three four five six seven eight nine ten eleven!"
+    assert validate_opening_hook(en_11, genre="mystery", language="en", settings=cfg)[0] is False
+
+    # 2. Standalone premise check rejects disconnected side-gags (drops "5 cm shrink" rule)
+    prem = "इस शहर में लोग हर सुबह 5 सेंटीमीटर छोटे होकर उठते हैं"
+    assert validate_opening_hook("मेरी शर्ट आज मुझे पैराशूट की तरह पहननी पड़ी!", genre="alt_world", language="hinglish", topic=prem, settings=cfg)[0] is False
+    assert validate_opening_hook("इस शहर में लोग हर सुबह 5 सेमी घटते क्यों हैं?", genre="alt_world", language="hinglish", topic=prem, settings=cfg)[0] is True
+
+    # 3. Studio script check rejects pure Roman Hinglish spoken narration in 'hinglish' mode
+    ok_roman, reasons_roman = validate_opening_hook("Padosi har raat nakli paudhon ko paani kyun pilata hai?", genre="twist_story", language="hinglish", settings=cfg)
+    assert ok_roman is False
+    assert any("devanagari" in r.lower() for r in reasons_roman)
+
+    # 4. Length-only reject gets tightened once by LLM and wins via forced ranking (no identical 9/10 ties)
+    overlong_cand = {
+        "opener": "इस शहर में हर सुबह उठते ही इंसान पांच सेंटीमीटर छोटा होकर उठता क्यों है!",
+        "caption": "Is shehar mein har subah 5 cm kam kyun hota hai?",
+        "visual_element": "tiny human beside shoe",
+        "rank": 1,
+        "rank_reason": "Keeps exact 5cm shrink premise",
+    }
+    short_cand = {
+        "opener": "हर सुबह 5 सेमी घटने से शहर घबरा गया!",
+        "caption": "Har subah 5 cm ghatne se shahar ghabra gaya!",
+        "visual_element": "tiny house door",
+        "rank": 1,
+        "rank_reason": "Tied initial rank",
+    }
+    tighten_resp = {"tightened": [{"idx": 0, "opener": "इस शहर में लोग रोज़ सुबह 5 सेमी छोटे क्यों होते हैं?", "caption": "Har subah 5 cm chote kyun?"}]}
+    rank_resp = {"ranked": [{"idx": 0, "rank": 1, "reason": "Clearer direct question & premise hook"}, {"idx": 1, "rank": 2, "reason": "Good urgency but less direct"}]}
+
+    respx.post(url__startswith="https://generativelanguage.googleapis.com/").mock(
+        side_effect=[
+            httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(tighten_resp)}]}}]}),
+            httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(rank_resp)}]}}]}),
+            httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "text": json.dumps(
+                                            {
+                                                "supported": False,
+                                                "issue": "Source never confirms half the internet failed",
+                                                "verified_opener": "Eleven lines of deleted code crashed thousands of apps.",
+                                                "verified_caption": "11 lines crashed thousands of apps",
+                                            }
+                                        )
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+            ),
+        ]
+    )
+    from creatoros.llm import LLMRouter
+
+    router = LLMRouter(cfg)
+    try:
+        cands, best = _score_hook_candidates_list(
+            [overlong_cand, short_cand],
+            genre="alt_world",
+            language="hinglish",
+            topic=prem,
+            router=router,
+            settings=cfg,
+        )
+        assert best is not None
+        assert best["opener"] == "इस शहर में लोग रोज़ सुबह 5 सेमी छोटे क्यों होते हैं?"
+        assert {c["rank"] for c in cands if c["valid"]} == {1, 2}
+
+        # 5. Factual verification rewrites unsupported overclaims in mystery / true_story
+        verified = _verify_hook_claims_against_sources(
+            router,
+            chosen_hook={"opener": "Eleven lines of text paralyzed half the internet.", "caption": "Half internet", "rank": 1, "rank_reason": "Punchy"},
+            topic="Left-pad npm incident",
+            context="Fact f1: Deleting an 11-line npm package broke thousands of Node.js builds globally.",
+            genre="mystery",
+            language="en",
+            word_limit=10,
+            lang_block="",
+            settings=cfg,
+        )
+        assert "half the internet" not in verified["opener"].lower()
+        assert "thousands of apps" in verified["opener"].lower()
+    finally:
+        router.close()
+
 

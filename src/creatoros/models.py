@@ -248,11 +248,13 @@ class StoryboardBeat(BaseModel):
 
 
 class HookCandidate(BaseModel):
-    """Single scored opening-line candidate generated for Phase S7 hook optimization."""
+    """Single ranked opening-line candidate generated for Phase S7 hook optimization."""
 
     opener: str
     caption: str = ""
     visual_element: str = ""
+    rank: int = 0
+    rank_reason: str = ""
     curiosity: int = Field(default=0, ge=0, le=10)
     curiosity_reason: str = ""
     specificity: int = Field(default=0, ge=0, le=10)

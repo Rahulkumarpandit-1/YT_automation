@@ -105,6 +105,11 @@ class Settings(BaseSettings):
     default_fps: int = 30
     animate_on_twos: bool = True
     whisper_model_size: str = "small"
+    hook_max_words_en: int = 10
+    hook_max_words_hi: int = 12
+
+    def hook_word_limit(self, language: str = "en") -> int:
+        return self.hook_max_words_hi if (language or "en").strip().lower() in ("hi", "hinglish") else self.hook_max_words_en
 
     @property
     def models_dir(self) -> Path:

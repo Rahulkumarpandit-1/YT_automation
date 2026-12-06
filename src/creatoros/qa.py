@@ -29,13 +29,25 @@ def _norm_tokens(text: str) -> set[str]:
     return set(tokens)
 
 
-def check_first_line_hook(script: VideoScript, *, genre: str = "auto", language: str = "en") -> tuple[bool, list[str]]:
+def check_first_line_hook(
+    script: VideoScript,
+    *,
+    genre: str = "auto",
+    language: str = "en",
+    settings: Settings | None = None,
+) -> tuple[bool, list[str]]:
     """Reject a final script whose Beat 1 opening line breaks Phase S7 hook rules."""
     if not script.beats:
         return False, ["Script has no beats."]
     from creatoros.llm import validate_opening_hook
 
-    return validate_opening_hook(script.beats[0].narration, genre=genre, language=language)
+    return validate_opening_hook(
+        script.beats[0].narration,
+        genre=genre,
+        language=language,
+        topic=script.topic,
+        settings=settings,
+    )
 
 
 def evaluate_script_and_animation(
@@ -93,7 +105,7 @@ def evaluate_script_and_animation(
             hook_score -= 18
             issues.append("Horror script leaked 'In this town' alt-world phrasing into Beat 1.")
             fixes.append("Open Horror immediately on 3 AM dread or an eerie personal anomaly.")
-        ok_s7, s7_reasons = check_first_line_hook(script, genre=story_mode or "auto", language=language or "en")
+        ok_s7, s7_reasons = check_first_line_hook(script, genre=story_mode or "auto", language=language or "en", settings=settings)
         if not ok_s7:
             hard_reasons = [r for r in s7_reasons if not (r.startswith("Too long") and len(hook_text.split()) <= 14)]
             if hard_reasons:
