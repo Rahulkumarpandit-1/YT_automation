@@ -75,6 +75,7 @@ class VideoFactoryPipeline:
         allow_template_fallback: bool = True,
         auto_polish_for_publish: bool = False,
         min_publish_score: int = 76,
+        style_profile: str | None = None,
         progress_cb: Callable[[str, int, str], None] | None = None,
     ) -> tuple[JobRecord, VideoScript, QAReport]:
         def _emit(stage: str, pct: int, detail: str) -> None:
@@ -124,6 +125,15 @@ class VideoFactoryPipeline:
             language.value if isinstance(language, Language) else (language or saved_meta.get("language") or self.settings.default_language)
         ).strip().lower()
         effective_voice = voice or saved_meta.get("voice") or "Puck"
+        from creatoros.style_profiles import apply_style_profile_to_script, select_style_profile
+
+        requested_style_profile = style_profile or saved_meta.get("style_profile")
+        resolved_profile = select_style_profile(
+            job.topic,
+            effective_story_mode,
+            has_custom_script=has_custom_script,
+            style_override=requested_style_profile,
+        )
 
         dossier_path = work_dir / "dossier.json"
         script_path = work_dir / "script.json"
@@ -198,6 +208,7 @@ class VideoFactoryPipeline:
                         visual_style=effective_style.value,
                         story_mode=effective_story_mode,
                         language=effective_lang,
+                        style_profile=resolved_profile.profile_id,
                     )
                 if (
                     not use_exact_custom_lines
@@ -222,6 +233,22 @@ class VideoFactoryPipeline:
                 job = self.store.update_status(job.job_id, JobStatus.SCRIPTED)
             else:
                 script = VideoScript.model_validate_json(script_path.read_text(encoding="utf-8"))
+                if not getattr(script, "style_profile", "") or (requested_style_profile and requested_style_profile != script.style_profile):
+                    resolved_profile = select_style_profile(
+                        job.topic,
+                        effective_story_mode,
+                        has_custom_script=has_custom_script,
+                        style_override=requested_style_profile,
+                    )
+                    apply_style_profile_to_script(script, resolved_profile, apply_visual_defaults=True)
+                    script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
+                else:
+                    resolved_profile = select_style_profile(
+                        job.topic,
+                        effective_story_mode,
+                        has_custom_script=has_custom_script,
+                        style_override=script.style_profile,
+                    )
 
             audience_path = work_dir / "audience_report.json"
             if not audience_path.exists():
@@ -313,6 +340,7 @@ class VideoFactoryPipeline:
                         height=height,
                         aspect_ratio=job.aspect_ratio,
                         words_per_chunk=2,
+                        caption_colors=resolved_profile.caption_colors,
                     )
                     _emit("render_3d", 44, f"Starting 3D character & world engine ({len(aligned_beats)} scenes)...")
                     cartoon_renderer = CartoonRenderer(self.settings)
@@ -380,6 +408,7 @@ class VideoFactoryPipeline:
                         width=width,
                         height=height,
                         aspect_ratio=job.aspect_ratio,
+                        caption_colors=resolved_profile.caption_colors,
                     )
                     _emit("render_3d", 46, f"Rendering visual clips ({len(aligned_beats)} scenes)...")
                     renderer = VisualRenderer(self.settings)
@@ -405,7 +434,29 @@ class VideoFactoryPipeline:
                         width=width,
                         height=height,
                         aspect_ratio=job.aspect_ratio,
+                        words_per_chunk=2 if (effective_style == VisualStyle.CARTOON and job.aspect_ratio == AspectRatio.SHORTS) else 3,
+                        caption_colors=resolved_profile.caption_colors,
                     )
+                if effective_style == VisualStyle.CARTOON and job.aspect_ratio == AspectRatio.SHORTS:
+                    missing_vis = any(not ab.visual_path or not Path(ab.visual_path).exists() for ab in aligned_beats)
+                    if missing_vis:
+                        _emit("render_3d", 48, f"Rendering 3D character & world engine ({len(aligned_beats)} scenes)...")
+                        aligned_beats = CartoonRenderer(self.settings).render_beats(
+                            script,
+                            aligned_beats,
+                            narration_wav,
+                            work_dir / "visuals",
+                            aspect_ratio=job.aspect_ratio,
+                            progress_cb=lambda done, tot, msg: _emit(
+                                "render_3d",
+                                48 + int(round(36.0 * done / max(1, tot))),
+                                msg,
+                            ),
+                        )
+                        aligned_path.write_text(
+                            json.dumps([ab.model_dump() for ab in aligned_beats], indent=2),
+                            encoding="utf-8",
+                        )
 
             # Stage 4: FFmpeg Video & Audio Composition + Thumbnail
             thumb_png = work_dir / "thumbnail.png"
@@ -500,7 +551,15 @@ class VideoFactoryPipeline:
                             script, work_dir / "audio", language=effective_lang, voice=effective_voice, story_mode=effective_story_mode
                         )
                         aligned_beats = aligner2.align_continuous_narration(script.beats, narration_wav, language=effective_lang)
-                        write_kinetic_ass_subtitles(aligned_beats, ass_path, width=width, height=height, aspect_ratio=job.aspect_ratio, words_per_chunk=2)
+                        write_kinetic_ass_subtitles(
+                            aligned_beats,
+                            ass_path,
+                            width=width,
+                            height=height,
+                            aspect_ratio=job.aspect_ratio,
+                            words_per_chunk=2,
+                            caption_colors=resolved_profile.caption_colors,
+                        )
                         aligned_beats = CartoonRenderer(self.settings).render_beats(script, aligned_beats, narration_wav, work_dir / "visuals", aspect_ratio=job.aspect_ratio)
                     else:
                         tts2 = KokoroVoiceEngine(self.settings)

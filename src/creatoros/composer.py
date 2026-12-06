@@ -72,7 +72,9 @@ class VideoComposer:
             if music_dir.exists()
             else []
         )
-        music_path = random.choice(custom_tracks) if custom_tracks else ambient_path
+        music_mood = (getattr(script, "music_mood", "") or "").strip().lower()
+        mood_tracks = [p for p in custom_tracks if music_mood and music_mood in p.stem.lower()]
+        music_path = random.choice(mood_tracks or custom_tracks) if custom_tracks else ambient_path
 
         inputs: list[str] = ["-i", str(stitched_video), "-i", str(narration_wav)]
         has_music = music_path.exists()

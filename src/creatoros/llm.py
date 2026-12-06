@@ -2083,8 +2083,11 @@ def generate_grounded_script(
     visual_style: str = "cartoon",
     story_mode: str = "auto",
     language: str = "en",
+    style_profile: str | None = None,
 ) -> VideoScript:
     """Two-pass script generation (What-If / Plot-Twist / Comedy / Mystery OR true-story) + critic."""
+    from creatoros.style_profiles import apply_style_profile_to_script, select_style_profile
+
     router = LLMRouter(settings)
     context = _format_dossier_context(dossier)
     lang_block = _language_directive(language)
@@ -2095,6 +2098,14 @@ def generate_grounded_script(
         ) + "\n"
 
     resolved_genre = classify_story_mode(dossier.topic, story_mode)
+    active_profile = select_style_profile(dossier.topic, resolved_genre, style_override=style_profile)
+    profile_guide = (
+        f"\nSTYLE PROFILE [{active_profile.display_name}]: "
+        f"Prefer palette={active_profile.scene_palette}, arch_theme={active_profile.arch_theme}, "
+        f"settings={','.join(active_profile.setting_pool[:4])}, props={','.join(active_profile.prop_pool[:5])}, "
+        f"cameras={','.join(active_profile.camera_tendencies[:4])}, particles={active_profile.particle_type}, "
+        f"character_style={active_profile.default_character_style}.\n"
+    )
     is_creative = resolved_genre in _CREATIVE_STORY_MODES
     hook_word_limit = _resolve_hook_word_limit(language, settings=settings)
     hook_schema_block = ""
@@ -2202,6 +2213,7 @@ def generate_grounded_script(
             "Valid scene_type: hook_card, stat_callout, timeline_card, diagram_split, outro_loop.\n"
             "Valid sfx: none, whoosh, pop, riser, impact, tick, boing, ding, cash.\n"
             f"{guidance_block}"
+            + f"{profile_guide}"
             + f"{hook_schema_block}"
             + (f"STORY CONTEXT / USER DIRECTION:\n{context}\n\n" if context else "")
             + "Return strict JSON matching:\n"
@@ -2558,10 +2570,12 @@ def generate_grounded_script(
 
         resolve_and_cache_missing_assets(payload, settings, router=router)
 
-        return VideoScript.model_validate(payload)
+        script_out = VideoScript.model_validate(payload)
+        return apply_style_profile_to_script(script_out, active_profile)
     except Exception:
         if allow_template_fallback:
-            return build_grounded_template_script(dossier, aspect_ratio=aspect_ratio, language=language)
+            fb_script = build_grounded_template_script(dossier, aspect_ratio=aspect_ratio, language=language)
+            return apply_style_profile_to_script(fb_script, active_profile, apply_visual_defaults=True)
         raise
     finally:
         router.close()

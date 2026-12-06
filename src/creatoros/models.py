@@ -137,6 +137,7 @@ class CharacterSpec(BaseModel):
     shirt_style: Literal["suit", "vest", "stripes", "lab_coat", "overalls", "hoodie", "casual", "uniform", "tank_top", "apron"] = "casual"
     accessory: Literal["none", "mustache", "glasses", "monocle", "beard"] = "none"
     body_build: Literal["slim", "average", "heavy", "muscular"] = "average"
+    character_style: Literal["pill_stickman", "stickman", "full_body", "chibi", "noir_silhouette", "bot", "stocky_authority"] = "pill_stickman"
     scale: float = Field(default=1.0, ge=0.2, le=2.2)
     power_aura: str = Field(default="", max_length=24)
     float_y: float = Field(default=0.0, ge=0.0, le=2.5)
@@ -294,6 +295,8 @@ class VideoScript(BaseModel):
     pinned_comment: str = ""
     chosen_opener: str = ""
     hook_candidates: list[HookCandidate] = Field(default_factory=list)
+    style_profile: str = ""
+    music_mood: str = ""
     llm_provider_used: str = "template"
     fact_check_notes: list[str] = Field(default_factory=list)
     beats: list[StoryboardBeat] = Field(min_length=3)

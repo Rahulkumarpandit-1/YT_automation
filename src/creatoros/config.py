@@ -57,6 +57,7 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        populate_by_name=True,
     )
 
     # Optional LLM API keys
@@ -104,6 +105,7 @@ class Settings(BaseSettings):
     default_visual_style: Literal["cartoon", "documentary"] = "cartoon"
     default_fps: int = 30
     animate_on_twos: bool = True
+    render_quality: Literal["fast", "balanced", "rich"] = Field(default="balanced", alias="CREATOROS_RENDER_QUALITY")
     whisper_model_size: str = "small"
     hook_max_words_en: int = 10
     hook_max_words_hi: int = 12

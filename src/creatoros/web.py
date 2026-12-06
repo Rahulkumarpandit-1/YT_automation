@@ -68,6 +68,7 @@ class CreateJobRequest(BaseModel):
     aspect_ratio: AspectRatio = AspectRatio.SHORTS
     visual_style: VisualStyle = VisualStyle.CARTOON
     story_mode: StoryMode = StoryMode.AUTO
+    style_profile: str | None = Field(default=None, max_length=32)
     language: Language = Language.HINGLISH
     voice: str | None = Field(default=None, max_length=32)
     custom_script: str | None = Field(default=None, max_length=6000)
@@ -284,6 +285,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         preserve_exact_script: bool,
         use_llm_director: bool,
         topic_id: str | None,
+        style_profile: str | None = None,
     ) -> None:
         with active_lock:
             if job_id in render_states:
@@ -314,6 +316,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 preserve_exact_script=preserve_exact_script,
                 use_llm_director=use_llm_director,
                 job_id=job_id,
+                style_profile=style_profile,
                 progress_cb=_on_progress,
             )
             if topic_id and qa.passed:
@@ -339,6 +342,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         preserve_exact_script: bool,
         use_llm_director: bool,
         topic_id: str | None,
+        style_profile: str | None = None,
         signature: str = "",
     ) -> int:
         with active_lock:
@@ -370,6 +374,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             preserve_exact_script,
             use_llm_director,
             topic_id,
+            style_profile,
         )
         return pos
 
@@ -570,6 +575,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "voice": chosen_voice,
                     "language": req.language.value,
                     "visual_style": req.visual_style.value,
+                    "style_profile": (req.style_profile or "").strip() or None,
                 }
             ),
             encoding="utf-8",
@@ -590,6 +596,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             preserve_exact_script=req.preserve_exact_script,
             use_llm_director=req.use_llm_director,
             topic_id=req.topic_id,
+            style_profile=(req.style_profile or "").strip() or None,
             signature=sig,
         )
         with active_lock:
@@ -1752,6 +1759,21 @@ STUDIO_HTML = """<!DOCTYPE html>
           <option value="true_story">Wild True Story (Wikipedia Facts)</option>
           <option value="custom">My Own Script / Custom Direction Only</option>
         </select>
+        <select id="style-profile-input" title="Optional visual style profile override (Smart Mix picks automatically)">
+          <option value="auto">Visual Style: Auto (Smart Mix by Genre &amp; Topic)</option>
+          <option value="comedy_skit">Visual Style: Comedy Skit (Sunny Pop)</option>
+          <option value="horror">Visual Style: Horror (Midnight Crimson)</option>
+          <option value="movie_series">Visual Style: Movie Series (Cinematic Teal &amp; Gold)</option>
+          <option value="twist_story">Visual Style: Plot Twist (Twilight Mystery)</option>
+          <option value="mystery">Visual Style: Mystery (Detective Nocturne)</option>
+          <option value="whatif">Visual Style: What-If (Wonder Pop)</option>
+          <option value="alt_world">Visual Style: Alt World (Surreal Pastel)</option>
+          <option value="true_story">Visual Style: True Story (Crisp Documentary)</option>
+          <option value="money_economy">Visual Style: Money &amp; Economy (Emerald Vault)</option>
+          <option value="tech">Visual Style: Tech &amp; Code (Cyber Cyan)</option>
+          <option value="history">Visual Style: History &amp; Oddity (Sepia Archive)</option>
+          <option value="custom">Visual Style: Custom (Studio Clean)</option>
+        </select>
         <input id="topic-input" placeholder="Enter topic / premise (blank = Random in selected genre)" />
         <div class="chip-row">
           <span class="chip" onclick="useIdeaChip('Snowpiercer tail vs luxury dining car','movie_series')">Snowpiercer</span>
@@ -2908,6 +2930,8 @@ async function submitJob(topicOverride=null, topicId=null) {
     const visual_style = styleEl ? styleEl.value : 'cartoon';
     const modeEl = document.getElementById('story-mode-input');
     const selected_mode = modeEl ? modeEl.value : 'auto';
+    const spEl = document.getElementById('style-profile-input');
+    const style_profile = (spEl && spEl.value && spEl.value !== 'auto') ? spEl.value : null;
     const exactEl = document.getElementById('exact-script-input');
     const preserve_exact_script = exactEl ? (exactEl.value === 'true') : false;
     const story_mode = (custom_script && preserve_exact_script) ? 'custom' : selected_mode;
@@ -2921,7 +2945,7 @@ async function submitJob(topicOverride=null, topicId=null) {
     const res = await fetch('/api/jobs', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({
-        topic, aspect_ratio, visual_style, story_mode, language, voice,
+        topic, aspect_ratio, visual_style, story_mode, style_profile, language, voice,
         custom_script: custom_script || null,
         preserve_exact_script,
         use_llm_director,

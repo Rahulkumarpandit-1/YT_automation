@@ -1,0 +1,574 @@
+{
+  "auto": {
+    "profile_id": "auto",
+    "display_name": "Auto (Balanced Pop)",
+    "story_mode": "auto",
+    "scene_palette": "warm_day",
+    "arch_theme": "default",
+    "palette_spec": {
+      "top": "#1d4ed8",
+      "mid": "#60a5fa",
+      "lowMid": "#bae6fd",
+      "bot": "#fde68a",
+      "fog": "#e0e7ff",
+      "sun": "#fff7ed",
+      "sunInt": 1.08,
+      "amb": "#e0f2fe",
+      "ambInt": 0.78,
+      "rim": "#fde68a",
+      "rimInt": 0.92
+    },
+    "lighting": {
+      "spotColor": "#fff3c4",
+      "spotInt": 1.85
+    },
+    "color_grade": {
+      "tint_rgba": "rgba(255, 248, 230, 0.04)",
+      "vignette_rgba": "rgba(15, 23, 42, 0.36)",
+      "bottom_scrim_rgba": "rgba(12, 8, 18, 0.36)"
+    },
+    "setting_pool": ["city_avenue", "apartment_room", "office_desk", "cafe_street"],
+    "prop_pool": ["phone", "document", "coffee", "flashlight"],
+    "camera_tendencies": ["dramatic_zoom", "two_shot", "close_up", "over_shoulder", "wide_shot"],
+    "fx_set": ["zoom_punch", "flash", "shock_rings"],
+    "particle_type": "dust",
+    "weather": "auto",
+    "caption_colors": {
+      "primary_hex": "#FFFFFF",
+      "highlight_hex": "#FFE63C",
+      "key_highlight_hex": "#4ADE80",
+      "outline_hex": "#000000"
+    },
+    "music_mood": "neutral_pulse",
+    "default_character_style": "pill_stickman",
+    "alt_character_style": "pill_stickman"
+  },
+  "comedy_skit": {
+    "profile_id": "comedy_skit",
+    "display_name": "Comedy Skit (Sunny Pop)",
+    "story_mode": "comedy_skit",
+    "scene_palette": "warm_day",
+    "arch_theme": "default",
+    "palette_spec": {
+      "top": "#0284c7",
+      "mid": "#38bdf8",
+      "lowMid": "#fef08a",
+      "bot": "#fed7aa",
+      "fog": "#e0f2fe",
+      "sun": "#fffbeb",
+      "sunInt": 1.18,
+      "amb": "#fef9c3",
+      "ambInt": 0.86,
+      "rim": "#facc15",
+      "rimInt": 1.0
+    },
+    "lighting": {
+      "spotColor": "#fef08a",
+      "spotInt": 2.05
+    },
+    "color_grade": {
+      "tint_rgba": "rgba(254, 240, 138, 0.06)",
+      "vignette_rgba": "rgba(30, 27, 75, 0.26)",
+      "bottom_scrim_rgba": "rgba(15, 23, 42, 0.34)"
+    },
+    "setting_pool": ["office_desk", "cafe_street", "apartment_room", "city_avenue"],
+    "prop_pool": ["coffee", "phone", "laptop", "clipboard", "mug"],
+    "camera_tendencies": ["reaction_cut", "two_shot", "close_up", "over_shoulder", "dutch_tilt"],
+    "fx_set": ["zoom_punch", "shock_rings", "speed_lines", "confetti"],
+    "particle_type": "sparks",
+    "weather": "clear",
+    "caption_colors": {
+      "primary_hex": "#FFFFFF",
+      "highlight_hex": "#FFEA00",
+      "key_highlight_hex": "#4ADE80",
+      "outline_hex": "#0B0F19"
+    },
+    "music_mood": "upbeat_quirky",
+    "default_character_style": "pill_stickman",
+    "alt_character_style": "pill_stickman"
+  },
+  "horror": {
+    "profile_id": "horror",
+    "display_name": "Horror (Midnight Crimson)",
+    "story_mode": "horror",
+    "scene_palette": "noir_night",
+    "arch_theme": "gritty_slum",
+    "palette_spec": {
+      "top": "#020617",
+      "mid": "#0f172a",
+      "lowMid": "#450a0a",
+      "bot": "#1e1b4b",
+      "fog": "#0f172a",
+      "sun": "#93c5fd",
+      "sunInt": 0.86,
+      "amb": "#475569",
+      "ambInt": 0.62,
+      "rim": "#ef4444",
+      "rimInt": 1.32
+    },
+    "lighting": {
+      "spotColor": "#e0f2fe",
+      "spotInt": 1.78
+    },
+    "color_grade": {
+      "tint_rgba": "rgba(30, 58, 138, 0.11)",
+      "vignette_rgba": "rgba(10, 4, 16, 0.56)",
+      "bottom_scrim_rgba": "rgba(5, 5, 14, 0.44)"
+    },
+    "setting_pool": ["apartment_room", "city_avenue", "office_desk", "village_square"],
+    "prop_pool": ["flashlight", "candle", "key", "phone", "mirror"],
+    "camera_tendencies": ["dramatic_zoom", "dutch_tilt", "close_up", "tracking_shot", "low_angle"],
+    "fx_set": ["shake", "flash", "shock_rings", "impact_flash"],
+    "particle_type": "embers",
+    "weather": "embers",
+    "caption_colors": {
+      "primary_hex": "#F8FAFC",
+      "highlight_hex": "#FF4D4D",
+      "key_highlight_hex": "#7DD3FC",
+      "outline_hex": "#020617"
+    },
+    "music_mood": "eerie_drone",
+    "default_character_style": "pill_stickman",
+    "alt_character_style": "noir_silhouette"
+  },
+  "movie_series": {
+    "profile_id": "movie_series",
+    "display_name": "Movie Series (Cinematic Teal & Gold)",
+    "story_mode": "movie_series",
+    "scene_palette": "sunset_gold",
+    "arch_theme": "luxury_gold",
+    "palette_spec": {
+      "top": "#0f172a",
+      "mid": "#1e3a5f",
+      "lowMid": "#fb7185",
+      "bot": "#fde68a",
+      "fog": "#334155",
+      "sun": "#fed7aa",
+      "sunInt": 1.12,
+      "amb": "#93c5fd",
+      "ambInt": 0.74,
+      "rim": "#38bdf8",
+      "rimInt": 1.24
+    },
+    "lighting": {
+      "spotColor": "#fde68a",
+      "spotInt": 2.05
+    },
+    "color_grade": {
+      "tint_rgba": "rgba(217, 119, 6, 0.06)",
+      "vignette_rgba": "rgba(9, 13, 28, 0.50)",
+      "bottom_scrim_rgba": "rgba(8, 12, 24, 0.42)"
+    },
+    "setting_pool": ["snowy_rails", "city_avenue", "courtroom", "royal_mahal"],
+    "prop_pool": ["briefcase", "document", "weapon", "radio"],
+    "camera_tendencies": ["establishing_crane", "dramatic_zoom", "over_shoulder", "low_angle", "orbit_pan"],
+    "fx_set": ["impact_flash", "shake", "speed_lines", "zoom_punch"],
+    "particle_type": "snow",
+    "weather": "auto",
+    "caption_colors": {
+      "primary_hex": "#FFFFFF",
+      "highlight_hex": "#F59E0B",
+      "key_highlight_hex": "#38BDF8",
+      "outline_hex": "#090D16"
+    },
+    "music_mood": "cinematic_epic",
+    "default_character_style": "pill_stickman",
+    "alt_character_style": "noir_silhouette"
+  },
+  "twist_story": {
+    "profile_id": "twist_story",
+    "display_name": "Plot Twist (Twilight Mystery)",
+    "story_mode": "twist_story",
+    "scene_palette": "sunset_gold",
+    "arch_theme": "default",
+    "palette_spec": {
+      "top": "#1e1b4b",
+      "mid": "#6d28d9",
+      "lowMid": "#f472b6",
+      "bot": "#fde68a",
+      "fog": "#312e81",
+      "sun": "#fef3c7",
+      "sunInt": 1.05,
+      "amb": "#ddd6fe",
+      "ambInt": 0.76,
+      "rim": "#f59e0b",
+      "rimInt": 1.15
+    },
+    "lighting": {
+      "spotColor": "#fef08a",
+      "spotInt": 1.92
+    },
+    "color_grade": {
+      "tint_rgba": "rgba(109, 40, 217, 0.07)",
+      "vignette_rgba": "rgba(15, 10, 32, 0.46)",
+      "bottom_scrim_rgba": "rgba(10, 8, 22, 0.40)"
+    },
+    "setting_pool": ["apartment_room", "cafe_street", "city_avenue", "village_square"],
+    "prop_pool": ["magnifying_glass", "key", "letter", "phone", "watering_can"],
+    "camera_tendencies": ["dramatic_zoom", "close_up", "over_shoulder", "dutch_tilt", "reaction_cut"],
+    "fx_set": ["flash", "zoom_punch", "shock_rings"],
+    "particle_type": "dust",
+    "weather": "auto",
+    "caption_colors": {
+      "primary_hex": "#FFFFFF",
+      "highlight_hex": "#FDE047",
+      "key_highlight_hex": "#C084FC",
+      "outline_hex": "#0F172A"
+    },
+    "music_mood": "tense_pulse",
+    "default_character_style": "pill_stickman",
+    "alt_character_style": "noir_silhouette"
+  },
+  "mystery": {
+    "profile_id": "mystery",
+    "display_name": "Mystery (Detective Nocturne)",
+    "story_mode": "mystery",
+    "scene_palette": "noir_night",
+    "arch_theme": "gritty_slum",
+    "palette_spec": {
+      "top": "#020617",
+      "mid": "#0f172a",
+      "lowMid": "#1e3a8a",
+      "bot": "#312e81",
+      "fog": "#1e293b",
+      "sun": "#bae6fd",
+      "sunInt": 0.94,
+      "amb": "#64748b",
+      "ambInt": 0.68,
+      "rim": "#f59e0b",
+      "rimInt": 1.20
+    },
+    "lighting": {
+      "spotColor": "#fde68a",
+      "spotInt": 1.88
+    },
+    "color_grade": {
+      "tint_rgba": "rgba(14, 165, 233, 0.08)",
+      "vignette_rgba": "rgba(2, 6, 23, 0.52)",
+      "bottom_scrim_rgba": "rgba(2, 6, 23, 0.44)"
+    },
+    "setting_pool": ["office_desk", "city_avenue", "apartment_room", "courtroom"],
+    "prop_pool": ["magnifying_glass", "document", "blueprint", "flashlight", "laptop"],
+    "camera_tendencies": ["close_up", "dutch_tilt", "tracking_shot", "prop_zoom", "over_shoulder"],
+    "fx_set": ["zoom_punch", "flash", "shock_rings"],
+    "particle_type": "rain",
+    "weather": "rain",
+    "caption_colors": {
+      "primary_hex": "#F8FAFC",
+      "highlight_hex": "#38BDF8",
+      "key_highlight_hex": "#FACC15",
+      "outline_hex": "#020617"
+    },
+    "music_mood": "investigative",
+    "default_character_style": "pill_stickman",
+    "alt_character_style": "noir_silhouette"
+  },
+  "whatif": {
+    "profile_id": "whatif",
+    "display_name": "What-If (Wonder Pop)",
+    "story_mode": "whatif",
+    "scene_palette": "warm_day",
+    "arch_theme": "default",
+    "palette_spec": {
+      "top": "#2563eb",
+      "mid": "#38bdf8",
+      "lowMid": "#f9a8d4",
+      "bot": "#fde68a",
+      "fog": "#e0e7ff",
+      "sun": "#fffbeb",
+      "sunInt": 1.15,
+      "amb": "#e0f2fe",
+      "ambInt": 0.84,
+      "rim": "#22d3ee",
+      "rimInt": 1.05
+    },
+    "lighting": {
+      "spotColor": "#fef9c3",
+      "spotInt": 1.98
+    },
+    "color_grade": {
+      "tint_rgba": "rgba(56, 189, 248, 0.05)",
+      "vignette_rgba": "rgba(30, 27, 75, 0.30)",
+      "bottom_scrim_rgba": "rgba(15, 23, 42, 0.34)"
+    },
+    "setting_pool": ["city_avenue", "village_square", "cafe_street", "space_cosmos"],
+    "prop_pool": ["megaphone", "tablet", "gem", "briefcase"],
+    "camera_tendencies": ["dramatic_zoom", "orbit_pan", "wide_shot", "two_shot", "reaction_cut"],
+    "fx_set": ["zoom_punch", "shock_rings", "sparkle", "flash"],
+    "particle_type": "petals",
+    "weather": "clear",
+    "caption_colors": {
+      "primary_hex": "#FFFFFF",
+      "highlight_hex": "#38BDF8",
+      "key_highlight_hex": "#4ADE80",
+      "outline_hex": "#0F172A"
+    },
+    "music_mood": "wonder_spark",
+    "default_character_style": "pill_stickman",
+    "alt_character_style": "pill_stickman"
+  },
+  "alt_world": {
+    "profile_id": "alt_world",
+    "display_name": "Alt World (Surreal Pastel)",
+    "story_mode": "alt_world",
+    "scene_palette": "ocean_breeze",
+    "arch_theme": "default",
+    "palette_spec": {
+      "top": "#0284c7",
+      "mid": "#2dd4bf",
+      "lowMid": "#c4b5fd",
+      "bot": "#fef08a",
+      "fog": "#cffafe",
+      "sun": "#ffffff",
+      "sunInt": 1.14,
+      "amb": "#e0f2fe",
+      "ambInt": 0.82,
+      "rim": "#c084fc",
+      "rimInt": 1.04
+    },
+    "lighting": {
+      "spotColor": "#fef08a",
+      "spotInt": 1.95
+    },
+    "color_grade": {
+      "tint_rgba": "rgba(45, 212, 191, 0.06)",
+      "vignette_rgba": "rgba(30, 41, 59, 0.30)",
+      "bottom_scrim_rgba": "rgba(15, 23, 42, 0.34)"
+    },
+    "setting_pool": ["city_avenue", "village_square", "apartment_room", "cafe_street"],
+    "prop_pool": ["ruler", "document", "clock", "megaphone"],
+    "camera_tendencies": ["low_angle", "dramatic_zoom", "two_shot", "close_up", "wide_shot"],
+    "fx_set": ["shock_rings", "zoom_punch", "speed_lines"],
+    "particle_type": "petals",
+    "weather": "clear",
+    "caption_colors": {
+      "primary_hex": "#FFFFFF",
+      "highlight_hex": "#22D3EE",
+      "key_highlight_hex": "#FDE047",
+      "outline_hex": "#0F172A"
+    },
+    "music_mood": "warm_playful",
+    "default_character_style": "pill_stickman",
+    "alt_character_style": "pill_stickman"
+  },
+  "true_story": {
+    "profile_id": "true_story",
+    "display_name": "True Story (Crisp Documentary)",
+    "story_mode": "true_story",
+    "scene_palette": "ocean_breeze",
+    "arch_theme": "default",
+    "palette_spec": {
+      "top": "#0369a1",
+      "mid": "#38bdf8",
+      "lowMid": "#bae6fd",
+      "bot": "#fef08a",
+      "fog": "#cbd5e1",
+      "sun": "#fffbeb",
+      "sunInt": 1.12,
+      "amb": "#e0f2fe",
+      "ambInt": 0.80,
+      "rim": "#fde047",
+      "rimInt": 0.92
+    },
+    "lighting": {
+      "spotColor": "#fff7ed",
+      "spotInt": 1.88
+    },
+    "color_grade": {
+      "tint_rgba": "rgba(255, 247, 237, 0.04)",
+      "vignette_rgba": "rgba(15, 23, 42, 0.36)",
+      "bottom_scrim_rgba": "rgba(12, 16, 28, 0.36)"
+    },
+    "setting_pool": ["news_desk", "outback_plains", "city_avenue", "courtroom"],
+    "prop_pool": ["document", "clipboard", "newspaper", "microphone"],
+    "camera_tendencies": ["dramatic_zoom", "wide_shot", "close_up", "orbit_pan", "establishing_crane"],
+    "fx_set": ["zoom_punch", "flash", "shock_rings"],
+    "particle_type": "dust",
+    "weather": "auto",
+    "caption_colors": {
+      "primary_hex": "#FFFFFF",
+      "highlight_hex": "#FBBF24",
+      "key_highlight_hex": "#4ADE80",
+      "outline_hex": "#0F172A"
+    },
+    "music_mood": "doc_ambient",
+    "default_character_style": "pill_stickman",
+    "alt_character_style": "pill_stickman"
+  },
+  "custom": {
+    "profile_id": "custom",
+    "display_name": "Custom (Studio Clean)",
+    "story_mode": "custom",
+    "scene_palette": "warm_day",
+    "arch_theme": "default",
+    "palette_spec": {
+      "top": "#1d4ed8",
+      "mid": "#60a5fa",
+      "lowMid": "#fbcfe8",
+      "bot": "#fde68a",
+      "fog": "#e0e7ff",
+      "sun": "#fff7ed",
+      "sunInt": 1.08,
+      "amb": "#e0f2fe",
+      "ambInt": 0.78,
+      "rim": "#fde68a",
+      "rimInt": 0.90
+    },
+    "lighting": {
+      "spotColor": "#fff3c4",
+      "spotInt": 1.90
+    },
+    "color_grade": {
+      "tint_rgba": "rgba(255, 250, 235, 0.03)",
+      "vignette_rgba": "rgba(15, 23, 42, 0.34)",
+      "bottom_scrim_rgba": "rgba(12, 8, 18, 0.36)"
+    },
+    "setting_pool": ["city_avenue", "apartment_room", "office_desk", "cafe_street"],
+    "prop_pool": ["document", "phone", "coffee"],
+    "camera_tendencies": ["dramatic_zoom", "two_shot", "close_up", "over_shoulder"],
+    "fx_set": ["zoom_punch", "flash"],
+    "particle_type": "dust",
+    "weather": "auto",
+    "caption_colors": {
+      "primary_hex": "#FFFFFF",
+      "highlight_hex": "#FFE63C",
+      "key_highlight_hex": "#4ADE80",
+      "outline_hex": "#000000"
+    },
+    "music_mood": "neutral_pulse",
+    "default_character_style": "pill_stickman",
+    "alt_character_style": "pill_stickman"
+  },
+  "money_economy": {
+    "profile_id": "money_economy",
+    "display_name": "Money & Economy (Emerald Vault)",
+    "story_mode": "whatif",
+    "scene_palette": "sunset_gold",
+    "arch_theme": "luxury_gold",
+    "palette_spec": {
+      "top": "#064e3b",
+      "mid": "#059669",
+      "lowMid": "#fde047",
+      "bot": "#fef3c7",
+      "fog": "#a7f3d0",
+      "sun": "#fef08a",
+      "sunInt": 1.16,
+      "amb": "#d1fae5",
+      "ambInt": 0.84,
+      "rim": "#fbbf24",
+      "rimInt": 1.18
+    },
+    "lighting": {
+      "spotColor": "#fde047",
+      "spotInt": 2.10
+    },
+    "color_grade": {
+      "tint_rgba": "rgba(16, 185, 129, 0.06)",
+      "vignette_rgba": "rgba(6, 40, 30, 0.38)",
+      "bottom_scrim_rgba": "rgba(6, 24, 18, 0.40)"
+    },
+    "setting_pool": ["city_avenue", "office_desk", "village_square", "courtroom"],
+    "prop_pool": ["briefcase", "cash_stack", "document", "calculator"],
+    "camera_tendencies": ["dramatic_zoom", "close_up", "two_shot", "prop_zoom", "wide_shot"],
+    "fx_set": ["zoom_punch", "sparkle", "flash", "shock_rings"],
+    "particle_type": "cash",
+    "weather": "cash",
+    "caption_colors": {
+      "primary_hex": "#FFFFFF",
+      "highlight_hex": "#FACC15",
+      "key_highlight_hex": "#34D399",
+      "outline_hex": "#022C22"
+    },
+    "music_mood": "cash_groove",
+    "default_character_style": "pill_stickman",
+    "alt_character_style": "pill_stickman"
+  },
+  "tech": {
+    "profile_id": "tech",
+    "display_name": "Tech & Code (Cyber Cyan)",
+    "story_mode": "mystery",
+    "scene_palette": "noir_night",
+    "arch_theme": "tech_dark",
+    "palette_spec": {
+      "top": "#020617",
+      "mid": "#0f172a",
+      "lowMid": "#0891b2",
+      "bot": "#164e63",
+      "fog": "#0e7490",
+      "sun": "#67e8f9",
+      "sunInt": 1.04,
+      "amb": "#38bdf8",
+      "ambInt": 0.72,
+      "rim": "#22d3ee",
+      "rimInt": 1.30
+    },
+    "lighting": {
+      "spotColor": "#67e8f9",
+      "spotInt": 1.98
+    },
+    "color_grade": {
+      "tint_rgba": "rgba(6, 182, 212, 0.08)",
+      "vignette_rgba": "rgba(2, 6, 23, 0.48)",
+      "bottom_scrim_rgba": "rgba(2, 10, 22, 0.42)"
+    },
+    "setting_pool": ["office_desk", "space_cosmos", "city_avenue", "news_desk"],
+    "prop_pool": ["laptop", "phone", "tablet", "blueprint", "server"],
+    "camera_tendencies": ["close_up", "dramatic_zoom", "prop_zoom", "tracking_shot", "dutch_tilt"],
+    "fx_set": ["flash", "zoom_punch", "shock_rings", "speed_lines"],
+    "particle_type": "code",
+    "weather": "code",
+    "caption_colors": {
+      "primary_hex": "#F8FAFC",
+      "highlight_hex": "#22D3EE",
+      "key_highlight_hex": "#A3E635",
+      "outline_hex": "#020617"
+    },
+    "music_mood": "cyber_synth",
+    "default_character_style": "pill_stickman",
+    "alt_character_style": "bot"
+  },
+  "history": {
+    "profile_id": "history",
+    "display_name": "History & Oddity (Sepia Archive)",
+    "story_mode": "true_story",
+    "scene_palette": "royal_interior",
+    "arch_theme": "default",
+    "palette_spec": {
+      "top": "#451a03",
+      "mid": "#92400e",
+      "lowMid": "#d97706",
+      "bot": "#fde68a",
+      "fog": "#d6b88d",
+      "sun": "#fef3c7",
+      "sunInt": 1.12,
+      "amb": "#fde68a",
+      "ambInt": 0.78,
+      "rim": "#f59e0b",
+      "rimInt": 1.02
+    },
+    "lighting": {
+      "spotColor": "#fde68a",
+      "spotInt": 1.92
+    },
+    "color_grade": {
+      "tint_rgba": "rgba(180, 83, 9, 0.09)",
+      "vignette_rgba": "rgba(41, 20, 6, 0.46)",
+      "bottom_scrim_rgba": "rgba(28, 16, 6, 0.40)"
+    },
+    "setting_pool": ["outback_plains", "medieval_bridge", "village_square", "royal_mahal"],
+    "prop_pool": ["document", "newspaper", "telescope", "map", "compass"],
+    "camera_tendencies": ["establishing_crane", "wide_shot", "dramatic_zoom", "orbit_pan", "close_up"],
+    "fx_set": ["zoom_punch", "flash", "shake"],
+    "particle_type": "dust",
+    "weather": "dust",
+    "caption_colors": {
+      "primary_hex": "#FFFBEB",
+      "highlight_hex": "#F59E0B",
+      "key_highlight_hex": "#A3E635",
+      "outline_hex": "#291406"
+    },
+    "music_mood": "retro_brass",
+    "default_character_style": "pill_stickman",
+    "alt_character_style": "pill_stickman"
+  }
+}

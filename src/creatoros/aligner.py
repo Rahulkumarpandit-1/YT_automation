@@ -450,6 +450,15 @@ class AudioAligner:
         return aligned_beats
 
 
+def _hex_to_ass_color(hex_str: str | None, fallback: str) -> str:
+    """Convert CSS #RRGGBB hex string into ASS &H00BBGGRR format."""
+    s = (hex_str or "").strip().lstrip("#")
+    if len(s) == 6 and all(c in "0123456789abcdefABCDEF" for c in s):
+        rr, gg, bb = s[0:2].upper(), s[2:4].upper(), s[4:6].upper()
+        return f"&H00{bb}{gg}{rr}"
+    return fallback
+
+
 def write_kinetic_ass_subtitles(
     aligned_beats: list[AlignedBeat],
     out_path: Path,
@@ -458,6 +467,7 @@ def write_kinetic_ass_subtitles(
     height: int = 1920,
     aspect_ratio: AspectRatio = AspectRatio.SHORTS,
     words_per_chunk: int = 2,
+    caption_colors: dict[str, str] | None = None,
 ) -> Path:
     """Generate viral 2-word ASS subtitles with bundled fonts, \\t pop scale, and Shorts safe zones."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -466,6 +476,11 @@ def write_kinetic_ass_subtitles(
     font_size = (88 if has_devanagari else 96) if aspect_ratio == AspectRatio.SHORTS else (50 if has_devanagari else 56)
     margin_v = 500 if aspect_ratio == AspectRatio.SHORTS else 95
     font_name = "Noto Sans Devanagari" if has_devanagari else "Montserrat"
+    c_map = caption_colors or {}
+    prim_ass = _hex_to_ass_color(c_map.get("primary_hex"), "&H00FFFFFF")
+    outl_ass = _hex_to_ass_color(c_map.get("outline_hex"), "&H00000000")
+    hi_ass = _hex_to_ass_color(c_map.get("highlight_hex"), "&H003CE6FF")
+    key_ass = _hex_to_ass_color(c_map.get("key_highlight_hex"), "&H0080DE4A")
 
     header = f"""[Script Info]
 Title: CreatorOS Kinetic Subtitles
@@ -477,7 +492,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,{font_name},{font_size},&H00FFFFFF,&H0000D4FF,&H00000000,&H90000000,-1,0,0,0,100,100,0,0,1,10,4,2,60,60,{margin_v},1
+Style: Default,{font_name},{font_size},{prim_ass},&H0000D4FF,{outl_ass},&H90000000,-1,0,0,0,100,100,0,0,1,10,4,2,60,60,{margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -508,7 +523,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                         or (len(clean_tok) >= 2 and clean_tok.isupper())
                         or len(re.sub(r"[^\w\u0900-\u097f]", "", clean_tok)) >= 7
                     )
-                    col_tag = r"\c&H0080DE4A&" if is_key else r"\c&H003CE6FF&"
+                    col_tag = f"\\c{key_ass}&" if is_key else f"\\c{hi_ass}&"
                     styled_tokens.append(
                         r"{\fscx75\fscy75\t(0,80,\fscx118\fscy118)" + col_tag + "}" + clean_tok + r"{\r}"
                     )
