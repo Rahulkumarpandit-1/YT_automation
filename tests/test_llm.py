@@ -598,3 +598,25 @@ def test_s7_followup_tighten_premise_rank_script_and_factcheck(tmp_path) -> None
         router.close()
 
 
+def test_phase_s4_multi_location_and_distinct_secondary_cast() -> None:
+    from creatoros.llm import _sanitize_storyboard_payload
+
+    same_cast = [
+        {"name": "Alex", "hat": "none", "outfit_color": "#1e293b", "shirt_style": "casual", "accessory": "none"},
+        {"name": "Maya", "hat": "none", "outfit_color": "#1e293b", "shirt_style": "casual", "accessory": "none"},
+    ]
+    payload = {
+        "topic": "Secret cafe heist",
+        "beats": [
+            {"beat_id": f"beat_{i+1}", "narration": f"Line {i+1} happens fast.", "setting": "apartment_room", "camera": "close_up", "cast": [dict(c) for c in same_cast]}
+            for i in range(6)
+        ],
+    }
+    _sanitize_storyboard_payload(payload, valid_facts=set(), valid_media=[], visual_style="cartoon", is_creative=True)
+    settings_used = {b["setting"] for b in payload["beats"]}
+    assert len(settings_used) >= 3
+    for b in payload["beats"]:
+        c0, c1 = b["cast"][0], b["cast"][1]
+        assert (c1["outfit_color"], c1["shirt_style"], c1["hat"]) != (c0["outfit_color"], c0["shirt_style"], c0["hat"])
+
+

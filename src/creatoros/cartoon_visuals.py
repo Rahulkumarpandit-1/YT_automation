@@ -115,7 +115,7 @@ glCanvas.addEventListener('webglcontextrestored', () => {
 const renderer = new THREE.WebGLRenderer({ canvas: glCanvas, antialias: true, preserveDrawingBuffer: true });
 renderer.setSize(1080, 1920, false);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.outputEncoding = THREE.sRGBEncoding;
 
 const scene = new THREE.Scene();
@@ -230,6 +230,20 @@ function getCobbleTex() {
       }
     }
   }, 5, 10);
+}
+
+function getAsphaltTex() {
+  return makeCanvasTex('asphalt_v1', 512, 512, (g, w, h) => {
+    g.fillStyle = '#334155'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 950; i++) {
+      g.fillStyle = i % 3 === 0 ? '#475569' : (i % 3 === 1 ? '#1e293b' : '#3b495e');
+      g.fillRect((i * 89) % w, (i * 149) % h, 10, 6);
+    }
+    // Subtle shoulder curb wear lines
+    g.fillStyle = 'rgba(255,255,255,0.08)';
+    g.fillRect(14, 0, 8, h);
+    g.fillRect(w - 22, 0, 8, h);
+  }, 1, 8);
 }
 
 function getBrickTex(base, mortar) {
@@ -699,6 +713,8 @@ const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.28);
 sunLight.position.set(14, 19, 12);
 sunLight.castShadow = true;
 sunLight.shadow.mapSize.set(1024, 1024);
+sunLight.shadow.normalBias = 0.02;
+sunLight.shadow.bias = -0.0001;
 sunLight.shadow.camera.near = 2;
 sunLight.shadow.camera.far = 70;
 sunLight.shadow.camera.left = -18;
@@ -2076,16 +2092,19 @@ function buildNpcActor(idx, gt, setting, beatAction, narText) {
     g.add(arm);
   });
 
-  const npcSkin = idx % 3 === 0 ? 0xd4a373 : (idx % 3 === 1 ? 0xfde6c8 : 0x8d5524);
-  const head = makeMesh(new THREE.SphereGeometry(0.44, 14, 12), toonMat(npcSkin), 1.045);
-  head.position.y = 2.04 + danceBob + (isWalking ? Math.abs(stride) * 0.04 : Math.sin(gt * 3 + idx) * 0.025);
+  const NPC_HEAD_COAT = [0x64748b, 0x0d9488, 0x3b82f6, 0xf59e0b, 0x6b7280, 0x7c3aed];
+  const coatCol = NPC_HEAD_COAT[idx % NPC_HEAD_COAT.length];
+  body.material.color.setHex(coatCol);
+  const head = makeMesh(new THREE.SphereGeometry(0.42, 14, 12), toonMat(0xffffff), 1.055);
+  head.scale.set(1.04, 0.96, 0.92);
+  head.position.y = 2.02 + danceBob + (isWalking ? Math.abs(stride) * 0.04 : Math.sin(gt * 3 + idx) * 0.025);
   g.add(head);
 
   const hatName = NPC_HATS[idx % NPC_HATS.length];
   if (hatName !== 'none') {
     const h = buildHatMesh(hatName);
-    h.scale.set(0.72, 0.72, 0.72);
-    h.position.set(0, 2.42 + danceBob, 0);
+    h.scale.set(0.68, 0.68, 0.68);
+    h.position.set(0, 2.38 + danceBob, 0);
     g.add(h);
   }
 
@@ -2146,119 +2165,209 @@ function addFluffyCloud(world, x, y, z, scale) {
   return cl;
 }
 
-function addScenicHorizon(world, hillCol, pineCol) {
-  // Wide misty rolling hills + dense continuous evergreen treeline + horizon glow mist
-  [[-14, -38, 18, 9], [2, -41, 22, 10], [18, -37, 17, 8.5]].forEach(([hx, hz, hw, hh]) => {
-    const hill = makeMesh(new THREE.ConeGeometry(hw, hh, 10), toonMat(hillCol || 0x434b6b), 0, false, false);
-    hill.scale.set(1.6, 0.42, 0.35);
+const _instObj = new THREE.Object3D();
+function addInstancedBatch(parent, geo, mat, entries, castShadow, receiveShadow) {
+  if (!entries || !entries.length) return null;
+  const im = new THREE.InstancedMesh(geo, mat, entries.length);
+  im.castShadow = Boolean(castShadow);
+  im.receiveShadow = Boolean(receiveShadow);
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    _instObj.position.set(e.x || 0, e.y || 0, e.z || 0);
+    _instObj.rotation.set(e.rx || 0, e.ry || 0, e.rz || 0);
+    _instObj.scale.set(e.sx != null ? e.sx : 1, e.sy != null ? e.sy : 1, e.sz != null ? e.sz : 1);
+    _instObj.updateMatrix();
+    im.setMatrixAt(i, _instObj.matrix);
+  }
+  im.instanceMatrix.needsUpdate = true;
+  parent.add(im);
+  return im;
+}
+
+function buildVintageCar(bodyCol, isVan, outlineScale) {
+  const car = new THREE.Group();
+  const ol = outlineScale != null ? outlineScale : 1.02;
+  const bodyH = isVan ? 0.92 : 0.68;
+  const body = makeMesh(new THREE.BoxGeometry(2.55, bodyH, 1.32), toonMat(bodyCol || 0xef4444), ol);
+  body.position.y = 0.56 + (isVan ? 0.08 : 0); car.add(body);
+  const cabW = isVan ? 1.95 : 1.38;
+  const cab = makeMesh(new THREE.BoxGeometry(cabW, 0.56, 1.14), toonMat(isVan ? 0xf8fafc : 0xe0f2fe), ol);
+  cab.position.set(isVan ? -0.15 : -0.08, 1.12 + (isVan ? 0.16 : 0), 0); car.add(cab);
+  const roof = makeMesh(new THREE.BoxGeometry(cabW + 0.08, 0.08, 1.18), toonMat(0xf8fafc), 0);
+  roof.position.set(isVan ? -0.15 : -0.08, 1.42 + (isVan ? 0.16 : 0), 0); car.add(roof);
+  // Chrome bumpers & glowing headlights
+  [-1.30, 1.30].forEach((bx) => {
+    const bmp = makeMesh(new THREE.BoxGeometry(0.10, 0.14, 1.36), toonMat(0xe2e8f0), 0);
+    bmp.position.set(bx, 0.34, 0); car.add(bmp);
+  });
+  [-0.42, 0.42].forEach((lz) => {
+    const hl = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.06, 10), toonMat(0xfef08a, { emissive: 0xfde047, emissiveIntensity: 0.75 }));
+    hl.rotation.z = Math.PI / 2; hl.position.set(1.29, 0.60, lz); car.add(hl);
+  });
+  [[-0.78, 0.28, 0.68], [0.78, 0.28, 0.68], [-0.78, 0.28, -0.68], [0.78, 0.28, -0.68]].forEach(([wx, wy, wz]) => {
+    const wh = makeMesh(new THREE.CylinderGeometry(0.28, 0.28, 0.16, 12), toonMat(0x1e293b), 0);
+    wh.rotation.x = Math.PI / 2; wh.position.set(wx, wy, wz); car.add(wh);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.18, 10), toonMat(0xf1f5f9));
+    hub.rotation.x = Math.PI / 2; hub.position.set(wx, wy, wz); car.add(hub);
+  });
+  return car;
+}
+
+function addScenicHorizon(world, hillCol, pineCol, rq) {
+  // Soft pale rolling hills + misty horizon glaze + InstancedMesh distant pines (ZERO harsh dark outlines on background scenery!)
+  const treeCount = rq === 'fast' ? 18 : (rq === 'rich' ? 32 : 24);
+  [[-16, -42, 20, 10], [2, -46, 25, 11.5], [19, -40, 19, 9.5]].forEach(([hx, hz, hw, hh]) => {
+    const hill = makeMesh(new THREE.ConeGeometry(hw, hh, 12), toonMat(hillCol || 0x5c7c66), 0, false, false);
+    hill.scale.set(1.65, 0.42, 0.36);
     hill.position.set(hx, hh * 0.16, hz);
     world.add(hill);
   });
   const mistBand = new THREE.Mesh(
-    new THREE.PlaneGeometry(76, 12),
-    new THREE.MeshBasicMaterial({ color: 0xfef3c7, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide })
+    new THREE.PlaneGeometry(82, 13),
+    new THREE.MeshBasicMaterial({ color: 0xfef3c7, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide })
   );
-  mistBand.position.set(0, 4.2, -32);
+  mistBand.position.set(0, 4.4, -34);
   world.add(mistBand);
-  for (let px = -24; px <= 24; px += 1.45) {
-    const ph = 3.2 + (Math.abs(Math.round(px * 3)) % 4) * 0.85;
-    const pine = makeMesh(new THREE.ConeGeometry(1.10, ph, 6), toonMat(pineCol || 0x26344d), 0, false, false);
-    pine.position.set(px, ph * 0.44, -26 - (Math.abs(px) % 3) * 1.4);
-    world.add(pine);
+  const pineEntries = [];
+  const step = 48 / Math.max(1, treeCount - 1);
+  for (let i = 0; i < treeCount; i++) {
+    const px = -24 + i * step;
+    const scY = 0.85 + ((i * 7) % 4) * 0.22;
+    pineEntries.push({ x: px, y: 1.8 * scY, z: -27 - (i % 3) * 1.6, sx: 1.0, sy: scY, sz: 1.0 });
   }
+  addInstancedBatch(world, new THREE.ConeGeometry(1.15, 3.8, 6), toonMat(pineCol || 0x355c47), pineEntries, false, false);
 }
 
-function buildWorld(settingRaw, themeRaw) {
+function buildWorld(settingRaw, themeRaw, rqRaw) {
   const setting = resolveSettingName(settingRaw);
   const theme = (themeRaw || 'default').toLowerCase();
-  const wKey = `${setting}|${theme}`;
+  const rq = (rqRaw || 'balanced').toLowerCase();
+  const wKey = `${setting}|${theme}|${rq}`;
   if (worldCache[wKey]) return worldCache[wKey];
   const world = new THREE.Group();
   world.userData.isPersistentWorld = true;
   const animItems = [];
 
   if (setting === 'city_avenue' || setting === 'cafe_street') {
-    const road = makeMesh(new THREE.PlaneGeometry(24, 64), toonMat(0xffffff, { map: getCobbleTex() }), 0, false, true);
-    road.rotation.x = -Math.PI / 2; road.position.z = -12; world.add(road);
+    const grassShoulder = makeMesh(new THREE.PlaneGeometry(70, 74), toonMat(0xffffff, { map: getGrassTex() }), 0, false, true);
+    grassShoulder.rotation.x = -Math.PI / 2; grassShoulder.position.set(0, -0.02, -16); world.add(grassShoulder);
+    const road = makeMesh(new THREE.PlaneGeometry(11.6, 68), toonMat(0xffffff, { map: getAsphaltTex() }), 0, false, true);
+    road.rotation.x = -Math.PI / 2; road.position.set(0, 0.0, -14); world.add(road);
 
-    // Crosswalk zebra stripes in background
+    // Instanced dashed yellow centerline & crosswalk stripes (low draw calls!)
+    const dashCount = rq === 'fast' ? 8 : (rq === 'rich' ? 12 : 10);
+    const dashes = [];
+    for (let di = 0; di < dashCount; di++) {
+      dashes.push({ x: 0, y: 0.02, z: 2.5 - di * 4.2 });
+    }
+    addInstancedBatch(world, new THREE.BoxGeometry(0.24, 0.025, 2.0), toonMat(0xfacc15), dashes, false, true);
+
+    const zebra = [];
     for (let cx = -3.2; cx <= 3.2; cx += 1.6) {
-      const st = makeMesh(new THREE.BoxGeometry(0.75, 0.03, 2.2), toonMat(0xf8fafc), 0, false, true);
-      st.position.set(cx, 0.02, -8.5); world.add(st);
+      zebra.push({ x: cx, y: 0.02, z: -8.5 });
     }
+    addInstancedBatch(world, new THREE.BoxGeometry(0.75, 0.03, 2.2), toonMat(0xf8fafc), zebra, false, true);
 
-    // Sidewalks + glowing lampposts
-    [-7.5, 7.5].forEach((sx) => {
-      const curb = makeMesh(new THREE.BoxGeometry(7, 0.25, 64), toonMat(0x94a3b8), 1.01, false, true);
-      curb.position.set(sx, 0.12, -12); world.add(curb);
+    // Sidewalks + instanced streetlights
+    [-8.2, 8.2].forEach((sx) => {
+      const curb = makeMesh(new THREE.BoxGeometry(5.2, 0.24, 68), toonMat(0xcbd5e1), 0, false, true);
+      curb.position.set(sx, 0.12, -14); world.add(curb);
+      const curbEdge = makeMesh(new THREE.BoxGeometry(0.32, 0.26, 68), toonMat(0x94a3b8), 0, false, true);
+      curbEdge.position.set(sx > 0 ? 5.6 : -5.6, 0.13, -14); world.add(curbEdge);
     });
-    for (let z = -3; z >= -24; z -= 10) {
-      [-4.6, 4.6].forEach((lx) => {
-        const pole = makeMesh(new THREE.CylinderGeometry(0.08, 0.11, 4.4, 8), toonMat(0x1e293b), 1.04);
-        pole.position.set(lx, 2.2, z); world.add(pole);
-        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 10), toonMat(0xfef08a, { emissive: 0xfde047, emissiveIntensity: 0.7 }));
-        bulb.position.set(lx, 4.5, z); world.add(bulb);
+    const lampPosts = [], lampBulbs = [], benchSeats = [], benchLegs = [], bollards = [];
+    for (let z = -3; z >= -27; z -= 8) {
+      [-5.3, 5.3].forEach((lx) => {
+        lampPosts.push({ x: lx, y: 2.2, z });
+        lampBulbs.push({ x: lx, y: 4.5, z });
       });
+      bollards.push({ x: -5.4, y: 0.35, z: z - 2.5 }, { x: 5.4, y: 0.35, z: z - 2.5 });
     }
+    addInstancedBatch(world, new THREE.CylinderGeometry(0.08, 0.11, 4.4, 8), toonMat(0x334155), lampPosts, true, false);
+    addInstancedBatch(world, new THREE.SphereGeometry(0.28, 10, 8), toonMat(0xfef08a, { emissive: 0xfde047, emissiveIntensity: 0.75 }), lampBulbs, false, false);
+    addInstancedBatch(world, new THREE.CylinderGeometry(0.11, 0.11, 0.70, 8), toonMat(0x475569), bollards, false, true);
 
-    // Animated passing cartoon car in midground
-    const car = new THREE.Group();
-    const carBody = makeMesh(new THREE.BoxGeometry(2.4, 0.75, 1.25), toonMat(0xef4444), 1.04);
-    carBody.position.y = 0.55; car.add(carBody);
-    const carTop = makeMesh(new THREE.BoxGeometry(1.3, 0.55, 1.1), toonMat(0xbae6fd), 1.04);
-    carTop.position.set(-0.1, 1.15, 0); car.add(carTop);
-    [[-0.75, 0.28, 0.65], [0.75, 0.28, 0.65], [-0.75, 0.28, -0.65], [0.75, 0.28, -0.65]].forEach(([wx, wy, wz]) => {
-      const wh = makeMesh(new THREE.CylinderGeometry(0.28, 0.28, 0.16, 12), toonMat(0x1e293b), 1.05);
-      wh.rotation.x = Math.PI / 2; wh.position.set(wx, wy, wz); car.add(wh);
+    // Instanced park benches & roadside street signs / red fire hydrants
+    [[-6.4, -5.5], [6.4, -13.5], [-6.4, -21.5]].forEach(([bx, bz]) => {
+      benchSeats.push({ x: bx, y: 0.62, z: bz });
+      benchLegs.push({ x: bx, y: 0.32, z: bz - 0.55 }, { x: bx, y: 0.32, z: bz + 0.55 });
     });
-    car.position.set(-8, 0, -13);
-    world.add(car);
-    animItems.push({ mesh: car, type: 'car', speed: 4.2 });
+    addInstancedBatch(world, new THREE.BoxGeometry(0.70, 0.12, 1.55), toonMat(0x15803d), benchSeats, true, true);
+    addInstancedBatch(world, new THREE.BoxGeometry(0.60, 0.64, 0.12), toonMat(0x1e293b), benchLegs, false, false);
 
-    // Flanking buildings in receding 1-point perspective
-    const bCols = [0xfef3c7, 0xfde68a, 0xe2e8f0, 0xfed7aa];
-    const wGlow = setting === 'cafe_street' ? '#fde047' : '#38bdf8';
-    for (let z = 0; z >= -36; z -= 9) {
-      [-9.5, 9.5].forEach((bx, side) => {
-        const bh = 9 + ((Math.abs(z) + side * 3) % 4) * 1.4;
-        const bTex = getBuildingFacadeTex('#' + bCols[(Math.abs(z) + side) % 4].toString(16), wGlow);
-        const bld = makeMesh(new THREE.BoxGeometry(6.5, bh, 7.8), toonMat(0xffffff, { map: bTex }), 1.02);
+    // Red fire hydrant & octagonal stop sign
+    const hyd = makeMesh(new THREE.CylinderGeometry(0.16, 0.20, 0.68, 10), toonMat(0xdc2626), 1.03);
+    hyd.position.set(5.9, 0.52, -4.8); world.add(hyd);
+    const stopPole = makeMesh(new THREE.CylinderGeometry(0.06, 0.06, 2.7, 8), toonMat(0x64748b), 0);
+    stopPole.position.set(-5.8, 1.4, -6.5); world.add(stopPole);
+    const stopOct = makeMesh(new THREE.CylinderGeometry(0.42, 0.42, 0.08, 8), toonMat(0xdc2626), 1.03);
+    stopOct.rotation.x = Math.PI / 2; stopOct.position.set(-5.8, 2.7, -6.5); world.add(stopOct);
+
+    // 1 animated passing cartoon sedan + 2-3 parked curbside 1950s vintage cars/vans
+    const movingCar = buildVintageCar(0xef4444, false, 1.02);
+    movingCar.position.set(-8, 0, -14.5);
+    world.add(movingCar);
+    animItems.push({ mesh: movingCar, type: 'car', speed: 4.0 });
+
+    const parkedSpecs = [
+      [-4.1, -6.2, 0.08, 0x0d9488, false],
+      [4.1, -11.5, Math.PI - 0.06, 0xf59e0b, true],
+      [-4.1, -19.0, 0.05, 0x3b82f6, false],
+    ];
+    parkedSpecs.slice(0, rq === 'fast' ? 2 : 3).forEach(([cx, cz, ry, col, van]) => {
+      const pc = buildVintageCar(col, van, 0);
+      pc.position.set(cx, 0, cz); pc.rotation.y = ry;
+      world.add(pc);
+    });
+
+    // Flanking town houses & storefronts (ZERO dark outline on distant/side buildings so foreground pops!)
+    const bCols = [0xfef3c7, 0xfde68a, 0xe2e8f0, 0xfed7aa, 0xbae6fd];
+    const wGlow = setting === 'cafe_street' ? '#fde047' : '#e0f2fe';
+    const treeTrunks = [], treeCrowns = [], treePuffs = [];
+    for (let z = 0; z >= -32; z -= 8) {
+      [-10.4, 10.4].forEach((bx, side) => {
+        const bh = 8.2 + ((Math.abs(z) + side * 3) % 4) * 1.4;
+        const bTex = getBuildingFacadeTex('#' + bCols[(Math.abs(z) + side) % bCols.length].toString(16), wGlow);
+        const bld = makeMesh(new THREE.BoxGeometry(6.2, bh, 7.2), toonMat(0xffffff, { map: bTex }), 0, false, true);
         bld.position.set(bx, bh / 2, z - 2);
         world.add(bld);
-        const roof = makeMesh(new THREE.ConeGeometry(4.8, 2.2, 4), toonMat(0x334155), 1.03);
+        const roof = makeMesh(new THREE.ConeGeometry(4.6, 2.2, 4), toonMat(side === 0 ? 0x64748b : 0x7c2d12), 0, false, false);
         roof.rotation.y = Math.PI / 4;
         roof.position.set(bx, bh + 1.0, z - 2);
         world.add(roof);
       });
-      // Street trees
-      [-5.2, 5.2].forEach((tx) => {
-        const trunk = makeMesh(new THREE.CylinderGeometry(0.14, 0.2, 1.8, 8), toonMat(0x78350f), 1.05);
-        trunk.position.set(tx, 0.9, z - 1); world.add(trunk);
-        const crown = makeMesh(new THREE.DodecahedronGeometry(0.95), toonMat(0x16a34a), 1.06);
-        crown.position.set(tx, 2.3, z - 1); world.add(crown);
+      // Multi-cluster broadleaf street trees via InstancedMesh (0 outline noise!)
+      [-6.5, 6.5].forEach((tx, si) => {
+        const tz = z - 1.2;
+        treeTrunks.push({ x: tx, y: 1.05, z: tz });
+        treeCrowns.push({ x: tx, y: 2.55, z: tz, sx: 1.15, sy: 1.0, sz: 1.15 });
+        treePuffs.push({ x: tx + (si === 0 ? 0.55 : -0.55), y: 2.85, z: tz + 0.35, sx: 0.78, sy: 0.78, sz: 0.78 });
       });
     }
+    addInstancedBatch(world, new THREE.CylinderGeometry(0.14, 0.21, 2.1, 8), toonMat(0x78350f), treeTrunks, true, false);
+    addInstancedBatch(world, new THREE.DodecahedronGeometry(1.02), toonMat(0x16a34a), treeCrowns, false, false);
+    addInstancedBatch(world, new THREE.DodecahedronGeometry(0.85), toonMat(0x22c55e), treePuffs, false, false);
 
     if (setting === 'cafe_street') {
-      const awning = makeMesh(new THREE.BoxGeometry(5.5, 0.3, 2.4), toonMat(0xdc2626), 1.04);
-      awning.position.set(-4.2, 3.3, 1.2); awning.rotation.x = 0.25; world.add(awning);
-      const tbl = makeMesh(new THREE.CylinderGeometry(0.85, 0.85, 0.1, 18), toonMat(0xf8fafc), 1.05);
-      tbl.position.set(-2.4, 1.1, 1.8); world.add(tbl);
-      const cup = makeMesh(new THREE.CylinderGeometry(0.14, 0.11, 0.24, 10), toonMat(0xfbbf24), 1.08);
-      cup.position.set(-2.2, 1.28, 1.85); world.add(cup);
-      const leg = makeMesh(new THREE.CylinderGeometry(0.08, 0.14, 1.1, 10), toonMat(0x1e293b));
-      leg.position.set(-2.4, 0.55, 1.8); world.add(leg);
+      const awning = makeMesh(new THREE.BoxGeometry(5.5, 0.3, 2.4), toonMat(0xdc2626), 1.03);
+      awning.position.set(-4.6, 3.3, 1.2); awning.rotation.x = 0.25; world.add(awning);
+      const tbl = makeMesh(new THREE.CylinderGeometry(0.85, 0.85, 0.1, 18), toonMat(0xf8fafc), 1.04);
+      tbl.position.set(-2.6, 1.1, 1.8); world.add(tbl);
+      const cup = makeMesh(new THREE.CylinderGeometry(0.14, 0.11, 0.24, 10), toonMat(0xfbbf24), 1.06);
+      cup.position.set(-2.4, 1.28, 1.85); world.add(cup);
+      const leg = makeMesh(new THREE.CylinderGeometry(0.08, 0.14, 1.1, 10), toonMat(0x1e293b), 0);
+      leg.position.set(-2.6, 0.55, 1.8); world.add(leg);
     } else {
-      const base = makeMesh(new THREE.BoxGeometry(5.5, 16, 5.5), toonMat(0x475569), 1.03);
-      base.position.set(0, 8, -36); world.add(base);
-      const clock = makeMesh(new THREE.CylinderGeometry(1.4, 1.4, 0.4, 18), toonMat(0xfef08a), 1.05);
-      clock.rotation.x = Math.PI / 2; clock.position.set(0, 12.5, -33.1); world.add(clock);
-      const spire = makeMesh(new THREE.ConeGeometry(4.2, 7.5, 4), toonMat(0x1e293b), 1.03);
-      spire.rotation.y = Math.PI / 4; spire.position.set(0, 19.6, -36); world.add(spire);
+      const base = makeMesh(new THREE.BoxGeometry(5.5, 16, 5.5), toonMat(0x64748b), 0, false, false);
+      base.position.set(0, 8, -38); world.add(base);
+      const clock = makeMesh(new THREE.CylinderGeometry(1.4, 1.4, 0.4, 18), toonMat(0xfef08a), 0, false, false);
+      clock.rotation.x = Math.PI / 2; clock.position.set(0, 12.5, -35.1); world.add(clock);
+      const spire = makeMesh(new THREE.ConeGeometry(4.2, 7.5, 4), toonMat(0x334155), 0, false, false);
+      spire.rotation.y = Math.PI / 4; spire.position.set(0, 19.6, -38); world.add(spire);
     }
-    // Layered fluffy comic sky clouds (hidden automatically at night or indoor)
+    addScenicHorizon(world, 0x5c7c66, 0x355c47, rq);
     for (let i = 0; i < 4; i++) {
-      const cl = addFluffyCloud(world, -14 + i * 9, 23 + (i % 2) * 2.5, -52 - i * 4, 1.15);
+      const cl = addFluffyCloud(world, -14 + i * 9, 22 + (i % 2) * 2.5, -52 - i * 4, 1.15);
       animItems.push({ mesh: cl, type: 'cloud', baseX: cl.position.x, speed: 0.35 + i * 0.1 });
     }
   } else if (setting === 'train_car') {
@@ -2367,16 +2476,18 @@ function buildWorld(settingRaw, themeRaw) {
     train.position.set(0, 0, -9.5); world.add(train);
     animItems.push({ mesh: train, type: 'car', speed: 6.5 });
   } else if (setting === 'village_square') {
-    // Rich cobblestone village plaza + central stone fountain + timbered cottages w/ glowing windows + string lanterns
-    const lawn = makeMesh(new THREE.PlaneGeometry(54, 68), toonMat(0xffffff, { map: getGrassTex() }), 0, false, true);
+    const lawn = makeMesh(new THREE.PlaneGeometry(60, 72), toonMat(0xffffff, { map: getGrassTex() }), 0, false, true);
     lawn.rotation.x = -Math.PI / 2; lawn.position.z = -16; world.add(lawn);
     const plaza = makeMesh(new THREE.CircleGeometry(7.8, 32), toonMat(0xffffff, { map: getCobbleTex() }), 0, false, true);
     plaza.rotation.x = -Math.PI / 2; plaza.position.set(0, 0.02, -3.5); world.add(plaza);
-    const plazaTrim = makeMesh(new THREE.TorusGeometry(7.8, 0.14, 8, 36), toonMat(0x78716c), 1.02);
+    const plazaTrim = makeMesh(new THREE.TorusGeometry(7.8, 0.14, 8, 36), toonMat(0x78716c), 0);
     plazaTrim.rotation.x = Math.PI / 2; plazaTrim.position.set(0, 0.05, -3.5); world.add(plazaTrim);
-    const road = makeMesh(new THREE.PlaneGeometry(4.4, 52), toonMat(0xffffff, { map: getCobbleTex() }), 0, false, true);
-    road.rotation.x = -Math.PI / 2; road.position.set(0, 0.015, -18); world.add(road);
-    addScenicHorizon(world, 0x434b6b, 0x26344d);
+    const road = makeMesh(new THREE.PlaneGeometry(5.6, 56), toonMat(0xffffff, { map: getAsphaltTex() }), 0, false, true);
+    road.rotation.x = -Math.PI / 2; road.position.set(0, 0.015, -20); world.add(road);
+    const vDashes = [];
+    for (let di = 0; di < (rq === 'fast' ? 6 : 9); di++) vDashes.push({ x: 0, y: 0.03, z: -9.5 - di * 4.2 });
+    addInstancedBatch(world, new THREE.BoxGeometry(0.22, 0.02, 1.9), toonMat(0xfacc15), vDashes, false, true);
+    addScenicHorizon(world, 0x5c7c66, 0x355c47, rq);
 
     // Central stone town fountain in midground
     const fBase = makeMesh(new THREE.CylinderGeometry(1.75, 1.95, 0.52, 20), toonMat(0x94a3b8), 1.03, true, true);
@@ -2388,46 +2499,58 @@ function buildWorld(settingRaw, themeRaw) {
     const fTopBowl = makeMesh(new THREE.CylinderGeometry(0.75, 0.32, 0.28, 16), toonMat(0x94a3b8), 1.03);
     fTopBowl.position.set(0, 1.68, -8.2); world.add(fTopBowl);
 
-    // Timber-framed European / historical village cottages with glowing warm windows
-    [[-7.8, -14.2, 0xfef3c7, 0x993a2b, 0.22], [7.6, -14.6, 0xfde68a, 0x7c2d12, -0.22], [0.0, -18.5, 0xe2e8f0, 0x8b4a3a, 0.0]].forEach(([hx, hz, wCol, rCol, rotY]) => {
+    // Timber-framed village cottages (0 outlines on far cottages so characters read clean)
+    [[-7.8, -14.2, 0xfef3c7, 0x993a2b, 0.22], [7.6, -14.6, 0xfde68a, 0x7c2d12, -0.22], [0.0, -21.5, 0xe2e8f0, 0x8b4a3a, 0.0]].forEach(([hx, hz, wCol, rCol, rotY]) => {
       const hg = new THREE.Group();
-      const house = makeMesh(new THREE.BoxGeometry(5.6, 4.4, 4.8), toonMat(wCol), 1.03, true, true);
+      const house = makeMesh(new THREE.BoxGeometry(5.6, 4.4, 4.8), toonMat(wCol), 0, true, true);
       house.position.y = 2.2; hg.add(house);
-      const beamH = makeMesh(new THREE.BoxGeometry(5.72, 0.24, 4.92), toonMat(0x451a03), 1.02);
+      const beamH = makeMesh(new THREE.BoxGeometry(5.72, 0.24, 4.92), toonMat(0x451a03), 0);
       beamH.position.y = 2.4; hg.add(beamH);
       [-2.5, 0, 2.5].forEach((bx) => {
-        const beamV = makeMesh(new THREE.BoxGeometry(0.22, 4.4, 0.14), toonMat(0x451a03), 1.02);
+        const beamV = makeMesh(new THREE.BoxGeometry(0.22, 4.4, 0.14), toonMat(0x451a03), 0);
         beamV.position.set(bx, 2.2, 2.42); hg.add(beamV);
       });
-      const roof = makeMesh(new THREE.ConeGeometry(4.4, 3.2, 4), toonMat(rCol), 1.03);
+      const roof = makeMesh(new THREE.ConeGeometry(4.4, 3.2, 4), toonMat(rCol), 0);
       roof.rotation.y = Math.PI / 4; roof.position.y = 5.9; hg.add(roof);
       [-1.3, 1.3].forEach((wx) => {
-        const winGlow = makeMesh(new THREE.BoxGeometry(0.95, 1.15, 0.18), toonMat(0xfde047, { emissive: 0xf59e0b, emissiveIntensity: 0.65 }), 1.03);
+        const winGlow = makeMesh(new THREE.BoxGeometry(0.95, 1.15, 0.18), toonMat(0xfde047, { emissive: 0xf59e0b, emissiveIntensity: 0.65 }), 0);
         winGlow.position.set(wx, 3.25, 2.42); hg.add(winGlow);
       });
-      const door = makeMesh(new THREE.BoxGeometry(1.15, 2.0, 0.20), toonMat(0x5c3a21), 1.04);
+      const door = makeMesh(new THREE.BoxGeometry(1.15, 2.0, 0.20), toonMat(0x5c3a21), 0);
       door.position.set(0, 1.0, 2.42); hg.add(door);
       hg.position.set(hx, 0, hz); hg.rotation.y = rotY;
       world.add(hg);
     });
 
-    // Warm village lantern posts + swaying festival banners
+    // Parked vintage delivery van + instanced benches, lantern posts & broadleaf trees
+    const townVan = buildVintageCar(0x0d9488, true, 0);
+    townVan.position.set(4.5, 0, -11.5); townVan.rotation.y = -0.35; world.add(townVan);
+
+    const vBenches = [
+      { x: -4.2, y: 0.55, z: -6.4, ry: 0.4 },
+      { x: 4.2, y: 0.55, z: -6.4, ry: -0.4 },
+      { x: -4.5, y: 0.55, z: -16.0, ry: 1.57 },
+    ];
+    addInstancedBatch(world, new THREE.BoxGeometry(1.6, 0.14, 0.65), toonMat(0x78350f), vBenches, true, true);
     [-4.6, 4.6].forEach((lx) => {
-      const post = makeMesh(new THREE.CylinderGeometry(0.08, 0.12, 4.4, 8), toonMat(0x27272a), 1.04);
+      const post = makeMesh(new THREE.CylinderGeometry(0.08, 0.12, 4.4, 8), toonMat(0x27272a), 0);
       post.position.set(lx, 2.2, -5.8); world.add(post);
-      const globe = makeMesh(new THREE.SphereGeometry(0.26, 12, 10), toonMat(0xfef08a, { emissive: 0xf59e0b, emissiveIntensity: 0.95 }), 1.04);
+      const globe = makeMesh(new THREE.SphereGeometry(0.26, 12, 10), toonMat(0xfef08a, { emissive: 0xf59e0b, emissiveIntensity: 0.95 }), 0);
       globe.position.set(lx, 4.45, -5.8); world.add(globe);
       animItems.push({ mesh: globe, type: 'sway', baseY: 4.45 });
     });
 
-    // Trees framing edges
-    [[-6.2, -8.5], [6.4, -8.8], [-5.2, -22], [5.0, -23]].forEach(([tx, tz]) => {
-      const trunk = makeMesh(new THREE.CylinderGeometry(0.20, 0.28, 2.6, 8), toonMat(0x5c3a21), 1.04);
-      trunk.position.set(tx, 1.3, tz); world.add(trunk);
-      const leaves = makeMesh(new THREE.DodecahedronGeometry(1.48), toonMat(0x2f5e3b), 1.04);
-      leaves.position.set(tx, 3.35, tz); world.add(leaves);
-      animItems.push({ mesh: leaves, type: 'sway', baseY: 3.35 });
+    const vTrunks = [], vLeaves = [];
+    [[-6.2, -8.5], [6.4, -8.8], [-6.8, -19], [6.8, -19], [-5.2, -25], [5.0, -25]].forEach(([tx, tz]) => {
+      vTrunks.push({ x: tx, y: 1.3, z: tz });
+      vLeaves.push({ x: tx, y: 3.25, z: tz, sx: 1.15, sy: 1.0, sz: 1.15 });
     });
+    addInstancedBatch(world, new THREE.CylinderGeometry(0.20, 0.28, 2.6, 8), toonMat(0x5c3a21), vTrunks, true, false);
+    addInstancedBatch(world, new THREE.DodecahedronGeometry(1.42), toonMat(0x16a34a), vLeaves, false, false);
+    for (let i = 0; i < 3; i++) {
+      const cl = addFluffyCloud(world, -12 + i * 10, 21 + (i % 2) * 2.0, -48, 1.1);
+      animItems.push({ mesh: cl, type: 'cloud', baseX: cl.position.x, speed: 0.3 + i * 0.1 });
+    }
   } else if (setting === 'apartment_room') {
     const isSpooky = theme === 'spooky_haunted';
     const fl = makeMesh(new THREE.PlaneGeometry(24, 24), toonMat(isSpooky ? 0x334155 : 0xffffff, { map: getWoodTex() }), 0, false, true);
@@ -2537,17 +2660,41 @@ function buildWorld(settingRaw, themeRaw) {
     const tank = makeMesh(new THREE.CylinderGeometry(0.55, 0.55, 2.4, 14), toonMat(0x22c55e, { emissive: 0x16a34a, emissiveIntensity: 0.45 }), 1.05);
     tank.position.set(4.5, 2.2, -8.5); world.add(tank);
   } else if (setting === 'outback_plains') {
-    const ground = makeMesh(new THREE.PlaneGeometry(40, 60), toonMat(0xffffff, { map: getDirtTex() }), 0, false, true);
+    const ground = makeMesh(new THREE.PlaneGeometry(54, 70), toonMat(0xffffff, { map: getDirtTex() }), 0, false, true);
     ground.rotation.x = -Math.PI / 2; ground.position.z = -15; world.add(ground);
-    addScenicHorizon(world, 0x6b4c3b, 0x4a342e);
-    [[-10, -18, 7, 8], [11, -22, 8, 10], [-4, -30, 9, 12], [6, -28, 7, 9]].forEach(([mx, mz, mr, mh]) => {
-      const mesa = makeMesh(new THREE.CylinderGeometry(mr * 0.55, mr, mh, 8), toonMat(0xea580c), 1.02);
+    const outRoad = makeMesh(new THREE.PlaneGeometry(5.5, 62), toonMat(0xffffff, { map: getCobbleTex() }), 0, false, true);
+    outRoad.rotation.x = -Math.PI / 2; outRoad.position.set(0, 0.02, -16); world.add(outRoad);
+    addScenicHorizon(world, 0x855e42, 0x4d3f2e, rq);
+    // Distant sandstone mesas (zero dark outlines so horizon recedes naturally!)
+    [[-11, -20, 7, 8], [11.5, -24, 8, 10], [-4, -32, 9, 12], [6.5, -30, 7, 9]].forEach(([mx, mz, mr, mh]) => {
+      const mesa = makeMesh(new THREE.CylinderGeometry(mr * 0.55, mr, mh, 8), toonMat(0xd97706), 0, false, false);
       mesa.position.set(mx, mh / 2, mz); world.add(mesa);
     });
-    for (let i = -3; i <= 3; i++) {
+    // Instanced ranch fence posts & horizontal rails + golden wheat clusters + scrub bushes
+    const fPosts = [], wheatStalks = [], bushes = [];
+    for (let i = -4; i <= 4; i++) {
       if (i === 0) continue;
-      const post = makeMesh(new THREE.CylinderGeometry(0.1, 0.12, 1.3, 8), toonMat(0x78350f), 1.06);
-      post.position.set(i * 2.2, 0.65, -4.5); world.add(post);
+      fPosts.push({ x: i * 2.1, y: 0.65, z: -4.8 });
+    }
+    const wheatCount = rq === 'fast' ? 12 : (rq === 'rich' ? 22 : 16);
+    for (let wi = 0; wi < wheatCount; wi++) {
+      const wx = ((wi % 2 === 0 ? -1 : 1) * (3.2 + (wi % 5) * 1.1));
+      const wz = -2.5 - Math.floor(wi / 2) * 2.2;
+      wheatStalks.push({ x: wx, y: 0.45, z: wz, rz: (wi % 3 - 1) * 0.12 });
+    }
+    for (let bi = 0; bi < 8; bi++) {
+      bushes.push({ x: (bi % 2 === 0 ? -5.8 : 5.8) + (bi % 3) * 0.6, y: 0.55, z: -6.5 - bi * 2.5, sx: 1.2, sy: 0.85, sz: 1.1 });
+    }
+    addInstancedBatch(world, new THREE.CylinderGeometry(0.10, 0.12, 1.3, 8), toonMat(0x78350f), fPosts, true, false);
+    const railBar = makeMesh(new THREE.BoxGeometry(17.5, 0.10, 0.10), toonMat(0x92400e), 0);
+    railBar.position.set(0, 1.0, -4.8); world.add(railBar);
+    addInstancedBatch(world, new THREE.ConeGeometry(0.32, 0.95, 6), toonMat(0xfacc15), wheatStalks, false, false);
+    addInstancedBatch(world, new THREE.DodecahedronGeometry(0.75), toonMat(0x4d7c0f), bushes, false, false);
+    const jeep = buildVintageCar(0xb45309, true, 0);
+    jeep.position.set(4.4, 0, -10.5); jeep.rotation.y = 0.28; world.add(jeep);
+    for (let i = 0; i < 3; i++) {
+      const cl = addFluffyCloud(world, -11 + i * 9, 20 + (i % 2) * 2.0, -46, 1.1);
+      animItems.push({ mesh: cl, type: 'cloud', baseX: cl.position.x, speed: 0.25 + i * 0.08 });
     }
   } else if (setting === 'ocean_ship') {
     const sea = makeMesh(new THREE.PlaneGeometry(60, 60), toonMat(0x0284c7), 0, false, true);
@@ -2693,14 +2840,15 @@ function buildWorld(settingRaw, themeRaw) {
   return worldCache[wKey];
 }
 
-function buildProceduralWorld(ws, themeRaw) {
+function buildProceduralWorld(ws, themeRaw, rqRaw) {
   const s = ws || {};
   const rType = (s.room_type || 'enclosed_room').toLowerCase();
   const wCol = s.wall_color || '#334155';
   const wPat = s.wall_pattern || 'brick';
   const fCol = s.floor_color || '#475569';
   const fPat = s.floor_pattern || 'concrete';
-  const wKey = `proc|${rType}|${wCol}|${wPat}|${fCol}|${fPat}|${s.window_bars?1:0}|${s.light_shaft!==false?1:0}|${s.ceiling_fixture||'fluorescent'}|${s.sign_text||''}|${s.inner_door_color||''}|${themeRaw||''}`;
+  const rq = (rqRaw || 'balanced').toLowerCase();
+  const wKey = `proc|${rType}|${wCol}|${wPat}|${fCol}|${fPat}|${s.window_bars?1:0}|${s.light_shaft!==false?1:0}|${s.ceiling_fixture||'fluorescent'}|${s.sign_text||''}|${s.inner_door_color||''}|${themeRaw||''}|${rq}`;
   if (worldCache[wKey]) return worldCache[wKey];
 
   const world = new THREE.Group();
@@ -2708,8 +2856,8 @@ function buildProceduralWorld(ws, themeRaw) {
   const animItems = [];
 
   const floorTex = getProceduralTex(fPat, fCol, 6, 8);
-  const floor = makeMesh(new THREE.PlaneGeometry(28, 36), toonMat(0xffffff, { map: floorTex }), 0, false, true);
-  floor.rotation.x = -Math.PI / 2; floor.position.z = -5;
+  const floor = makeMesh(new THREE.PlaneGeometry(36, 48), toonMat(0xffffff, { map: floorTex }), 0, false, true);
+  floor.rotation.x = -Math.PI / 2; floor.position.z = -8;
   world.add(floor);
 
   const wallTex = getProceduralTex(wPat, wCol, 3, 2);
@@ -2717,7 +2865,6 @@ function buildProceduralWorld(ws, themeRaw) {
     const backWall = makeMesh(new THREE.BoxGeometry(24, 10.5, 0.45), toonMat(0xffffff, { map: wallTex }), 1.01, false, true);
     backWall.position.set(0, 5.2, -6.2); world.add(backWall);
 
-    // Architectural baseboard trim, corner structural columns & wall art/clock depth
     const baseTrim = makeMesh(new THREE.BoxGeometry(23.8, 0.34, 0.18), toonMat(0x0f172a), 1.01);
     baseTrim.position.set(0, 0.17, -5.92); world.add(baseTrim);
     [-6.6, 6.6].forEach((cx) => {
@@ -2736,23 +2883,33 @@ function buildProceduralWorld(ws, themeRaw) {
     const ceil = makeMesh(new THREE.PlaneGeometry(24, 18), toonMat(0x1e293b), 0, false, false);
     ceil.rotation.x = Math.PI / 2; ceil.position.set(0, 9.8, -1); world.add(ceil);
   } else {
-    const roadTex = getProceduralTex('cobble', fCol, 4, 8);
-    floor.material.map = roadTex;
-    [-6.5, 6.5].forEach((bx, bi) => {
-      const bld = makeMesh(new THREE.BoxGeometry(4.8, 12, 6), toonMat(0xffffff, { map: getBuildingFacadeTex(wCol, '#fef08a') }), 1.02, false, true);
-      bld.position.set(bx, 6, -9.5); world.add(bld);
+    floor.material.map = getAsphaltTex();
+    // Instanced yellow road center dashes + sidewalks + flanking buildings + trees + parked car + soft scenic horizon
+    const pDashes = [];
+    for (let di = 0; di < (rq === 'fast' ? 6 : 9); di++) pDashes.push({ x: 0, y: 0.02, z: 2.0 - di * 4.2 });
+    addInstancedBatch(world, new THREE.BoxGeometry(0.22, 0.025, 1.9), toonMat(0xfacc15), pDashes, false, true);
+    [-6.6, 6.6].forEach((bx) => {
+      const curb = makeMesh(new THREE.BoxGeometry(3.8, 0.22, 46), toonMat(0xcbd5e1), 0, false, true);
+      curb.position.set(bx, 0.11, -10); world.add(curb);
+      const bld = makeMesh(new THREE.BoxGeometry(4.8, 11.5, 6), toonMat(0xffffff, { map: getBuildingFacadeTex(wCol, '#fef08a') }), 0, false, true);
+      bld.position.set(bx > 0 ? bx + 1.2 : bx - 1.2, 5.75, -10.5); world.add(bld);
     });
-    // Background city skyline silhouettes + glowing streetlamp posts for rich depth
-    [[-10, 16, -24, 0x334155], [-4.5, 19, -28, 0x1e293b], [3.5, 17, -26, 0x334155], [10.5, 15, -24, 0x1e293b]].forEach(([sx, sh, sz, sc]) => {
-      const tower = makeMesh(new THREE.BoxGeometry(4.6, sh, 4.6), toonMat(sc), 1.01);
-      tower.position.set(sx, sh * 0.5, sz); world.add(tower);
+    const pTrunks = [], pCrowns = [], pPoles = [], pBulbs = [];
+    [-4.6, 4.6].forEach((lx) => {
+      for (let pz = -5.5; pz >= -20; pz -= 8.5) {
+        pPoles.push({ x: lx, y: 2.4, z: pz });
+        pBulbs.push({ x: lx, y: 4.9, z: pz });
+        pTrunks.push({ x: lx > 0 ? lx + 1.1 : lx - 1.1, y: 1.0, z: pz - 3.5 });
+        pCrowns.push({ x: lx > 0 ? lx + 1.1 : lx - 1.1, y: 2.45, z: pz - 3.5 });
+      }
     });
-    [-4.2, 4.2].forEach((lx) => {
-      const post = makeMesh(new THREE.CylinderGeometry(0.08, 0.11, 5.2, 8), toonMat(0x0f172a), 1.03);
-      post.position.set(lx, 2.6, -5.6); world.add(post);
-      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 10), toonMat(0xfef08a, { emissive: 0xfacc15, emissiveIntensity: 0.9 }));
-      lamp.position.set(lx, 5.3, -5.6); world.add(lamp);
-    });
+    addInstancedBatch(world, new THREE.CylinderGeometry(0.08, 0.11, 4.8, 8), toonMat(0x334155), pPoles, true, false);
+    addInstancedBatch(world, new THREE.SphereGeometry(0.24, 10, 8), toonMat(0xfef08a, { emissive: 0xfacc15, emissiveIntensity: 0.85 }), pBulbs, false, false);
+    addInstancedBatch(world, new THREE.CylinderGeometry(0.14, 0.20, 2.0, 8), toonMat(0x78350f), pTrunks, true, false);
+    addInstancedBatch(world, new THREE.DodecahedronGeometry(0.95), toonMat(0x16a34a), pCrowns, false, false);
+    const pCar = buildVintageCar(0x3b82f6, false, 0);
+    pCar.position.set(-3.8, 0, -9.5); pCar.rotation.y = 0.08; world.add(pCar);
+    addScenicHorizon(world, 0x5c7c66, 0x355c47, rq);
   }
 
   // Optional 2-story hallway catwalk balcony & railing (great for multi-level prisons, malls, labs)
@@ -4399,8 +4556,9 @@ function populateStageGroup(group, settingName, themeName, paletteName, weather,
   const showDayClouds = isOutdoor && paletteName !== 'noir_night' && paletteName !== 'tension_red' && effWeather !== 'snow' && effWeather !== 'none';
 
   const sProf = beat && beat.style_profile ? beat.style_profile : null;
+  const rqMode = (sProf && sProf.render_quality) ? sProf.render_quality : 'balanced';
   setSkyAndLight(paletteName, sunLight, ambLight, rimLight, stageSpot, sProf);
-  const { world, animItems } = ws ? buildProceduralWorld(ws, themeName || 'default') : buildWorld(resolvedSetting, themeName || 'default');
+  const { world, animItems } = ws ? buildProceduralWorld(ws, themeName || 'default', rqMode) : buildWorld(resolvedSetting, themeName || 'default', rqMode);
   animItems.forEach((it) => {
     if (it.type === 'cloud') {
       it.mesh.visible = showDayClouds;

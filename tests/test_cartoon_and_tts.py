@@ -1736,6 +1736,48 @@ def test_phase_s3_hybrid_stickman_rigs_and_framing_solver() -> None:
     assert errors == []
 
 
+def test_phase_s4_instanced_open_town_road_and_quality_budgets() -> None:
+    import base64
+    import json
+    from playwright.sync_api import sync_playwright
+    from creatoros.cartoon_visuals import CARTOON_STAGE_HTML
+
+    errors: list[str] = []
+    scenes = [
+        ("city_avenue", "fast", None),
+        ("cafe_street", "rich", None),
+        ("village_square", "balanced", None),
+        ("outback_plains", "balanced", None),
+        ("city_avenue", "balanced", {"room_type": "outdoor_street", "wall_color": "#fde68a", "floor_color": "#334155", "sign_text": "MAIN ST"}),
+    ]
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True)
+        pg = b.new_page(viewport={"width": 1080, "height": 1920})
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.set_content(CARTOON_STAGE_HTML, wait_until="load")
+        for idx, (st, rq, ws) in enumerate(scenes):
+            beat = {
+                "beat_id": f"s4_{idx}",
+                "setting": st,
+                "scene_palette": "warm_day",
+                "weather": "clear",
+                "shot_type": "character_scene",
+                "camera": "wide_shot",
+                "transition": "cut",
+                "world_spec": ws,
+                "style_profile": {"profile_id": st, "render_quality": rq},
+                "cast": [{"name": "Sam", "character_style": "pill_stickman", "hat": "cap", "outfit_color": "#2563eb", "shirt_style": "overalls"}],
+            }
+            b64 = pg.evaluate(f"(() => {{ window.renderFrame({json.dumps(beat)}, 0.4, 2.5, 0.25, {idx * 1.2:.2f}); return window.captureFrameB64(); }})()")
+            assert len(base64.b64decode(b64)) > 14_000
+        inst_count = pg.evaluate(
+            "(() => { let n=0; Object.values(worldCache).forEach(w => w.world.traverse(o => { if (o.isInstancedMesh) n++; })); return n; })()"
+        )
+        assert inst_count >= 12
+        b.close()
+    assert errors == []
+
+
 
 
 

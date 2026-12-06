@@ -2080,6 +2080,68 @@ def _sanitize_storyboard_payload(
             for idx_b, sb in enumerate(split_beats, start=1):
                 sb["beat_id"] = f"beat_{idx_b}"
             payload["beats"] = split_beats
+    enrich_locations_and_secondary_cast(payload, visual_style=visual_style)
+
+
+def enrich_locations_and_secondary_cast(payload: dict[str, Any], *, visual_style: str = "cartoon") -> None:
+    """Enforce 3-4 distinct story locations (>= 5 beats) and visually distinct secondary cast styling."""
+    final_beats = payload.get("beats") or []
+    if visual_style == "cartoon" and isinstance(final_beats, list) and len(final_beats) >= 5:
+        companion_map = {
+            "apartment_room": ["city_avenue", "cafe_street", "office_desk"],
+            "office_desk": ["city_avenue", "cafe_street", "courtroom"],
+            "city_avenue": ["cafe_street", "village_square", "office_desk"],
+            "cafe_street": ["city_avenue", "apartment_room", "office_desk"],
+            "village_square": ["outback_plains", "city_avenue", "cafe_street"],
+            "outback_plains": ["village_square", "city_avenue", "courtroom"],
+            "train_car": ["snowy_rails", "city_avenue", "village_square"],
+            "grand_hall": ["city_avenue", "vault_bank", "cafe_street"],
+            "workshop_lab": ["city_avenue", "office_desk", "village_square"],
+            "courtroom": ["city_avenue", "office_desk", "grand_hall"],
+            "vault_bank": ["city_avenue", "office_desk", "grand_hall"],
+        }
+        uniq_settings = {str(b.get("setting") or "city_avenue") for b in final_beats}
+        lead_setting = str(final_beats[0].get("setting") or "city_avenue")
+        if len(uniq_settings) < 3 and lead_setting not in ("space_cosmos", "ocean_ship"):
+            comps = [s for s in companion_map.get(lead_setting, ["city_avenue", "cafe_street", "village_square"]) if s not in uniq_settings]
+            target_indices = sorted({len(final_beats) // 3, (2 * len(final_beats)) // 3})
+            for ti, comp_set in zip(target_indices, comps):
+                if 0 < ti < len(final_beats) - 1:
+                    final_beats[ti]["setting"] = comp_set
+                    if final_beats[ti].get("world_spec"):
+                        final_beats[ti]["world_spec"] = None
+
+        alt_outfits = ["#dc2626", "#0d9488", "#d97706", "#7c3aed"]
+        alt_shirts = ["vest", "overalls", "hoodie", "suit"]
+        alt_hats = ["cap", "bowler", "beret", "none"]
+        alt_accs = ["glasses", "mustache", "none", "glasses"]
+        sec_styles: dict[str, dict[str, str]] = {}
+        for b in final_beats:
+            cast_list = b.get("cast") or []
+            if len(cast_list) < 2:
+                continue
+            lead = cast_list[0]
+            lead_col = str(lead.get("outfit_color") or "").lower()
+            for ci in range(1, len(cast_list)):
+                sec = cast_list[ci]
+                sname = str(sec.get("name") or f"Partner_{ci}").strip()
+                same_col = str(sec.get("outfit_color") or "").lower() == lead_col
+                plain_match = (
+                    sec.get("hat", "none") == lead.get("hat", "none")
+                    and sec.get("shirt_style", "casual") == lead.get("shirt_style", "casual")
+                    and sec.get("accessory", "none") == lead.get("accessory", "none")
+                )
+                if sname not in sec_styles and (same_col or plain_match):
+                    k = len(sec_styles) + ci
+                    pick_col = next((c for c in alt_outfits if c != lead_col), "#dc2626")
+                    sec_styles[sname] = {
+                        "outfit_color": pick_col,
+                        "shirt_style": alt_shirts[k % len(alt_shirts)],
+                        "hat": alt_hats[k % len(alt_hats)],
+                        "accessory": alt_accs[k % len(alt_accs)],
+                    }
+                if sname in sec_styles:
+                    sec.update(sec_styles[sname])
 
 
 def generate_grounded_script(
@@ -2191,8 +2253,8 @@ def generate_grounded_script(
             f"{example_block}"
             "STORY CONTINUITY & COHERENCE RULES (CRITICAL — VIEWERS MUST UNDERSTAND EVERY BEAT!):\n"
             "- Write ONE continuous, connected story from Beat 1 to the final beat: every beat must pick up directly from the beat before it using natural story bridges.\n"
-            "- Keep character names, roles, hair/hats, and outfit colors CONSISTENT across beats! NEVER rename characters mid-story.\n"
-            "- Keep the SAME `setting` on consecutive beats whenever characters are still in the same room/location (e.g., an apartment story stays in `apartment_room` until someone actually leaves!). Create visual variety by switching `camera`, `action`, `mood`, `speak_mode`, and `cues` rather than teleporting locations.\n"
+            "- Keep character names consistent across beats! NEVER rename characters mid-story; make secondary cast (`cast[1]`) visually distinct from `cast[0]` with contrasting `outfit_color`, `shirt_style` (`overalls|vest|hoodie|suit`), `hat` (`cap|bowler|beret`), or `accessory` (`glasses|mustache`).\n"
+            "- Move smoothly across **3 to 4 distinct visual locations/settings** per story (e.g., `apartment_room` -> `city_avenue` -> `cafe_street` -> `office_desk`) as scenes progress or flash back — NEVER trap every beat inside one static empty room! Create visual variety with 3-layer depth (foreground -> characters -> scenic background/roads/trees/buildings) plus switching `camera`, `action`, `mood`, `speak_mode`, and `cues`.\n"
             "NARRATOR vs CHARACTER SPEAKING RULE (CRITICAL — DO NOT LIP-FLAP DURING COMMENTARY!):\n"
             "- Use `speak_mode: 'narrator'` whenever the line is 3rd-person narrator OR internal thoughts describing what happens ('Every night he crept out...', 'I rushed home to check...'). Characters perform silent expressive `action` (`walk|run|shiver|type|sneak|film|water_plant|recoil`) with reactive faces and CLOSED mouths!\n"
             "- Use `speak_mode: 'dialogue'` (AND pick the talking character index in `active_speaker`: 0, 1, or 2) whenever a character actually speaks out loud or confronts someone (e.g. 'Stop the engine!', 'Who are you?!', 'I did it because...'). Mix narrator setup + character dialogue naturally when characters converse or react vocally!\n"
@@ -2215,7 +2277,7 @@ def generate_grounded_script(
             "  Use `prop_fx` (`sparkle|flash|shake|speed_lines|web|nest|sweat|dust|glow`) for visual comedy/impact moments!\n"
             "- Pick `weather` matching scenario: `snow` (blizzard/winter), `rain` (storm), `night_stars` (outdoor night), `embers` (danger/fire), `clouds` (daytime outdoor sky only — NEVER clouds inside rooms!), `clear`, or `none`.\n"
             "- Pick `staging`: `spy_balcony`, `bed_danger`, `desk_work`, `money_harvest`, `center_object`, `dialogue_pair`, or `hero_solo`.\n"
-            "- ONLY choose a `setting` that matches the real story location (`medieval_bridge|blacksmith_shop|royal_tent|train_car|snowy_rails|apartment_room|city_avenue|cafe_street|village_square|office_desk|grand_hall|courtroom|workshop_lab|outback_plains|ocean_ship|vault_bank|space_cosmos`) — do NOT teleport characters to unrelated places!\n"
+            "- Vary `setting` across **3–4 matching story locations** (`medieval_bridge|blacksmith_shop|royal_tent|train_car|snowy_rails|apartment_room|city_avenue|cafe_street|village_square|office_desk|grand_hall|courtroom|workshop_lab|outback_plains|ocean_ship|vault_bank|space_cosmos`) cleanly aligned to story progression!\n"
             "- NEVER repeat the exact same `camera` on two consecutive beats!\n"
             "- Vary `scene_palette` (warm_day|sunset_gold|noir_night|tension_red|royal_interior|ocean_breeze), `transition` (iris_pop|whip_left|whip_right|zoom_punch|fade_black|cut), `bg_crowd` (0 to 6), and `mood` (deadpan|smug|shocked|wide_eyed|sweating|worried|excited|scheming|embarrassed).\n"
             "Set `requires_citation`: false and `source_fact_ids`: [] on beats.\n"
