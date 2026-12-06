@@ -13,6 +13,8 @@ from creatoros.models import (
     AutomationCycle,
     ChannelRecord,
     ChannelVideoRecord,
+    HookCandidate,
+    HookTelemetryRecord,
     JobRecord,
     JobStatus,
     PatternRule,
@@ -212,6 +214,25 @@ class JobStore:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS hook_telemetry (
+                    job_id TEXT PRIMARY KEY,
+                    topic TEXT NOT NULL DEFAULT '',
+                    genre TEXT NOT NULL DEFAULT 'auto',
+                    length_sec REAL NOT NULL DEFAULT 0.0,
+                    chosen_opener TEXT NOT NULL DEFAULT '',
+                    hook_candidates_json TEXT NOT NULL DEFAULT '[]',
+                    viewed_vs_swiped_away_rate REAL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            try:
+                conn.execute("ALTER TABLE video_performance ADD COLUMN viewed_vs_swiped_away_rate REAL")
+            except sqlite3.OperationalError:
+                pass
 
     def get_preference(self, key: str, default: str = "") -> str:
         with self._connect() as conn:
@@ -325,6 +346,79 @@ class JobStore:
         if rec is None:
             raise KeyError(f"Unknown job_id: {job_id}")
         return rec
+
+    def upsert_hook_telemetry(self, rec: HookTelemetryRecord) -> HookTelemetryRecord:
+        now = datetime.now(timezone.utc).isoformat()
+        cands_json = json.dumps([c.model_dump(mode="json") for c in rec.hook_candidates], ensure_ascii=False)
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO hook_telemetry (
+                    job_id, topic, genre, length_sec, chosen_opener,
+                    hook_candidates_json, viewed_vs_swiped_away_rate, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(job_id) DO UPDATE SET
+                    topic = excluded.topic,
+                    genre = excluded.genre,
+                    length_sec = excluded.length_sec,
+                    chosen_opener = excluded.chosen_opener,
+                    hook_candidates_json = excluded.hook_candidates_json,
+                    viewed_vs_swiped_away_rate = COALESCE(
+                        excluded.viewed_vs_swiped_away_rate,
+                        hook_telemetry.viewed_vs_swiped_away_rate
+                    ),
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    rec.job_id,
+                    rec.topic,
+                    rec.genre,
+                    float(rec.length_sec),
+                    rec.chosen_opener,
+                    cands_json,
+                    rec.viewed_vs_swiped_away_rate,
+                    rec.created_at.isoformat(),
+                    now,
+                ),
+            )
+        return rec
+
+    def update_hook_swipe_rate(self, job_id: str, viewed_vs_swiped_away_rate: float | None) -> None:
+        if viewed_vs_swiped_away_rate is None:
+            return
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE hook_telemetry SET viewed_vs_swiped_away_rate = ?, updated_at = ? WHERE job_id = ?",
+                (float(viewed_vs_swiped_away_rate), now, job_id),
+            )
+
+    def list_hook_telemetry(self, limit: int = 50) -> list[HookTelemetryRecord]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM hook_telemetry ORDER BY updated_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+        out: list[HookTelemetryRecord] = []
+        for r in rows:
+            cands = [
+                HookCandidate.model_validate(item)
+                for item in json.loads(r["hook_candidates_json"] or "[]")
+                if isinstance(item, dict)
+            ]
+            out.append(
+                HookTelemetryRecord(
+                    job_id=r["job_id"],
+                    topic=r["topic"],
+                    genre=r["genre"],
+                    length_sec=float(r["length_sec"] or 0.0),
+                    chosen_opener=r["chosen_opener"],
+                    hook_candidates=cands,
+                    viewed_vs_swiped_away_rate=r["viewed_vs_swiped_away_rate"],
+                    created_at=datetime.fromisoformat(r["created_at"]),
+                    updated_at=datetime.fromisoformat(r["updated_at"]),
+                )
+            )
+        return out
 
 
 class IntelStore:
@@ -719,8 +813,8 @@ class PublishStore:
                     youtube_video_id, job_id, views, watch_time_minutes,
                     average_view_duration_sec, average_view_percentage,
                     subscribers_gained, impressions, impressions_ctr,
-                    weakest_beat_id, retention_curve_json, synced_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    viewed_vs_swiped_away_rate, weakest_beat_id, retention_curve_json, synced_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(youtube_video_id) DO UPDATE SET
                     views = excluded.views,
                     watch_time_minutes = excluded.watch_time_minutes,
@@ -729,6 +823,7 @@ class PublishStore:
                     subscribers_gained = excluded.subscribers_gained,
                     impressions = COALESCE(excluded.impressions, video_performance.impressions),
                     impressions_ctr = COALESCE(excluded.impressions_ctr, video_performance.impressions_ctr),
+                    viewed_vs_swiped_away_rate = COALESCE(excluded.viewed_vs_swiped_away_rate, video_performance.viewed_vs_swiped_away_rate),
                     weakest_beat_id = COALESCE(excluded.weakest_beat_id, video_performance.weakest_beat_id),
                     retention_curve_json = excluded.retention_curve_json,
                     synced_at = excluded.synced_at
@@ -743,6 +838,7 @@ class PublishStore:
                     perf.subscribers_gained,
                     perf.impressions,
                     perf.impressions_ctr,
+                    perf.viewed_vs_swiped_away_rate,
                     perf.weakest_beat_id,
                     curve_json,
                     perf.synced_at.isoformat(),
@@ -769,6 +865,7 @@ class PublishStore:
                     subscribers_gained=r["subscribers_gained"],
                     impressions=r["impressions"],
                     impressions_ctr=r["impressions_ctr"],
+                    viewed_vs_swiped_away_rate=r["viewed_vs_swiped_away_rate"] if "viewed_vs_swiped_away_rate" in r.keys() else None,
                     weakest_beat_id=r["weakest_beat_id"],
                     retention_curve=pts,
                     synced_at=datetime.fromisoformat(r["synced_at"]),

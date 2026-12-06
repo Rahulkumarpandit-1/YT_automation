@@ -247,6 +247,39 @@ class StoryboardBeat(BaseModel):
     cues: list[ActionCue] = Field(default_factory=list)
 
 
+class HookCandidate(BaseModel):
+    """Single scored opening-line candidate generated for Phase S7 hook optimization."""
+
+    opener: str
+    caption: str = ""
+    visual_element: str = ""
+    curiosity: int = Field(default=0, ge=0, le=10)
+    curiosity_reason: str = ""
+    specificity: int = Field(default=0, ge=0, le=10)
+    specificity_reason: str = ""
+    clarity: int = Field(default=0, ge=0, le=10)
+    clarity_reason: str = ""
+    emotional_pull: int = Field(default=0, ge=0, le=10)
+    emotional_pull_reason: str = ""
+    total_score: float = 0.0
+    valid: bool = True
+    rejection_reasons: list[str] = Field(default_factory=list)
+
+
+class HookTelemetryRecord(BaseModel):
+    """Per-video hook experiment record stored in SQLite for analytics-sync comparison."""
+
+    job_id: str
+    topic: str = ""
+    genre: str = "auto"
+    length_sec: float = 0.0
+    chosen_opener: str = ""
+    hook_candidates: list[HookCandidate] = Field(default_factory=list)
+    viewed_vs_swiped_away_rate: float | None = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
 class VideoScript(BaseModel):
     """Complete structured script, metadata, and storyboard."""
 
@@ -257,6 +290,8 @@ class VideoScript(BaseModel):
     hook_summary: str
     loop_bridge: str = ""
     pinned_comment: str = ""
+    chosen_opener: str = ""
+    hook_candidates: list[HookCandidate] = Field(default_factory=list)
     llm_provider_used: str = "template"
     fact_check_notes: list[str] = Field(default_factory=list)
     beats: list[StoryboardBeat] = Field(min_length=3)
@@ -424,6 +459,7 @@ class VideoPerformanceRecord(BaseModel):
     subscribers_gained: int = 0
     impressions: int | None = None
     impressions_ctr: float | None = None
+    viewed_vs_swiped_away_rate: float | None = None
     weakest_beat_id: str | None = None
     retention_curve: list[RetentionPoint] = Field(default_factory=list)
     synced_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

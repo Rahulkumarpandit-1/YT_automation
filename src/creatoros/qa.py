@@ -29,6 +29,15 @@ def _norm_tokens(text: str) -> set[str]:
     return set(tokens)
 
 
+def check_first_line_hook(script: VideoScript, *, genre: str = "auto", language: str = "en") -> tuple[bool, list[str]]:
+    """Reject a final script whose Beat 1 opening line breaks Phase S7 hook rules."""
+    if not script.beats:
+        return False, ["Script has no beats."]
+    from creatoros.llm import validate_opening_hook
+
+    return validate_opening_hook(script.beats[0].narration, genre=genre, language=language)
+
+
 def evaluate_script_and_animation(
     script: VideoScript,
     *,
@@ -84,6 +93,13 @@ def evaluate_script_and_animation(
             hook_score -= 18
             issues.append("Horror script leaked 'In this town' alt-world phrasing into Beat 1.")
             fixes.append("Open Horror immediately on 3 AM dread or an eerie personal anomaly.")
+        ok_s7, s7_reasons = check_first_line_hook(script, genre=story_mode or "auto", language=language or "en")
+        if not ok_s7:
+            hard_reasons = [r for r in s7_reasons if not (r.startswith("Too long") and len(hook_text.split()) <= 14)]
+            if hard_reasons:
+                hook_score -= min(22, 8 * len(hard_reasons))
+                issues.extend(hard_reasons[:2])
+            fixes.append("Tighten Beat 1 to <=10 spoken words with a concrete oddity, number, threat, or question (no setup filler).")
         topic_toks = {w for w in _norm_tokens(script.topic) if len(w) > 3 and w not in {"what", "your", "when", "with", "that", "from", "this"}}
         b1_toks = {w for w in _norm_tokens(hook_text) if len(w) > 3}
         b1_cap_toks = {w for w in _norm_tokens(beats[0].caption or "") if len(w) > 3}

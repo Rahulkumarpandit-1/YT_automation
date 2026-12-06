@@ -3179,11 +3179,11 @@ function drawCueEffectsOverlay(cam, globalFx, globalFxAge, beat, localSec) {
     }
     ctx.restore();
   }
-  // Animated number counter overlay for stat_callout beats
-  if (beat && beat.scene_type === 'stat_callout' && beat.stat_value) {
+  // Animated number counter overlay for stat_callout beats (or Beat-0 numeric hook oddity already shown at t=0)
+  if (beat && (beat.scene_type === 'stat_callout' || beat.is_beat_zero || beat.beat_id === 'beat_1') && beat.stat_value) {
     const m = String(beat.stat_value).match(/^([^\d]*)(\d+(?:\.\d+)?)(.*)$/);
     if (m) {
-      const p = Math.min(1.0, localSec / 0.65);
+      const p = (beat.is_beat_zero || beat.beat_id === 'beat_1') ? 1.0 : Math.min(1.0, localSec / 0.65);
       const target = parseFloat(m[2]);
       const curVal = Number.isInteger(target) ? Math.round(target * p) : (target * p).toFixed(1);
       ctx.save();
@@ -3906,7 +3906,7 @@ function inferStoryObjectsFromBeat(beat) {
   else if (staging === 'center_object') { coords = cast.length >= 2 ? [[-1.15, 0.1], [1.15, 0.1]] : [[-0.85, 0.25]]; objCoords = [[0.55, 0.15], [0, -0.8]]; }
 
   if (!forceWide) {
-    (Array.isArray(beat.custom_props) ? beat.custom_props : []).slice(0, 5).forEach((cp) => group.add(buildCustomProp(cp, globalSec)));
+    (Array.isArray(beat.custom_props) ? beat.custom_props : []).slice(0, 12).forEach((cp) => group.add(buildCustomProp(cp, globalSec)));
     meshObjs.slice(0, 3).forEach((objName, oi) => {
       const m = buildStoryObject(objName, globalSec, localSec);
       const pos = objCoords[oi % objCoords.length];

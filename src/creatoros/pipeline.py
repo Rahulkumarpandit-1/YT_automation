@@ -13,10 +13,17 @@ from creatoros.cartoon_visuals import CartoonRenderer
 from creatoros.composer import VideoComposer
 from creatoros.config import Settings
 from creatoros.db import IntelStore, JobStore
-from creatoros.llm import build_custom_script_storyboard, classify_story_mode, generate_grounded_script, rewrite_existing_script
+from creatoros.llm import (
+    build_custom_script_storyboard,
+    classify_story_mode,
+    generate_grounded_script,
+    regenerate_opening_hook_beat0,
+    rewrite_existing_script,
+)
 from creatoros.models import (
     AlignedBeat,
     AspectRatio,
+    HookTelemetryRecord,
     JobRecord,
     JobStatus,
     Language,
@@ -29,6 +36,7 @@ from creatoros.models import (
 )
 from creatoros.qa import (
     QualityAssurance,
+    check_first_line_hook,
     evaluate_production_readiness,
     evaluate_rendered_keyframes,
     evaluate_script_and_animation,
@@ -191,6 +199,24 @@ class VideoFactoryPipeline:
                         story_mode=effective_story_mode,
                         language=effective_lang,
                     )
+                if (
+                    not use_exact_custom_lines
+                    and effective_style == VisualStyle.CARTOON
+                    and job.aspect_ratio == AspectRatio.SHORTS
+                    and (self.settings.gemini_api_key or self.settings.groq_api_key or self.settings.openrouter_api_key)
+                ):
+                    ok_hook, _ = check_first_line_hook(script, genre=effective_story_mode, language=effective_lang)
+                    if not ok_hook:
+                        _emit("script", 20, "Opening hook rejected by QA rules; regenerating Beat 0 once...")
+                        try:
+                            script = regenerate_opening_hook_beat0(
+                                script,
+                                self.settings,
+                                genre=effective_story_mode,
+                                language=effective_lang,
+                            )
+                        except Exception:
+                            pass
                 script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
                 job = self.store.update_status(job.job_id, JobStatus.SCRIPTED)
             else:
@@ -507,6 +533,19 @@ class VideoFactoryPipeline:
                     pass
 
             prod_path.write_text(prod_review.model_dump_json(indent=2), encoding="utf-8")
+            try:
+                self.store.upsert_hook_telemetry(
+                    HookTelemetryRecord(
+                        job_id=job.job_id,
+                        topic=job.topic,
+                        genre=effective_story_mode,
+                        length_sec=float(qa.duration_sec or 0.0),
+                        chosen_opener=(script.chosen_opener or (script.beats[0].narration if script.beats else "")),
+                        hook_candidates=list(script.hook_candidates or []),
+                    )
+                )
+            except Exception:
+                pass
 
             final_status = JobStatus.QA_PASSED if qa.passed else JobStatus.QA_FAILED
             _emit("done", 100, "Video ready!" if qa.passed else "Finished with QA warnings")

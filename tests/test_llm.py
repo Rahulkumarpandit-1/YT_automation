@@ -290,3 +290,110 @@ def test_creative_fallback_never_repeats_topic_and_attaches_story_objects() -> N
     assert b0["cast"][0]["body_build"] == "heavy"
     assert b0["cast"][0]["shirt_style"] == "uniform"
     assert b0["cast"][0]["hat"] == "cap"
+
+
+@respx.mock
+def test_phase_s7_hook_candidates_validation_and_qa_retry(tmp_path) -> None:
+    from creatoros.llm import regenerate_opening_hook_beat0, validate_opening_hook
+    from creatoros.qa import check_first_line_hook
+
+    # Deterministic hook validator rejects dates, Ek/A woman setups, long lines, passive scenes
+    assert validate_opening_hook("In 1932 Australia fought giant emus.")[0] is False
+    assert validate_opening_hook("Ek ladka subah uth kar office gaya.")[0] is False
+    assert validate_opening_hook("A woman walked calmly into a bank.")[0] is False
+    assert validate_opening_hook("One two three four five six seven eight nine ten eleven?")[0] is False
+    assert validate_opening_hook("रात तीन बजे मेरी घड़ी बोली—कमरे में दो सांसें!", genre="horror", language="hinglish")[0] is True
+    assert validate_opening_hook("Why did 20,000 birds defeat machine guns?", genre="true_story", language="en")[0] is True
+
+    # Script generator keeps the highest-scoring valid candidate & attaches t=0 visual element
+    scored_payload = {
+        "topic": "3 AM Fridge",
+        "title_candidates": ["3 AM Fridge Shock"],
+        "description": "Horror short.",
+        "hashtags": ["#horror"],
+        "hook_summary": "Hook",
+        "pinned_comment": "Aap kholte ya bhaagte?",
+        "chosen_opener": "फ्रिज से 3 बजे किसी की सांस आई!",
+        "hook_candidates": [
+            {
+                "opener": "Ek din raat ko fridge se awaaz aayi.",
+                "visual_element": "fridge door",
+                "curiosity": 9, "curiosity_reason": "x",
+                "specificity": 9, "specificity_reason": "x",
+                "clarity": 9, "clarity_reason": "x",
+                "emotional_pull": 9, "emotional_pull_reason": "x",
+            },
+            {
+                "opener": "फ्रिज से 3 बजे किसी की सांस आई!",
+                "caption": "Fridge se 3 baje kisi ki saans aayi!",
+                "visual_element": "glowing_fridge_lock",
+                "curiosity": 9, "curiosity_reason": "oddity",
+                "specificity": 8, "specificity_reason": "3 AM time",
+                "clarity": 9, "clarity_reason": "instant",
+                "emotional_pull": 9, "emotional_pull_reason": "dread",
+            },
+            {
+                "opener": "क्यों मेरे पुराने फ्रिज में ताला लगा है?",
+                "caption": "Kyun mere fridge mein taala laga hai?",
+                "visual_element": "padlock",
+                "curiosity": 7, "curiosity_reason": "q",
+                "specificity": 7, "specificity_reason": "lock",
+                "clarity": 8, "clarity_reason": "clear",
+                "emotional_pull": 7, "emotional_pull_reason": "tense",
+            },
+            {
+                "opener": "सुबह तक फ्रिज का तापमान -40 हो गया!",
+                "caption": "Temp -40 ho gaya!",
+                "visual_element": "frost -40",
+                "curiosity": 6, "curiosity_reason": "cold",
+                "specificity": 8, "specificity_reason": "-40",
+                "clarity": 7, "clarity_reason": "ok",
+                "emotional_pull": 6, "emotional_pull_reason": "mild",
+            },
+            {
+                "opener": "A man opened a noisy door peacefully.",
+                "caption": "A man",
+                "visual_element": "door",
+                "curiosity": 10, "curiosity_reason": "bad",
+                "specificity": 10, "specificity_reason": "bad",
+                "clarity": 10, "clarity_reason": "bad",
+                "emotional_pull": 10, "emotional_pull_reason": "bad",
+            },
+        ],
+        "beats": [
+            {"beat_id": "beat_1", "narration": "A man opened the fridge calmly.", "camera": "dramatic_zoom", "action": "recoil", "mood": "shocked", "setting": "apartment_room"},
+            {"beat_id": "beat_2", "narration": "तभी अंदर से ठंडी उंगली ने हाथ पकड़ा!", "camera": "close_up", "action": "panic", "mood": "wide_eyed", "setting": "apartment_room"},
+            {"beat_id": "beat_3", "narration": "बर्फ के बीच आईने में दूसरी आँख थी—आप क्या करते?", "camera": "reaction_cut", "action": "sweat", "mood": "shocked", "setting": "apartment_room"},
+        ],
+    }
+
+    asset_resp = {"objects": {"glowing_fridge_lock": [{"shape": "box", "color": "#f59e0b", "emissive": "#f59e0b"}]}}
+    retry_hooks = {
+        "hook_candidates": scored_payload["hook_candidates"],
+    }
+    respx.post(url__startswith="https://generativelanguage.googleapis.com/").mock(
+        side_effect=[
+            httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(scored_payload)}]}}]}),
+            httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(scored_payload)}]}}]}),
+            httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(asset_resp)}]}}]}),
+            httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(retry_hooks)}]}}]}),
+        ]
+    )
+    settings = Settings(GEMINI_API_KEY="fake-gemini", cache_dir=tmp_path)
+    dossier = ResearchDossier(topic="3 AM Fridge", canonical_title="3 AM Fridge", summary="Horror", facts=[SourceFact(fact_id="p", source_name="S", source_url="", claim="Horror")])
+    sc = generate_grounded_script(dossier, settings, story_mode="horror", visual_style="cartoon", language="hinglish")
+    # Candidate #0 ("Ek din...") and #4 ("A man...") must be rejected despite high self-scores; Candidate #1 wins!
+    assert len(sc.hook_candidates) == 5
+    assert sc.hook_candidates[0].valid is False
+    assert sc.chosen_opener == "फ्रिज से 3 बजे किसी की सांस आई!"
+    assert sc.beats[0].narration == "फ्रिज से 3 बजे किसी की सांस आई!"
+    assert "glowing_fridge_lock" in sc.beats[0].story_objects
+    assert sc.beats[0].transition == "cut"
+
+    # Bad first-line script fails check_first_line_hook & is fixed by 1x regenerate_opening_hook_beat0
+    sc.beats[0].narration = "Ek din ek ladka kamre mein gaya."
+    ok_bad, _ = check_first_line_hook(sc, genre="horror", language="hinglish")
+    assert ok_bad is False
+    repaired = regenerate_opening_hook_beat0(sc, settings, genre="horror", language="hinglish")
+    assert check_first_line_hook(repaired, genre="horror", language="hinglish")[0] is True
+

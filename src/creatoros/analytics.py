@@ -424,6 +424,15 @@ class YouTubeAnalyticsSync:
                     weakest_beat = find_weakest_beat(curve, beats)
 
             imp, ctr = reach_map.get(vid, (None, None))
+            # Viewed-vs-swiped-away proxy (% staying past first retention checkpoint or engagedViews/views if present)
+            viewed_rate: float | None = None
+            if curve:
+                early_pts = [pt.audience_watch_ratio for pt in curve if pt.elapsed_ratio >= 0.05]
+                if early_pts:
+                    viewed_rate = round(max(0.0, min(100.0, early_pts[0] * 100.0)), 1)
+            elif avp > 0:
+                viewed_rate = round(max(0.0, min(100.0, avp)), 1)
+
             per_vid_analytics[vid] = {
                 "views": views,
                 "likes": likes,
@@ -435,6 +444,7 @@ class YouTubeAnalyticsSync:
                 "subscribers_gained": subs,
                 "impressions": imp,
                 "impressions_ctr": ctr,
+                "viewed_vs_swiped_away_rate": viewed_rate,
                 "weakest_beat_id": weakest_beat,
                 "retention_curve": [pt.model_dump() for pt in curve],
             }
@@ -453,10 +463,12 @@ class YouTubeAnalyticsSync:
                     subscribers_gained=subs,
                     impressions=imp,
                     impressions_ctr=ctr,
+                    viewed_vs_swiped_away_rate=viewed_rate,
                     weakest_beat_id=weakest_beat,
                     retention_curve=curve,
                 )
                 results.append(self.publish_store.upsert_performance(perf))
+                self.job_store.update_hook_swipe_rate(pub.job_id, viewed_rate)
 
         # Merge enriched stats back into channel_videos list
         merged_videos: list[dict[str, Any]] = []

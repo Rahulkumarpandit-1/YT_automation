@@ -499,6 +499,290 @@ _CREATIVE_STORY_MODES = {"whatif", "alt_world", "twist_story", "comedy_skit", "h
 _HORROR_MODE_PAT = re.compile(r"\b(horror|ghost|haunt|scary|coffin|creepy|stalker|shadow|cursed|demon|nightmare|whisper|3\s*am|3:14\s*am)\b")
 _COMEDY_MODE_PAT = re.compile(r"\b(comedy|funny|skit|intern|coffee\s+machine|awkward|prank|meme|npc|boss|fired|vendor|chai|vibecod)\b")
 _MOVIE_MODE_PAT = re.compile(r"\b(snowpiercer|severance|parasite|squid\s+game|inception|interstellar|movie|series|episode|tail\s+section)\b")
+_SCENE_SETUP_RE = re.compile(
+    r"^\s*(?:"
+    r"in\s+(?:the\s+)?\d{3,4}s?\b|\d{3,4}\s*में\b|सन\s*\d{3,4}\b|"
+    r"(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d+|"
+    r"ek\s+(?:din|baar|samay|ladka|ladki|aadmi|aurat|gaon|shehar|raat)\b|"
+    r"ek\b(?!\s*(?:inch|minute|second|baje|percent|crore|lakh|rupaya|dollar|haath|saas|लाश|खून|चीख|बम))|"
+    r"एक\s+(?:दिन|बार|समय|लड़का|लड़की|आदमी|औरत|गाँव|शहर)\b|"
+    r"a\s+(?:woman|man|boy|girl|guy|person|kid|king|queen|village|town)\b|"
+    r"there\s+(?:was|were|once)|once\s+upon|long\s+ago|बहुत\s+समय\s+पहले|"
+    r"today\s+we|in\s+this\s+video|let's\s+talk|this\s+story|इस\s+कहानी\s+में"
+    r")",
+    re.IGNORECASE,
+)
+
+_HOOK_NUMBER_RE = re.compile(
+    r"(?:\d+|"
+    r"\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+    r"hundred|thousand|million|billion|twice|double|half|"
+    r"एक|दो|तीन|चार|पाँच|पांच|छह|सात|आठ|नौ|दस|सौ|हजार|हज़ार|लाख|करोड़|आधा)\b)",
+    re.IGNORECASE,
+)
+
+_HOOK_CONTRADICTION_RE = re.compile(
+    r"(?:"
+    r"\b(?:never|but|yet|except|instead|impossible|without|until|despite|backward|backwards|"
+    r"plastic|fake|lying|liar|invisible|empty|nobody|nothing|alive|dead|par|lekin|magar|sirf|bina|ulta|nakli|jhoot)\b|"
+    r"लेकिन|पर|मगर|सिवाय|नहीं|बिना|कभी\s+नहीं|उल्टा|नकली|झूठ|जिंदा|ज़िंदा|अदृश्य|प्लास्टिक|खाली"
+    r")",
+    re.IGNORECASE,
+)
+
+_HOOK_THREAT_ODDITY_RE = re.compile(
+    r"(?:"
+    r"[?!—]|"
+    r"\b(?:warning|alert|threat|kill|killed|dead|die|died|dying|broke|broken|crash|trap|trapped|"
+    r"scream|screamed|blood|ghost|haunted|missing|stolen|fired|arrested|shrink|shrunk|secret|"
+    r"poison|burn|burned|explode|breathe|breathing|glowing|flashed|stopped|vanished|weird|strange|"
+    r"chot|khoon|maut|cheekh|gayab|khatra|dhamki|zeher|saans|chamka|toot|tod|jhoota|shink)\b|"
+    r"खून|मौत|चीख|गायब|अलर्ट|खतरा|धमकी|ज़हर|सांस|चमका|टूट|तोड़|भूतिया|अजीब|अचानक|हिला|गिर|बच|फंस|चोरी|गुप्त|दहाड़|कंपन"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def validate_opening_hook(text: str, *, genre: str = "auto", language: str = "en") -> tuple[bool, list[str]]:
+    """Verify Beat-1 spoken opening line obeys Phase S7 rules (no scene-setting fluff, <=10 words, concrete hook anchor)."""
+    clean = re.sub(r"\s+", " ", (text or "").strip())
+    if not clean:
+        return False, ["Opening hook is empty."]
+
+    tokens = [t for t in re.split(r"\s+", clean) if re.search(r"[\w\u0900-\u097f]", t)]
+    reasons: list[str] = []
+    if len(tokens) < 3:
+        reasons.append(f"Too short ({len(tokens)} spoken words; need 3-10).")
+    if len(tokens) > 10:
+        reasons.append(f"Too long ({len(tokens)} spoken words; max 10).")
+
+    low = clean.lower()
+    if _SCENE_SETUP_RE.search(clean):
+        reasons.append("Starts with forbidden setup phrase (date, 'Ek...', 'A woman...', or intro filler).")
+
+    if (genre or "").lower() != "alt_world" and (
+        low.startswith("in this town") or low.startswith("is shehar mein") or clean.startswith("इस शहर में")
+    ):
+        reasons.append("Leaks alt-world 'In this town' setup into non-alt_world genre.")
+
+    if any(p in low for p in ("चैन से सोते", "peacefully slept", "lived peacefully", "calmly sat", "calmly walked")):
+        reasons.append("Only sets a peaceful/passive scene with no immediate hook.")
+
+    has_anchor = bool(
+        _HOOK_NUMBER_RE.search(clean)
+        or _HOOK_CONTRADICTION_RE.search(clean)
+        or _HOOK_THREAT_ODDITY_RE.search(clean)
+    )
+    if not has_anchor:
+        reasons.append("Missing concrete oddity, contradiction, number, threat, or question.")
+
+    return len(reasons) == 0, reasons
+
+
+def _attach_beat0_visual_element(beat0: dict[str, Any], *, visual_element: str, opener: str) -> None:
+    """Attach the strangest visual element of the hook onto Beat 0 so it renders immediately at t=0."""
+    if not isinstance(beat0, dict):
+        return
+    beat0["transition"] = "cut"
+    beat0["is_beat_zero"] = True
+    ve = (visual_element or "").strip()
+    if not ve:
+        return
+
+    beat0["visual_focus"] = ve[:48]
+    if not str(beat0.get("visual_query") or "").strip():
+        beat0["visual_query"] = ve[:120]
+
+    num_m = re.search(r"(\d+(?:[.,:]\d+)?\s*(?:%|cm|mm|km|sec|s|min|hr|hrs|am|pm|₹|\$|k|m|b)?)", ve + " " + opener, re.IGNORECASE)
+    if num_m and not str(beat0.get("stat_value") or "").strip():
+        val = num_m.group(1).strip()
+        if len(val) <= 18 and re.search(r"\d", val):
+            beat0["stat_value"] = val[:32]
+            if not str(beat0.get("prop_text") or "").strip():
+                beat0["prop_text"] = val.upper()[:24]
+
+    objs = list(beat0.get("story_objects") or [])
+    ve_words = ve.split()
+    ve_slug = re.sub(r"[^a-z0-9]+", "_", ve.lower()).strip("_")[:36]
+    if (
+        ve_slug
+        and 1 <= len(ve_words) <= 4
+        and not ve_slug.startswith(("person_", "roommate_", "character_", "developer_", "someone_", "ek_"))
+        and ve_slug not in objs
+        and len(objs) < 4
+    ):
+        objs.insert(0, ve_slug)
+        beat0["story_objects"] = objs
+
+
+def _score_hook_candidates_list(
+    raw_candidates: list[Any],
+    *,
+    genre: str,
+    language: str,
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """Validate & score up to 5 hook candidate dicts deterministically; pick highest valid total_score."""
+    scored: list[dict[str, Any]] = []
+    for item in (raw_candidates or [])[:5]:
+        if not isinstance(item, dict):
+            continue
+        opener = re.sub(r"\s+", " ", str(item.get("opener") or "").strip())
+        if not opener:
+            continue
+        cur = max(1, min(10, int(item.get("curiosity", 5) or 5)))
+        spec = max(1, min(10, int(item.get("specificity", 5) or 5)))
+        clar = max(1, min(10, int(item.get("clarity", 5) or 5)))
+        emo = max(1, min(10, int(item.get("emotional_pull", 5) or 5)))
+        ok, reasons = validate_opening_hook(opener, genre=genre, language=language)
+        total = float(cur + spec + clar + emo)
+        scored.append(
+            {
+                "opener": opener,
+                "caption": str(item.get("caption") or "").strip()[:140],
+                "visual_element": str(item.get("visual_element") or "").strip()[:80],
+                "curiosity": cur,
+                "curiosity_reason": str(item.get("curiosity_reason") or "").strip()[:120],
+                "specificity": spec,
+                "specificity_reason": str(item.get("specificity_reason") or "").strip()[:120],
+                "clarity": clar,
+                "clarity_reason": str(item.get("clarity_reason") or "").strip()[:120],
+                "emotional_pull": emo,
+                "emotional_pull_reason": str(item.get("emotional_pull_reason") or "").strip()[:120],
+                "total_score": total if ok else round(total * 0.25, 2),
+                "valid": ok,
+                "rejection_reasons": reasons,
+            }
+        )
+    valid_pool = [c for c in scored if c["valid"]]
+    best = max(valid_pool, key=lambda x: x["total_score"]) if valid_pool else (
+        max(scored, key=lambda x: x["total_score"]) if scored else None
+    )
+    return scored, best
+
+
+def generate_and_score_hook_candidates(
+    router: LLMRouter,
+    *,
+    topic: str,
+    context: str,
+    genre: str,
+    language: str,
+    lang_block: str,
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """Ask the LLM for 5 scored opening-line candidates obeying Phase S7 rules and pick the best."""
+    sys_msg = (
+        f"You are an elite viral Shorts Hook Copywriter & Visual Director for genre [{genre.upper()}].\n"
+        "Generate EXACTLY 5 wildly different candidate opening lines (spoken line 1) for the given premise.\n"
+        "STRICT HOOK RULES FOR EVERY CANDIDATE:\n"
+        "1. HARD WORD LIMIT: Each `opener` MUST be AT MOST 10 spoken words (sweet spot: 6 to 10 words!).\n"
+        "2. MUST CONTAIN AN ANCHOR: Include a concrete oddity, physical contradiction, specific number, active threat, or sharp question.\n"
+        "3. BANNED OPENERS: NEVER set the scene calmly, NEVER start with a year/date ('In 1932...', '1932 में...'), "
+        "NEVER start with 'Ek...', 'Ek din...', 'एक लड़का...', 'A woman...', 'A man...', 'Once upon...', or repeat the title flatly.\n"
+        "4. T=0 VISUAL PAIRING: For each opener, specify `visual_element` — the SINGLE strangest visual element (object, creature, number, or shocked reaction) that MUST already sit on frame 0 (`t=0`) matching the line!\n"
+        "5. SELF-SCORE HONESTLY (1-10 integers + one concise reason line each) across 4 criteria: curiosity, specificity, clarity, emotional_pull.\n"
+        "Never use generic template filler; tailor every line strictly to THIS topic.\n"
+        f"{lang_block}"
+    )
+    usr_msg = (
+        f"TOPIC / PREMISE: {topic}\n"
+        + (f"CONTEXT:\n{context[:1200]}\n\n" if context else "\n")
+        + "Return STRICT JSON with exactly 5 entries:\n"
+        "{\n"
+        '  "hook_candidates": [\n'
+        "    {\n"
+        '      "opener": "<= 10 spoken words in requested narration language",\n'
+        '      "caption": "<Roman Hinglish / requested language caption>",\n'
+        '      "visual_element": "<concrete 3D object/creature/number/reaction visible at t=0>",\n'
+        '      "curiosity": 9, "curiosity_reason": "...",\n'
+        '      "specificity": 8, "specificity_reason": "...",\n'
+        '      "clarity": 9, "clarity_reason": "...",\n'
+        '      "emotional_pull": 8, "emotional_pull_reason": "..."\n'
+        "    }\n"
+        "  ]\n"
+        "}"
+    )
+    best: dict[str, Any] | None = None
+    scored: list[dict[str, Any]] = []
+    try:
+        res, _ = router.complete_json(sys_msg, usr_msg)
+        scored, best = _score_hook_candidates_list(
+            list(res.get("hook_candidates") or []) if isinstance(res, dict) else [],
+            genre=genre,
+            language=language,
+        )
+        if scored and not any(c["valid"] for c in scored):
+            fix_usr = (
+                usr_msg
+                + "\n\nPREVIOUS CANDIDATES WERE REJECTED FOR:\n"
+                + "\n".join(f"- '{c['opener']}' -> {', '.join(c['rejection_reasons'])}" for c in scored)
+                + "\nRewrite 5 brand new compliant candidates strictly <= 10 words each!"
+            )
+            res2, _ = router.complete_json(sys_msg, fix_usr)
+            scored2, best2 = _score_hook_candidates_list(
+                list(res2.get("hook_candidates") or []) if isinstance(res2, dict) else [],
+                genre=genre,
+                language=language,
+            )
+            if scored2:
+                scored, best = scored2, best2
+    except Exception:
+        pass
+    return scored, best
+
+
+def regenerate_opening_hook_beat0(
+    script: VideoScript,
+    settings: Settings,
+    *,
+    genre: str = "auto",
+    language: str = "en",
+) -> VideoScript:
+    """Regenerate Beat 0 opening line + t=0 visual element once when QA rejects Beat 1 hook rules."""
+    if not script.beats:
+        return script
+    router = LLMRouter(settings)
+    lang_block = _language_directive(language)
+    context_lines = " ".join(b.narration for b in script.beats[1:4])
+    try:
+        scored, best = generate_and_score_hook_candidates(
+            router,
+            topic=script.topic,
+            context=f"Rest of story: {context_lines}",
+            genre=genre,
+            language=language,
+            lang_block=lang_block,
+        )
+        if not best:
+            return script
+
+        raw = script.model_dump()
+        raw["chosen_opener"] = best["opener"]
+        raw["hook_candidates"] = scored
+        raw["hook_summary"] = best["opener"][:140]
+        b0 = raw["beats"][0]
+        b0["narration"] = best["opener"]
+        if best.get("caption"):
+            b0["caption"] = best["caption"]
+        _attach_beat0_visual_element(
+            b0,
+            visual_element=best.get("visual_element", ""),
+            opener=best["opener"],
+        )
+        _sanitize_storyboard_payload(
+            raw,
+            valid_facts=set(),
+            valid_media=[],
+            visual_style="cartoon",
+            is_creative=genre in _CREATIVE_STORY_MODES,
+        )
+        from creatoros.asset_library import resolve_and_cache_missing_assets
+
+        resolve_and_cache_missing_assets(raw, settings, router=router)
+        return VideoScript.model_validate(raw)
+    finally:
+        router.close()
+
+
 _MYSTERY_MODE_PAT = re.compile(r"\b(mystery|detective|vanish|disappear|secret\s+door|clue|missing|locked\s+room|elevator)\b")
 _ALT_WORLD_MODE_PAT = re.compile(
     r"\b(in\s+this\s+(world|town|city|village)|in\s+a\s+town|iss?\s+sh[ae]h?[ae]r\s+m[ae]i?n?|tiny\s+humans?|miniature|shrunk|giant\s+world|superpower\w*|floating\s+number|above\s+their\s+heads?|level\s+\d+|anti[- ]?gravity|bizarre\s+rule)\b"
@@ -1035,6 +1319,10 @@ def _sanitize_storyboard_payload(
     payload["description"] = str(payload.get("description") or payload.get("topic") or "Animated YouTube Short.")
     payload["hook_summary"] = str(payload.get("hook_summary") or "Hook beat")
     payload["loop_bridge"] = str(payload.get("loop_bridge") or "")
+    raw_cands = payload.get("hook_candidates") if isinstance(payload.get("hook_candidates"), list) else []
+    payload["hook_candidates"] = [c for c in raw_cands if isinstance(c, dict) and c.get("opener")][:5]
+    if not str(payload.get("chosen_opener") or "").strip() and payload.get("beats"):
+        payload["chosen_opener"] = str((payload["beats"][0] or {}).get("narration") or "").strip()
     pinned_raw = str(payload.get("pinned_comment") or "").strip()[:220]
     if not pinned_raw:
         topic_short = str(payload.get("topic") or "this twist").strip()[:70]
@@ -1460,6 +1748,17 @@ def generate_grounded_script(
 
     resolved_genre = classify_story_mode(dossier.topic, story_mode)
     is_creative = resolved_genre in _CREATIVE_STORY_MODES
+    hook_schema_block = ""
+    if visual_style == "cartoon" and aspect_ratio == AspectRatio.SHORTS:
+        hook_schema_block = (
+            "PHASE S7 HOOK LAB RULE (MANDATORY BEFORE `beats`!):\n"
+            "- Write `hook_candidates`: EXACTLY 5 wildly distinct candidate opening lines (`opener` <= 10 spoken words!) tailored strictly to THIS topic.\n"
+            "- Every candidate MUST include a concrete oddity, physical contradiction, specific number, active threat, or sharp question. "
+            "BAN setting the scene peacefully, starting with a year/date ('In 1932...'), 'Ek...', 'Ek din...', 'एक लड़का...', 'A woman...', 'A man...', or repeating the title!\n"
+            "- For EACH candidate include: `opener`, `caption`, `visual_element` (the single strangest object/creature/number/reaction already visible on frame 0 at t=0!), "
+            "plus 1-10 integer scores & 1-line reasons (`curiosity`, `curiosity_reason`, `specificity`, `specificity_reason`, `clarity`, `clarity_reason`, `emotional_pull`, `emotional_pull_reason`).\n"
+            "- Pick the highest-scoring compliant opener as `chosen_opener` AND use it as Beat 1's `narration` (with its `visual_element` in Beat 1's `story_objects`/`custom_props`/`stat_value` + `staging: 'center_object'` so it is ALREADY on screen at t=0)!\n"
+        )
 
     lang_norm = (language or "en").strip().lower()
     if lang_norm == "hi":
@@ -1547,6 +1846,7 @@ def generate_grounded_script(
             "Valid scene_type: hook_card, stat_callout, timeline_card, diagram_split, outro_loop.\n"
             "Valid sfx: none, whoosh, pop, riser, impact, tick, boing, ding, cash.\n"
             f"{guidance_block}"
+            + f"{hook_schema_block}"
             + (f"STORY CONTEXT / USER DIRECTION:\n{context}\n\n" if context else "")
             + "Return strict JSON matching:\n"
             "{\n"
@@ -1556,6 +1856,10 @@ def generate_grounded_script(
             '  "hook_summary": "...",\n'
             '  "loop_bridge": "...",\n'
             '  "pinned_comment": "A crisp story-tied debate/poll question for comments with 👇",\n'
+            '  "chosen_opener": "<exact winning opener <=10 words>",\n'
+            '  "hook_candidates": [\n'
+            '    {"opener": "...", "caption": "...", "visual_element": "...", "curiosity": 9, "curiosity_reason": "...", "specificity": 9, "specificity_reason": "...", "clarity": 9, "clarity_reason": "...", "emotional_pull": 8, "emotional_pull_reason": "..."}\n'
+            "  ],\n"
             '  "beats": [\n'
             "    {\n"
             '      "beat_id": "beat_1",\n'
@@ -1623,6 +1927,7 @@ def generate_grounded_script(
             "Valid scene_type: hook_card, archival_media, stat_callout, timeline_card, diagram_split, outro_loop.\n"
             "Valid sfx: none, whoosh, pop, riser, impact, tick, boing, ding, cash.\n"
             f"{guidance_block}"
+            f"{hook_schema_block}"
             "Return strict JSON matching:\n"
             "{\n"
             '  "title_candidates": ["...", "...", "..."],\n'
@@ -1631,6 +1936,10 @@ def generate_grounded_script(
             '  "hook_summary": "...",\n'
             '  "loop_bridge": "...",\n'
             '  "pinned_comment": "A crisp story-tied debate/poll question for comments with 👇",\n'
+            '  "chosen_opener": "<exact winning opener <=10 words>",\n'
+            '  "hook_candidates": [\n'
+            '    {"opener": "...", "caption": "...", "visual_element": "...", "curiosity": 9, "curiosity_reason": "...", "specificity": 9, "specificity_reason": "...", "clarity": 9, "clarity_reason": "...", "emotional_pull": 8, "emotional_pull_reason": "..."}\n'
+            "  ],\n"
             '  "beats": [\n'
             "    {\n"
             '      "beat_id": "beat_1",\n'
@@ -1719,6 +2028,11 @@ def generate_grounded_script(
     try:
         draft_json, provider = router.complete_json(draft_system, draft_prompt)
 
+        hook_candidates_scored, chosen_hook = _score_hook_candidates_list(
+            list(draft_json.get("hook_candidates") or []) if isinstance(draft_json, dict) else [],
+            genre=resolved_genre,
+            language=language,
+        )
         draft_beats = draft_json.get("beats") if isinstance(draft_json, dict) else None
         needs_critic = True
         if is_creative and isinstance(draft_beats, list) and len(draft_beats) >= 6:
@@ -1728,7 +2042,7 @@ def generate_grounded_script(
             b0 = draft_beats[0] if isinstance(draft_beats[0], dict) else {}
             hook_nar = str(b0.get("narration") or "")
             hook_cap = str(b0.get("caption") or "")
-            hook_wc = len(hook_nar.split())
+            hook_valid, _ = validate_opening_hook(hook_nar, genre=resolved_genre, language=language)
             topic_toks = {w for w in re.findall(r"[a-z0-9]+", (dossier.topic or "").lower()) if len(w) > 3}
             cap_toks = {w for w in re.findall(r"[a-z0-9]+", hook_cap.lower()) if len(w) > 3}
             repeats_premise_flatly = bool(topic_toks and cap_toks and (len(topic_toks & cap_toks) / max(1, len(topic_toks))) >= 0.55)
@@ -1740,20 +2054,17 @@ def generate_grounded_script(
             )
             has_dialogue = any(isinstance(b, dict) and str(b.get("speak_mode") or "") == "dialogue" for b in draft_beats)
             stiff_hinglish = any(isinstance(b, dict) and ("भाई?" in str(b.get("narration") or "") or "my friend" in str(b.get("caption") or "").lower()) for b in draft_beats)
-            genre_leak = resolved_genre != "alt_world" and ("इस शहर में" in hook_nar or "in this town" in hook_nar.lower())
-            generic_scream = any(g in hook_nar.lower() for g in ("बचाओ!", "जानलेवा आफत", "save me!", "help me!"))
             last_nar = str((draft_beats[-1] if isinstance(draft_beats[-1], dict) else {}).get("narration") or "").lower()
             has_cta_q = ("?" in last_nar or "comment" in last_nar or "बताओं" in last_nar or "बताओ" in last_nar or "करो" in last_nar) and bool(str(draft_json.get("pinned_comment") or "").strip())
             if (
                 len(unique_narrs) >= len(draft_beats)
                 and len(unique_cams) >= 4
                 and len(unique_acts) >= 4
-                and 7 <= hook_wc <= 16
+                and hook_valid
+                and len(hook_candidates_scored) >= 5
                 and not repeats_premise_flatly
                 and not has_thin_filler
                 and not stiff_hinglish
-                and not genre_leak
-                and not generic_scream
                 and has_cta_q
                 and (has_dialogue or resolved_genre in ("horror", "movie_series"))
             ):
@@ -1767,11 +2078,11 @@ def generate_grounded_script(
                 critic_system = (
                     f"You are a ruthless Viral Shorts Script Doctor, Logic Auditor & Retention Editor for genre [{resolved_genre.upper()}]. "
                     "Inspect this draft end-to-end and rewrite weak parts so ANY scrolling viewer stops in <2 seconds, stays past the middle, AND leaves a comment:\n"
-                    "1. FIX WEAK OR OFF-GENRE HOOK (Beat 1): Rewrite Beat 1 (7-12 words) to drop viewers directly into conflict, danger, or an outrageous visual surprise! BAN generic screams ('बचाओ! जानलेवा आफत'). CRITICAL: ONLY ALT_WORLD may start with 'इस शहर में लोग...' / 'Is shehar mein log...' / 'In this town, people...'; NEVER allow that line inside HORROR or TWIST_STORY!\n"
-                    "2. AUDIT LOGIC & CUT MIDDLE SLUMP (ZERO PLOT HOLES!): Check Beat 2 -> Finale for strict physical cause-and-effect! Delete filler threats/warnings and fix illogical twists (NO random giant sky hands lifting cities in a shrinking story, NO audio speakers streaming video, NO random wall portals inside used fridges without logical sense!).\n"
+                    "1. FIX WEAK OR OFF-GENRE HOOK (Beat 1 + `hook_candidates`): Ensure `hook_candidates` has 5 distinct <=10-word openers scored 1-10 across curiosity, specificity, clarity, emotional_pull with `visual_element`, and set Beat 1 `narration` to the winning opener! Must contain a concrete oddity/contradiction/number/threat/question; BAN dates, 'Ek...', 'A woman...', or scene setup!\n"
+                    "2. AUDIT LOGIC & CUT MIDDLE SLUMP (ZERO PLOT HOLES!): Check Beat 2 -> Finale for strict physical cause-and-effect! Delete filler threats/warnings and fix illogical twists.\n"
                     "3. FIX NATURAL HINGLISH/HINDI: Make dialogue authentic (real boss/friend/neighbor tone, never 'भाई?' from an angry boss!), punchy, and emotionally expressive with mix of narrator + character `speak_mode: 'dialogue'`.\n"
-                    "4. FAST 2-SECOND CUTS & HOOK: Keep Beat 1 to 6-11 words with dramatic action (`recoil`/`film`/`peek`/`panic`, NEVER `talk`). Split any long 15+ word beat into two quick beats with distinct cameras (`dramatic_zoom`, `over_shoulder`, `close_up`, `dutch_tilt`) so animation never stalls!\n"
-                    "5. NAIL THE ENDING TWIST + COMMENT HOOK: Ensure the final beat delivers a genuinely clever, logical twist connected to Beat 1 AND ends with a short 4-7 word story-specific viewer question ('Aap hote toh kya karte? Comment!') plus fill `pinned_comment` with a crisp story-tied poll question.\n"
+                    "4. FAST 2-SECOND CUTS & T=0 VISUALS: Place the strangest hook visual element cleanly in Beat 1's `story_objects`/`custom_props`/`stat_value` so it renders at t=0!\n"
+                    "5. NAIL THE ENDING TWIST + COMMENT HOOK: Ensure the final beat delivers a genuinely clever, logical twist connected to Beat 1 AND ends with a short 4-7 word story-specific viewer question plus `pinned_comment`.\n"
                     "Keep character names/outfits consistent, keep `cues` trigger_phrases matching exact words inside updated `narration`, and vary `camera` shots!\n"
                     f"{lang_block}"
                 )
@@ -1782,7 +2093,8 @@ def generate_grounded_script(
             else:
                 critic_system = (
                     "You are a strict fact-checker and comedy pacing editor. Verify every date, number, and causal claim in the draft "
-                    "against VERIFIED FACTS. Keep the narration funny, witty, and original while removing any unsupported claim. "
+                    "against VERIFIED FACTS. Ensure `hook_candidates` has 5 distinct <=10-word openers scored 1-10 across curiosity, specificity, clarity, emotional_pull with `visual_element`, "
+                    "and Beat 1 opens with the strongest compliant hook (never a date or calm setup). Keep the narration funny, witty, and original while removing any unsupported claim. "
                     "Preserve all visual direction fields (cast, setting, camera, transition, bg_crowd, mood, action, prop, shot_type, prop_text, scene_palette, active_speaker).\n"
                     f"{lang_block}"
                 )
@@ -1797,6 +2109,32 @@ def generate_grounded_script(
                 payload = draft_json
                 payload.setdefault("fact_check_notes", ["Critic pass skipped; validated against schema."])
 
+        # Re-score candidates cleanly on final payload (preserving draft candidates if critic omitted them)
+        final_cands_raw = list(payload.get("hook_candidates") or []) if isinstance(payload, dict) else []
+        if not final_cands_raw and hook_candidates_scored:
+            final_cands_raw = hook_candidates_scored
+        scored_final, chosen_final = _score_hook_candidates_list(
+            final_cands_raw,
+            genre=resolved_genre,
+            language=language,
+        )
+        # Deterministic enforcement: always pick highest valid scored opener if one exists & Beat 1 failed rules or was beaten
+        if scored_final:
+            payload["hook_candidates"] = scored_final
+        if chosen_final:
+            payload["chosen_opener"] = chosen_final["opener"]
+            payload["hook_summary"] = chosen_final["opener"][:140]
+            if isinstance(payload.get("beats"), list) and payload["beats"] and isinstance(payload["beats"][0], dict):
+                ok_b1, _ = validate_opening_hook(str(payload["beats"][0].get("narration") or ""), genre=resolved_genre, language=language)
+                if not ok_b1 or chosen_final.get("valid"):
+                    payload["beats"][0]["narration"] = chosen_final["opener"]
+                    if chosen_final.get("caption"):
+                        payload["beats"][0]["caption"] = chosen_final["caption"]
+                _attach_beat0_visual_element(
+                    payload["beats"][0],
+                    visual_element=chosen_final.get("visual_element", ""),
+                    opener=chosen_final["opener"],
+                )
         payload["topic"] = dossier.topic
         payload["llm_provider_used"] = provider
 
