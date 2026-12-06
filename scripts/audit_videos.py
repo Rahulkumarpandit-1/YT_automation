@@ -26,6 +26,7 @@ from creatoros.config import Settings
 from creatoros.db import JobStore
 from creatoros.llm import classify_story_mode
 from creatoros.models import AlignedBeat, VideoScript
+from creatoros.qa import detect_top_edge_head_crop
 
 # Held props in cartoon_visuals.py that render plain white/unlabeled surfaces unless text/content is supplied
 _PRINTABLE_HELD_PROPS = {"document", "blueprint", "book", "swatch_card", "newspaper", "sign_board"}
@@ -135,30 +136,9 @@ def _parse_caption_position(ass_path: Path) -> tuple[int | None, float | None]:
 
 
 def _is_top_edge_head_crop(img: Image.Image) -> tuple[bool, float]:
-    """Documented S0 head-crop heuristic:
-
-    Inspects the top 3% of rows across the center 50% width (`x` in [25%, 75%]) for horizontal
-    cel-outline / hat / hair edges (`max_channel(|px[x+2] - px[x]|) > 22.0`), combined with
-    verifying skin-tone continuity immediately below in rows 3%..14% (`x` in [30%, 70%]) so pure
-    sky gradients, room ceilings, walls, and sunbeams never false-positive as cropped heads.
-    Flags a frame if > 2.0% of the top 3% center strip hits cel foreground edges alongside upper-frame skin.
-    """
+    """Delegate top-edge cel-outline + skin / vector-white head-crop check to shared creatoros.qa helper."""
     arr = np.asarray(img.convert("RGB"), dtype=np.float32)
-    h, w, _ = arr.shape
-    top_rows = max(4, int(round(h * 0.03)))
-    x0, x1 = int(round(w * 0.25)), int(round(w * 0.75))
-    strip = arr[:top_rows, x0:x1, :]
-    hgrad = np.max(np.abs(strip[:, 2:, :] - strip[:, :-2, :]), axis=2)
-    edge_ratio = float(np.mean(hgrad > 22.0))
-
-    fb = arr[top_rows : max(top_rows + 6, int(round(h * 0.14))), int(round(w * 0.30)) : int(round(w * 0.70)), :]
-    r, g, b = fb[:, :, 0], fb[:, :, 1], fb[:, :, 2]
-    sat = (r - b) / np.maximum(1.0, r)
-    skin = (r > 138) & (r > g) & (g > b) & ((r - g) <= 68) & (sat >= 0.08) & (sat <= 0.65)
-    skin_ratio = float(np.mean(skin))
-
-    flagged = (edge_ratio > 0.02) and (skin_ratio > 0.04)
-    return flagged, round(edge_ratio * 100.0, 2)
+    return detect_top_edge_head_crop(arr)
 
 
 def _sample_video_frames(

@@ -155,11 +155,11 @@ def enrich_beat_dict_with_visual_cards(
             color=col,
             label=f"[{icon}] {title}"[:24],
             x=side_x,
-            y=2.55,
-            z=-1.65,
-            sx=0.92,
-            sy=0.92,
-            sz=0.92,
+            y=2.05,
+            z=-2.15,
+            sx=0.80,
+            sy=0.80,
+            sz=0.80,
             motion="bob",
         ).model_dump()
         existing_props.append(card)

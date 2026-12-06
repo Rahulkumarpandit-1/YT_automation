@@ -742,6 +742,34 @@ def evaluate_production_readiness(
     )
 
 
+def detect_top_edge_head_crop(arr: Any) -> tuple[bool, float]:
+    """Detect whether the top 3% center band slices through a cel-outlined skin or vector-white head."""
+    import numpy as np
+
+    if arr.size == 0 or arr.ndim != 3:
+        return False, 0.0
+    h, w, _ = arr.shape
+    top_rows = max(4, int(round(h * 0.03)))
+    x0, x1 = int(round(w * 0.25)), int(round(w * 0.75))
+    strip = arr[:top_rows, x0:x1, :]
+    hgrad = np.max(np.abs(strip[:, 2:, :] - strip[:, :-2, :]), axis=2)
+    edge_ratio = float(np.mean(hgrad > 22.0))
+    ink_outline_ratio = float(np.mean(np.min(strip, axis=2) < 55.0))
+
+    fb = arr[top_rows : max(top_rows + 6, int(round(h * 0.14))), int(round(w * 0.30)) : int(round(w * 0.70)), :]
+    r, g, b = fb[:, :, 0], fb[:, :, 1], fb[:, :, 2]
+    sat = (r - b) / np.maximum(1.0, r)
+    skin = (r > 138) & (r > g) & (g > b) & ((r - g) <= 68) & (sat >= 0.08) & (sat <= 0.65)
+    skin_ratio = float(np.mean(skin))
+    vec_white = (r > 234) & (g > 234) & (b > 234) & (np.abs(r - b) < 12)
+    vec_white_ratio = float(np.mean(vec_white))
+
+    flagged = ((edge_ratio > 0.02) and (skin_ratio > 0.04)) or (
+        (ink_outline_ratio > 0.025) and (edge_ratio > 0.025) and (vec_white_ratio > 0.06)
+    )
+    return flagged, round(edge_ratio * 100.0, 2)
+
+
 class QualityAssurance:
     """Runs deterministic media, loudness, visual, subtitle, and citation checks."""
 
@@ -848,10 +876,11 @@ class QualityAssurance:
             active_span = float(np.mean(row_std > 12.0)) if row_std.size else 0.0
             luma_ok = 15.0 <= mean_luma <= 240.0
             subj_ok = active_span >= 0.25
+            head_cropped, crop_pct = detect_top_edge_head_crop(arr)
             return QACheck(
                 name="first_frame_ready",
-                passed=luma_ok and subj_ok,
-                detail=f"mean_luma={mean_luma:.1f} (15-240), center_span={active_span:.2f} (>=0.25)",
+                passed=luma_ok and subj_ok and (not head_cropped),
+                detail=f"mean_luma={mean_luma:.1f} (15-240), center_span={active_span:.2f} (>=0.25), top_crop={head_cropped} ({crop_pct}%)",
             )
 
     def evaluate(

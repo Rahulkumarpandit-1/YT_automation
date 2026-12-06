@@ -1685,6 +1685,57 @@ def test_scenic_sunrays_nebula_and_asset_library_presets(tmp_path: Path) -> None
     assert errors == []
 
 
+def test_phase_s3_hybrid_stickman_rigs_and_framing_solver() -> None:
+    import base64
+    import io
+    import json
+    import numpy as np
+    from PIL import Image
+    from playwright.sync_api import sync_playwright
+    from creatoros.cartoon_visuals import CARTOON_STAGE_HTML
+    from creatoros.qa import detect_top_edge_head_crop
+
+    shots = [
+        ("dramatic_zoom", "deadpan", "top_hat", 1.25),
+        ("close_up", "happy", "cap", 1.15),
+        ("reaction_cut", "strain", "none", 1.0),
+        ("two_shot", "worried", "crown", 1.15),
+        ("wide_shot", "shocked", "bowler", 1.10),
+    ]
+    errors: list[str] = []
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True)
+        pg = b.new_page(viewport={"width": 1080, "height": 1920})
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.set_content(CARTOON_STAGE_HTML, wait_until="load")
+        for idx, (cam, mood, hat, scale) in enumerate(shots):
+            beat = {
+                "beat_id": f"s3_{idx}",
+                "setting": "city_avenue",
+                "scene_palette": "warm_day",
+                "weather": "clear",
+                "shot_type": "character_scene",
+                "camera": cam,
+                "transition": "cut",
+                "speak_mode": "dialogue",
+                "speaker": "Alex",
+                "mood": mood,
+                "action": "drag" if mood == "strain" else "talk",
+                "cast": [
+                    {"name": "Alex", "character_style": "pill_stickman", "hat": hat, "scale": scale, "outfit_color": "#2563eb", "shirt_style": "overalls", "badge_text": "100% SAFE"},
+                    {"name": "Sam", "character_style": "stickman", "hat": "cap", "scale": 1.0, "outfit_color": "#dc2626", "shirt_style": "vest"},
+                ],
+            }
+            b64 = pg.evaluate(f"(() => {{ window.renderFrame({json.dumps(beat)}, 0.65, 2.0, 0.35, {idx * 1.1:.2f}); return window.captureFrameB64(); }})()")
+            raw = base64.b64decode(b64)
+            assert len(raw) > 15_000
+            arr = np.asarray(Image.open(io.BytesIO(raw)).convert("RGB"), dtype=np.float32)
+            cropped, edge_pct = detect_top_edge_head_crop(arr)
+            assert not cropped, f"Unexpected top-edge crop on {cam}/{hat}/scale={scale}: {edge_pct}%"
+        b.close()
+    assert errors == []
+
+
 
 
 

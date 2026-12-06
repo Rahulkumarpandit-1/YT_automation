@@ -563,43 +563,38 @@ function getGrassTex() {
 function getOutfitTex(colorHex, shirtStyle) {
   const cleanHex = (colorHex || '#334155').toLowerCase();
   const st = (shirtStyle || 'casual').toLowerCase();
-  const key = `outfit_${cleanHex}_${st}`;
+  const key = `outfit_v2_${cleanHex}_${st}`;
   return makeCanvasTex(key, 512, 512, (g, w, h) => {
     g.fillStyle = cleanHex;
     g.fillRect(0, 0, w, h);
-    if (st === 'plaid' || st === 'casual' || st === 'striped' || st === 'stripes') {
-      // Painterly woven stripe / subtle plaid comic shirt (matches WitherTNT21 texture)
-      const isStriped = st === 'stripes' || st === 'striped' || st === 'plaid' || ((parseInt(cleanHex.slice(1), 16) || 0) % 2 === 0);
-      if (isStriped) {
-        for (let x = 0; x < w; x += 32) {
-          g.fillStyle = (x / 32) % 2 === 0 ? 'rgba(15,23,42,0.22)' : 'rgba(255,255,255,0.14)';
-          g.fillRect(x, 0, 14, h);
-          g.fillStyle = 'rgba(245,158,11,0.10)';
-          g.fillRect(x + 14, 0, 4, h);
-        }
-        if (st === 'plaid' || st === 'casual' || st === 'stripes') {
-          for (let y = 0; y < h; y += 64) {
-            g.fillStyle = 'rgba(15,23,42,0.12)';
-            g.fillRect(0, y, w, 10);
-          }
-        }
-      } else {
-        for (let i = 0; i < 240; i++) {
-          g.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.08)';
-          g.fillRect((i * 53) % w, (i * 89) % h, 18, 6);
+    if (st === 'plaid' || st === 'striped' || st === 'stripes') {
+      for (let x = 0; x < w; x += 36) {
+        g.fillStyle = (x / 36) % 2 === 0 ? 'rgba(15,23,42,0.16)' : 'rgba(255,255,255,0.10)';
+        g.fillRect(x, 0, 14, h);
+      }
+      if (st === 'plaid') {
+        for (let y = 0; y < h; y += 64) {
+          g.fillStyle = 'rgba(15,23,42,0.10)';
+          g.fillRect(0, y, w, 10);
         }
       }
+    } else if (st === 'overalls' || st === 'casual' || st === 'hoodie' || st === 'coat' || st === 'uniform') {
+      // Crisp cartoon stitched pocket & vertical seam lines (clean bean-torso look)
+      g.strokeStyle = 'rgba(255,255,255,0.18)';
+      g.lineWidth = 4;
+      g.setLineDash([10, 8]);
+      g.strokeRect(18, 22, w - 36, h - 44);
+      g.setLineDash([]);
     } else if (st === 'suit' || st === 'vest' || st === 'lab_coat') {
-      for (let x = 0; x < w; x += 24) {
-        g.fillStyle = 'rgba(255,255,255,0.05)';
+      for (let x = 0; x < w; x += 48) {
+        g.fillStyle = 'rgba(255,255,255,0.04)';
         g.fillRect(x, 0, 3, h);
       }
     }
-    // Soft bottom hem & depth shading
     const sh = g.createLinearGradient(0, 0, 0, h);
-    sh.addColorStop(0, 'rgba(255,255,255,0.06)');
-    sh.addColorStop(0.65, 'rgba(0,0,0,0)');
-    sh.addColorStop(1, 'rgba(0,0,0,0.22)');
+    sh.addColorStop(0, 'rgba(255,255,255,0.05)');
+    sh.addColorStop(0.72, 'rgba(0,0,0,0)');
+    sh.addColorStop(1, 'rgba(0,0,0,0.16)');
     g.fillStyle = sh; g.fillRect(0, 0, w, h);
   }, 1, 1);
 }
@@ -726,8 +721,8 @@ const SKIN_PALETTES = {
   tan: ['#e5b287', 'rgba(146,64,14,0.36)'],
   fair: ['#fff1e0', 'rgba(225,112,85,0.24)'],
   deep: ['#9c5d37', 'rgba(69,26,3,0.42)'],
-  cartoon_white: ['#fdf4e3', 'rgba(194,110,50,0.30)'],
-  stickman_white: ['#ffffff', 'rgba(148,163,184,0.28)'],
+  cartoon_white: ['#ffffff', 'rgba(0,0,0,0)'],
+  stickman_white: ['#ffffff', 'rgba(0,0,0,0)'],
   noir_shadow: ['#090d16', 'rgba(56,189,248,0.26)'],
 };
 const faceTexCache = {};
@@ -737,9 +732,10 @@ function makeFaceTexture(mood, mouthOpen, blink, accessory, lookDir, skinTone, m
     : (mouthOpen >= 0.72 ? 4 : (mouthOpen >= 0.46 ? (mouthShapeMix ? 3 : 2) : (mouthOpen >= 0.20 ? 2 : (mouthOpen >= 0.08 ? 1 : 0))));
   const viseme = rawVis;
   const lookBucket = lookDir > 0.25 ? 1 : (lookDir < -0.25 ? -1 : 0);
-  const st = SKIN_PALETTES[skinTone] ? skinTone : 'warm';
+  const st = SKIN_PALETTES[skinTone] ? skinTone : 'stickman_white';
+  const isVectorWhite = (st === 'stickman_white' || st === 'cartoon_white');
   const brB = browRaise ? 1 : 0;
-  const fKey = `${mood}|${viseme}|${blink ? 1 : 0}|${accessory || 'none'}|${lookBucket}|${st}|${brB}`;
+  const fKey = `v2_${mood}|${viseme}|${blink ? 1 : 0}|${accessory || 'none'}|${lookBucket}|${st}|${brB}`;
   if (faceTexCache[fKey]) return faceTexCache[fKey];
   const c = document.createElement('canvas');
   c.width = 512; c.height = 512;
@@ -748,53 +744,80 @@ function makeFaceTexture(mood, mouthOpen, blink, accessory, lookDir, skinTone, m
   const [baseSkin, rimSkin] = SKIN_PALETTES[st];
   g.fillStyle = baseSkin;
   g.fillRect(0, 0, 512, 512);
-  const rim = g.createRadialGradient(225, 220, 70, 256, 256, 260);
-  rim.addColorStop(0, 'rgba(255,255,255,0)');
-  rim.addColorStop(0.68, 'rgba(255,255,255,0)');
-  rim.addColorStop(1, rimSkin);
-  g.fillStyle = rim; g.fillRect(0, 0, 512, 512);
+  if (!isVectorWhite) {
+    const rim = g.createRadialGradient(225, 220, 70, 256, 256, 260);
+    rim.addColorStop(0, 'rgba(255,255,255,0)');
+    rim.addColorStop(0.68, 'rgba(255,255,255,0)');
+    rim.addColorStop(1, rimSkin);
+    g.fillStyle = rim; g.fillRect(0, 0, 512, 512);
+  }
 
-  // Face features centered around (256, 248)
-  const cx = 256, cy = 248;
+  // Face features centered around (256, 250)
+  const cx = 256, cy = 250;
   const gx = lookBucket * 7;
 
-  // Warm cheek contour / expressive blush
-  if (mood === 'embarrassed' || mood === 'excited' || mood === 'smug') {
+  // Cheek blush only on non-vector full-body skins
+  if (!isVectorWhite && (mood === 'embarrassed' || mood === 'excited' || mood === 'smug')) {
     g.fillStyle = mood === 'smug' ? 'rgba(251,113,133,0.22)' : 'rgba(244,63,94,0.38)';
     g.beginPath(); g.ellipse(cx - 78, cy + 28, 30, 17, 0, 0, Math.PI * 2); g.fill();
     g.beginPath(); g.ellipse(cx + 78, cy + 28, 30, 17, 0, 0, Math.PI * 2); g.fill();
   }
 
-  // Expressive Pixar/Comic Eyes: crisp white sclera, colored iris ring, catchlights & half-lid moods
-  const eyeY = cy - 18;
-  [-46, 46].forEach((dx, ei) => {
+  // Eyes: @RicksClips3000 / @segmentzero crisp 2D ink expression sheet on vector-white heads
+  const eyeY = cy - 16;
+  [-44, 44].forEach((dx, ei) => {
     const ex = cx + dx;
-    if (blink || mood === 'scheming' || mood === 'laughing') {
+    if (blink) {
       g.strokeStyle = INK; g.lineWidth = 10; g.lineCap = 'round';
       g.beginPath();
-      if (mood === 'scheming') {
-        g.moveTo(ex - 20, eyeY - 2); g.quadraticCurveTo(ex, eyeY - 10, ex + 20, eyeY + 2);
-      } else if (mood === 'laughing') {
-        g.moveTo(ex - 20, eyeY + 5); g.quadraticCurveTo(ex, eyeY - 14, ex + 20, eyeY + 5);
-      } else {
-        g.moveTo(ex - 19, eyeY + 2); g.quadraticCurveTo(ex, eyeY + 9, ex + 19, eyeY + 2);
-      }
+      g.moveTo(ex - 19, eyeY + 2); g.quadraticCurveTo(ex, eyeY + 9, ex + 19, eyeY + 2);
       g.stroke();
-    } else if (mood === 'shocked' || mood === 'wide_eyed' || mood === 'worried' || mood === 'panic') {
-      g.fillStyle = '#ffffff'; g.strokeStyle = INK; g.lineWidth = 6.5;
+    } else if (isVectorWhite && (mood === 'strain' || mood === 'embarrassed' || mood === 'pain')) {
+      // Crisp '> <' chevron eyes matching approved STRAIN expression sheet
+      g.strokeStyle = INK; g.lineWidth = 11; g.lineCap = 'round'; g.lineJoin = 'round';
+      const dir = ei === 0 ? 1 : -1;
+      g.beginPath();
+      g.moveTo(ex - 16 * dir, eyeY - 14);
+      g.lineTo(ex + 14 * dir, eyeY);
+      g.lineTo(ex - 16 * dir, eyeY + 14);
+      g.stroke();
+    } else if (mood === 'laughing') {
+      g.strokeStyle = INK; g.lineWidth = 11; g.lineCap = 'round';
+      g.beginPath();
+      g.moveTo(ex - 20, eyeY + 6); g.quadraticCurveTo(ex, eyeY - 15, ex + 20, eyeY + 6);
+      g.stroke();
+    } else if (mood === 'scheming' && !isVectorWhite) {
+      g.strokeStyle = INK; g.lineWidth = 10; g.lineCap = 'round';
+      g.beginPath();
+      g.moveTo(ex - 20, eyeY - 2); g.quadraticCurveTo(ex, eyeY - 10, ex + 20, eyeY + 2);
+      g.stroke();
+    } else if (mood === 'shocked' || mood === 'wide_eyed' || mood === 'panic' || (!isVectorWhite && mood === 'worried')) {
+      g.fillStyle = '#ffffff'; g.strokeStyle = INK; g.lineWidth = 7;
       g.beginPath(); g.ellipse(ex, eyeY, 24, 26, 0, 0, Math.PI * 2); g.fill(); g.stroke();
       g.fillStyle = INK;
-      const pupilR = (mood === 'shocked' || mood === 'panic') ? 6.0 : 8.5;
+      const pupilR = (mood === 'shocked' || mood === 'panic') ? 5.8 : 8.5;
       g.beginPath(); g.arc(ex + gx, eyeY + (mood === 'worried' ? 3 : 0), pupilR, 0, Math.PI * 2); g.fill();
-      g.fillStyle = '#ffffff';
-      g.beginPath(); g.arc(ex + gx - 2.5, eyeY - 3, 2.8, 0, Math.PI * 2); g.fill();
-      if (mood === 'worried') {
-        // Subtle glinting watery lower lid sheen
-        g.fillStyle = 'rgba(125,211,252,0.75)';
-        g.beginPath(); g.ellipse(ex, eyeY + 19, 13, 5, 0, 0, Math.PI * 2); g.fill();
+      if (!isVectorWhite) {
+        g.fillStyle = '#ffffff';
+        g.beginPath(); g.arc(ex + gx - 2.5, eyeY - 3, 2.8, 0, Math.PI * 2); g.fill();
+      }
+    } else if (isVectorWhite) {
+      // Crisp flat-white vector dot eyes / flat-lidded DEADPAN eyes
+      const isHalfLidded = (mood === 'deadpan' || mood === 'neutral' || mood === 'focused' || mood === 'smug' || mood === 'smirk' || mood === 'scheming');
+      const ix = ex + gx * 0.75 + (mood === 'smug' ? 2 : 0);
+      g.fillStyle = INK;
+      g.beginPath(); g.ellipse(ix, eyeY + 2, 12.5, 17.5, 0, 0, Math.PI * 2); g.fill();
+      if (isHalfLidded) {
+        g.fillStyle = baseSkin;
+        g.beginPath(); g.rect(ex - 22, eyeY - 22, 44, 18); g.fill();
+        g.strokeStyle = INK; g.lineWidth = 8.5; g.lineCap = 'round';
+        g.beginPath();
+        const tilt = mood === 'scheming' ? (ei === 0 ? 5 : -5) : (mood === 'smug' ? (ei === 0 ? 3 : -2) : 0);
+        g.moveTo(ex - 19, eyeY - 4 + tilt);
+        g.lineTo(ex + 19, eyeY - 4 - tilt);
+        g.stroke();
       }
     } else {
-      // Crisp soulful comic sclera + rich iris + upper eyelid hood for smug/focused looks
       const isSmug = mood === 'smug';
       const isExcited = mood === 'excited';
       g.fillStyle = '#ffffff'; g.strokeStyle = INK; g.lineWidth = 5.5;
@@ -805,12 +828,10 @@ function makeFaceTexture(mood, mouthOpen, blink, accessory, lookDir, skinTone, m
       g.beginPath(); g.ellipse(ix, iy, 10.5, 11.5, 0, 0, Math.PI * 2); g.fill();
       g.fillStyle = '#09090b';
       g.beginPath(); g.arc(ix, iy, 5.5, 0, Math.PI * 2); g.fill();
-      // Dual sparkle catchlights
       g.fillStyle = '#ffffff';
       g.beginPath(); g.arc(ix - 3.2, iy - 3.5, 3.2, 0, Math.PI * 2); g.fill();
       g.beginPath(); g.arc(ix + 3.2, iy + 3.0, 1.5, 0, Math.PI * 2); g.fill();
       if (isSmug) {
-        // Cool half-lidded upper lid fill
         g.fillStyle = baseSkin;
         g.beginPath(); g.rect(ex - 22, eyeY - 22, 44, 17); g.fill();
       }
@@ -823,38 +844,42 @@ function makeFaceTexture(mood, mouthOpen, blink, accessory, lookDir, skinTone, m
     }
   });
 
-  // Expressive curved comic nose with soft nose-bridge shadow
-  g.fillStyle = 'rgba(120,53,15,0.12)';
-  g.beginPath(); g.ellipse(cx + gx * 0.45, cy + 16, 12, 8, 0, 0, Math.PI * 2); g.fill();
-  g.strokeStyle = 'rgba(120,53,15,0.58)';
-  g.lineWidth = 5.5;
-  g.lineCap = 'round';
-  g.beginPath();
-  g.moveTo(cx + gx * 0.45 - 2, cy + 3);
-  g.quadraticCurveTo(cx + gx * 0.45 - 11, cy + 18, cx + gx * 0.45 + 5, cy + 21);
-  g.stroke();
+  // Curved nose ONLY for realistic full-body skins; omitted on approved flat-white vector stickman
+  if (!isVectorWhite) {
+    g.fillStyle = 'rgba(120,53,15,0.12)';
+    g.beginPath(); g.ellipse(cx + gx * 0.45, cy + 16, 12, 8, 0, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = 'rgba(120,53,15,0.58)';
+    g.lineWidth = 5.5;
+    g.lineCap = 'round';
+    g.beginPath();
+    g.moveTo(cx + gx * 0.45 - 2, cy + 3);
+    g.quadraticCurveTo(cx + gx * 0.45 - 11, cy + 18, cx + gx * 0.45 + 5, cy + 21);
+    g.stroke();
+  }
 
-  // Dynamic Eyebrows (asymmetrical smug/smirk cocked brow + high lift during emphasis)
+  // Dynamic Eyebrows
   const browLift = (browRaise ? -9 : 0) + (viseme >= 3 ? -7 : (viseme >= 1 ? -3 : 0));
-  g.strokeStyle = INK; g.lineWidth = 11; g.lineCap = 'round';
-  [-48, 48].forEach((dx, i) => {
-    const bx = cx + dx, by = eyeY - 38 + browLift;
+  g.strokeStyle = INK; g.lineWidth = 10.5; g.lineCap = 'round';
+  [-46, 46].forEach((dx, i) => {
+    const bx = cx + dx, by = eyeY - 34 + browLift;
     const s = i === 0 ? 1 : -1;
     g.beginPath();
     if (mood === 'smug' || mood === 'smirk') {
       if (i === 0) {
-        g.moveTo(bx - 22, by + 4); g.quadraticCurveTo(bx, by - 4, bx + 22, by + 2);
+        g.moveTo(bx - 21, by + 3); g.quadraticCurveTo(bx, by - 3, bx + 21, by + 2);
       } else {
-        g.moveTo(bx - 22, by - 6); g.quadraticCurveTo(bx, by - 16, bx + 22, by - 4);
+        g.moveTo(bx - 21, by - 5); g.quadraticCurveTo(bx, by - 14, bx + 21, by - 3);
       }
     } else if (mood === 'scheming') {
-      g.moveTo(bx - 24 * s, by - 11); g.lineTo(bx + 24 * s, by + 11);
-    } else if (mood === 'shocked' || mood === 'panic' || mood === 'wide_eyed') {
-      g.moveTo(bx - 24, by - 6); g.quadraticCurveTo(bx, by - 22, bx + 24, by - 6);
-    } else if (mood === 'worried' || mood === 'embarrassed') {
-      g.moveTo(bx - 22 * s, by + 7); g.lineTo(bx + 22 * s, by - 13);
+      g.moveTo(bx - 22 * s, by - 10); g.lineTo(bx + 22 * s, by + 10);
+    } else if (mood === 'shocked' || mood === 'panic' || mood === 'wide_eyed' || mood === 'excited' || mood === 'happy') {
+      g.moveTo(bx - 22, by - 5); g.quadraticCurveTo(bx, by - 20, bx + 22, by - 5);
+    } else if (mood === 'worried' || mood === 'embarrassed' || mood === 'strain') {
+      g.moveTo(bx - 21 * s, by + 8); g.lineTo(bx + 21 * s, by - 11);
+    } else if (isVectorWhite && (mood === 'deadpan' || mood === 'neutral' || mood === 'focused')) {
+      g.moveTo(bx - 20, by + 2); g.lineTo(bx + 20, by + 2);
     } else {
-      g.moveTo(bx - 22, by); g.quadraticCurveTo(bx, by - 7, bx + 22, by);
+      g.moveTo(bx - 21, by); g.quadraticCurveTo(bx, by - 7, bx + 21, by);
     }
     g.stroke();
   });
@@ -862,51 +887,54 @@ function makeFaceTexture(mood, mouthOpen, blink, accessory, lookDir, skinTone, m
   // Accessories (glasses, monocle, mustache, beard)
   if (accessory === 'glasses') {
     g.strokeStyle = '#1e293b'; g.lineWidth = 8;
-    g.beginPath(); g.arc(cx - 48, eyeY, 34, 0, Math.PI * 2); g.stroke();
-    g.beginPath(); g.arc(cx + 48, eyeY, 34, 0, Math.PI * 2); g.stroke();
-    g.beginPath(); g.moveTo(cx - 14, eyeY); g.lineTo(cx + 14, eyeY); g.stroke();
+    g.beginPath(); g.arc(cx - 46, eyeY, 33, 0, Math.PI * 2); g.stroke();
+    g.beginPath(); g.arc(cx + 46, eyeY, 33, 0, Math.PI * 2); g.stroke();
+    g.beginPath(); g.moveTo(cx - 13, eyeY); g.lineTo(cx + 13, eyeY); g.stroke();
   } else if (accessory === 'monocle') {
     g.strokeStyle = '#eab308'; g.lineWidth = 8;
-    g.beginPath(); g.arc(cx + 48, eyeY, 34, 0, Math.PI * 2); g.stroke();
+    g.beginPath(); g.arc(cx + 46, eyeY, 33, 0, Math.PI * 2); g.stroke();
     g.strokeStyle = '#ca8a04'; g.lineWidth = 4;
-    g.beginPath(); g.moveTo(cx + 80, eyeY + 12); g.quadraticCurveTo(cx + 95, eyeY + 60, cx + 70, eyeY + 110); g.stroke();
+    g.beginPath(); g.moveTo(cx + 78, eyeY + 12); g.quadraticCurveTo(cx + 92, eyeY + 60, cx + 68, eyeY + 108); g.stroke();
   }
   if (accessory === 'mustache') {
     g.fillStyle = INK;
     g.beginPath();
-    g.moveTo(cx, cy + 32);
-    g.quadraticCurveTo(cx - 32, cy + 20, cx - 54, cy + 44);
-    g.quadraticCurveTo(cx - 24, cy + 48, cx, cy + 40);
-    g.quadraticCurveTo(cx + 24, cy + 48, cx + 54, cy + 44);
-    g.quadraticCurveTo(cx + 32, cy + 20, cx, cy + 32);
+    g.moveTo(cx, cy + 28);
+    g.quadraticCurveTo(cx - 32, cy + 16, cx - 54, cy + 40);
+    g.quadraticCurveTo(cx - 24, cy + 44, cx, cy + 36);
+    g.quadraticCurveTo(cx + 24, cy + 44, cx + 54, cy + 40);
+    g.quadraticCurveTo(cx + 32, cy + 16, cx, cy + 28);
     g.fill();
   } else if (accessory === 'beard') {
     g.fillStyle = '#334155';
     g.beginPath();
-    g.arc(cx, cy + 68, 74, 0.1 * Math.PI, 0.9 * Math.PI);
+    g.arc(cx, cy + 62, 72, 0.1 * Math.PI, 0.9 * Math.PI);
     g.fill();
   }
 
-  // Crisp 5-state Articulated Viseme Mouth (sil, vowel-small, conversational, rounded-O, dramatic-AA)
-  const my = cy + 64;
+  // Crisp 5-state Articulated Viseme Mouth
+  const my = cy + 56;
   if (viseme === 0) {
-    if (mood === 'embarrassed' || mood === 'worried') {
+    if (mood === 'embarrassed' || mood === 'worried' || mood === 'strain') {
       g.strokeStyle = INK; g.lineWidth = 9; g.lineCap = 'round';
-      g.beginPath(); g.moveTo(cx - 34, my + 2);
-      for (let sx = -20; sx <= 34; sx += 18) g.lineTo(cx + sx, my + ((sx / 18) % 2 === 0 ? -5 : 6));
+      g.beginPath();
+      g.moveTo(cx - 26, my + 8);
+      g.quadraticCurveTo(cx, my - 7, cx + 26, my + 8);
       g.stroke();
-    } else if (mood === 'excited' || mood === 'laughing') {
-      g.fillStyle = '#ffffff'; g.strokeStyle = INK; g.lineWidth = 7.5;
-      g.beginPath(); g.arc(cx, my - 10, 32, 0.1 * Math.PI, 0.9 * Math.PI); g.closePath(); g.fill(); g.stroke();
+    } else if (mood === 'excited' || mood === 'laughing' || mood === 'happy') {
+      g.fillStyle = '#7f1d1d'; g.strokeStyle = INK; g.lineWidth = 7.5;
+      g.beginPath(); g.arc(cx, my - 10, 32, 0.08 * Math.PI, 0.92 * Math.PI); g.closePath(); g.fill(); g.stroke();
+      g.fillStyle = '#ffffff';
+      g.beginPath(); g.roundRect(cx - 22, my - 8, 44, 9, 3); g.fill();
     } else if (mood === 'smug' || mood === 'smirk') {
       g.strokeStyle = INK; g.lineWidth = 9; g.lineCap = 'round';
-      g.beginPath(); g.moveTo(cx - 24, my + 2); g.quadraticCurveTo(cx + 6, my + 6, cx + 32, my - 10); g.stroke();
+      g.beginPath(); g.moveTo(cx - 24, my + 2); g.quadraticCurveTo(cx + 6, my + 6, cx + 30, my - 9); g.stroke();
     } else if (mood === 'shocked' || mood === 'panic') {
       g.fillStyle = '#7f1d1d'; g.strokeStyle = INK; g.lineWidth = 8;
       g.beginPath(); g.ellipse(cx, my + 8, 13, 18, 0, 0, Math.PI * 2); g.fill(); g.stroke();
     } else {
       g.strokeStyle = INK; g.lineWidth = 9; g.lineCap = 'round';
-      g.beginPath(); g.moveTo(cx - 26, my); g.quadraticCurveTo(cx, my + 4, cx + 26, my); g.stroke();
+      g.beginPath(); g.moveTo(cx - 26, my); g.lineTo(cx + 26, my); g.stroke();
     }
   } else if (viseme === 1) {
     g.fillStyle = '#7f1d1d'; g.strokeStyle = INK; g.lineWidth = 8;
@@ -919,23 +947,19 @@ function makeFaceTexture(mood, mouthOpen, blink, accessory, lookDir, skinTone, m
     g.fillStyle = '#fb7185';
     g.beginPath(); g.ellipse(cx, my + 14, 18, 7, 0, 0, Math.PI * 2); g.fill();
   } else if (viseme === 3) {
-    // Rounded 'O' / 'OO' pucker for varied phonetic lip-sync shape
     g.fillStyle = '#7f1d1d'; g.strokeStyle = INK; g.lineWidth = 8.5;
     g.beginPath(); g.ellipse(cx, my + 5, 22, 29, 0, 0, Math.PI * 2); g.fill(); g.stroke();
     g.fillStyle = '#fb7185';
     g.beginPath(); g.ellipse(cx, my + 20, 12, 8, 0, 0, Math.PI * 2); g.fill();
   } else if (viseme === 5) {
-    // FV bite: upper teeth touching lower lip
     g.fillStyle = '#ffffff'; g.strokeStyle = INK; g.lineWidth = 7;
     g.beginPath(); g.roundRect(cx - 24, my - 8, 48, 13, 4); g.fill(); g.stroke();
     g.fillStyle = '#fb7185';
     g.beginPath(); g.ellipse(cx, my + 10, 22, 6, 0, 0, Math.PI * 2); g.fill();
   } else if (viseme === 6) {
-    // MBP pressed lips
     g.strokeStyle = INK; g.lineWidth = 10; g.lineCap = 'round';
     g.beginPath(); g.moveTo(cx - 28, my + 2); g.lineTo(cx + 28, my + 2); g.stroke();
   } else {
-    // Wide dramatic 'AA' exclamation mouth
     g.fillStyle = '#7f1d1d'; g.strokeStyle = INK; g.lineWidth = 9;
     g.beginPath(); g.ellipse(cx, my + 7, 38, 34, 0, 0, Math.PI * 2); g.fill(); g.stroke();
     g.fillStyle = '#ffffff';
@@ -947,8 +971,8 @@ function makeFaceTexture(mood, mouthOpen, blink, accessory, lookDir, skinTone, m
   // Sweat drops when sweating / embarrassed / worried / shocked
   if (mood === 'sweating' || mood === 'embarrassed' || mood === 'worried' || mood === 'shocked') {
     g.fillStyle = '#38bdf8'; g.strokeStyle = INK; g.lineWidth = 6;
-    [cx + 98, cx - 102].slice(0, mood === 'sweating' ? 2 : 1).forEach((sx, si) => {
-      const sy = cy - 78 + si * 28;
+    [cx + 96, cx - 98].slice(0, mood === 'sweating' ? 2 : 1).forEach((sx, si) => {
+      const sy = cy - 76 + si * 28;
       g.beginPath();
       g.moveTo(sx, sy);
       g.quadraticCurveTo(sx + 24, sy + 42, sx, sy + 52);
@@ -1311,48 +1335,49 @@ function shadeHex(hexInt, factor) {
 
 function makeJointedArm(upperRotZ, upperRotX, foreRotZ, foreRotX, propName, sleeveCol, skinCol, isRightSide, radiusScale, propLabel) {
   const rs = radiusScale || 1.0;
+  const isStickLimb = rs < 0.75;
   const shoulder = new THREE.Group();
   shoulder.rotation.z = upperRotZ;
   shoulder.rotation.x = upperRotX;
-  const sc = sleeveCol || 0x222228;
+  const sc = sleeveCol || 0x111827;
   const sk = skinCol || 0xd4a373;
-  // Articulated arm with sculpted sleeve cuff and thumb-defined stylized cartoon hand
-  const shoulderCap = makeMesh(new THREE.SphereGeometry(0.056 * rs, 10, 10), toonMat(sc), 0);
+  const handCol = isStickLimb ? 0x111827 : sk;
+  const shoulderCap = makeMesh(new THREE.SphereGeometry(0.052 * rs, 10, 10), toonMat(sc), 0);
   shoulder.add(shoulderCap);
-  const upper = makeMesh(new THREE.CylinderGeometry(0.050 * rs, 0.043 * rs, 0.36, 10), toonMat(sc), 0);
-  upper.position.y = -0.18;
+  const upper = makeMesh(new THREE.CylinderGeometry(0.046 * rs, 0.042 * rs, 0.34, 10), toonMat(sc), 0);
+  upper.position.y = -0.17;
   shoulder.add(upper);
 
   const elbow = new THREE.Group();
-  elbow.position.y = -0.36;
+  elbow.position.y = -0.34;
   elbow.rotation.z = foreRotZ;
   elbow.rotation.x = foreRotX;
-  const elbowCap = makeMesh(new THREE.SphereGeometry(0.046 * rs, 10, 8), toonMat(sc), 0);
+  const elbowCap = makeMesh(new THREE.SphereGeometry(0.042 * rs, 10, 8), toonMat(sc), 0);
   elbow.add(elbowCap);
-  const fore = makeMesh(new THREE.CylinderGeometry(0.042 * rs, 0.038 * rs, 0.31, 10), toonMat(sc), 0);
-  fore.position.y = -0.155;
+  const fore = makeMesh(new THREE.CylinderGeometry(0.040 * rs, 0.036 * rs, 0.30, 10), toonMat(sc), 0);
+  fore.position.y = -0.15;
   elbow.add(fore);
   if (rs >= 0.80) {
     const cuff = makeMesh(new THREE.CylinderGeometry(0.044 * rs, 0.044 * rs, 0.035, 10), toonMat(shadeHex(sc, 1.18)), 1.04);
-    cuff.position.y = -0.30;
+    cuff.position.y = -0.29;
     elbow.add(cuff);
   }
-  const hScale = rs < 0.80 ? 0.82 : 1.0;
-  const hand = makeMesh(new THREE.SphereGeometry(0.084 * hScale, 12, 12), toonMat(sk), 1.06);
-  hand.scale.set(0.95, 1.12, 0.78);
-  hand.position.y = -0.35;
+  const hScale = isStickLimb ? 0.72 : 1.0;
+  const hand = makeMesh(new THREE.SphereGeometry(0.082 * hScale, 12, 12), toonMat(handCol), isStickLimb ? 1.03 : 1.06);
+  hand.scale.set(0.95, 1.06, 0.78);
+  hand.position.y = -0.33;
   elbow.add(hand);
   if (rs >= 0.80) {
     const thumb = makeMesh(new THREE.SphereGeometry(0.032, 8, 8), toonMat(sk), 1.05);
     thumb.scale.set(0.75, 1.35, 0.75);
-    thumb.position.set(isRightSide ? -0.065 : 0.065, -0.34, 0.04);
+    thumb.position.set(isRightSide ? -0.065 : 0.065, -0.32, 0.04);
     thumb.rotation.z = isRightSide ? 0.55 : -0.55;
     elbow.add(thumb);
   }
 
   if (propName && propName !== 'none') {
     const pMesh = makePropMesh(propName, propLabel || '');
-    pMesh.position.set(0, -0.37, 0.18);
+    pMesh.position.set(0, -0.35, 0.18);
     elbow.add(pMesh);
   }
   shoulder.add(elbow);
@@ -1434,20 +1459,21 @@ function buildCharacter(spec, opts) {
   const charStyle = String(spec.character_style || 'pill_stickman').toLowerCase();
   const isPureStickman = charStyle === 'stickman';
   const isPillStick = charStyle === 'pill_stickman';
+  const isBeanOrStick = isPureStickman || isPillStick;
   const isNoir = charStyle === 'noir_silhouette';
   const isBot = charStyle === 'bot';
   const isChibi = charStyle === 'chibi';
   const isStocky = charStyle === 'stocky_authority';
 
-  // Two-Segment Jointed Legs (thin stick-tube limbs for pill_stickman/stickman; tailored trousers for full_body/noir/bot)
+  // Two-Segment Jointed Legs (slim crisp ink limbs + flat horizontal L-tick stick feet for pill_stickman/stickman)
   const isWalking = action === 'walk' || action === 'sneak' || action === 'run';
   const isRunning = action === 'run';
   const isDancing = action === 'dance';
   const crouchDrop = action === 'sneak' ? -0.14 : (isDancing ? -Math.abs(Math.sin(gt * 6.8)) * 0.05 : 0.0);
   const shiverX = action === 'shiver' ? Math.sin(gt * 14.0) * 0.007 : 0.0;
   const stepRate = isRunning ? 8.2 : (isDancing ? 6.8 : 4.8);
-  const stepBob = isWalking ? Math.abs(Math.sin(gt * stepRate)) * 0.045 : (isDancing ? Math.abs(Math.sin(gt * 6.8)) * 0.075 : 0);
-  const pantsCol = (isPureStickman || isPillStick)
+  const stepBob = isWalking ? Math.abs(Math.sin(gt * stepRate)) * 0.042 : (isDancing ? Math.abs(Math.sin(gt * 6.8)) * 0.070 : 0);
+  const pantsCol = isBeanOrStick
     ? 0x111827
     : (isNoir
         ? 0x090d16
@@ -1456,11 +1482,13 @@ function buildCharacter(spec, opts) {
             : ((spec.shirt_style === 'suit' || spec.shirt_style === 'uniform' || spec.shirt_style === 'overalls' || spec.shirt_style === 'tux')
                 ? shadeHex(colorInt, 0.35)
                 : 0x09090b)));
-  const shoeCol = isBot ? 0x334155 : 0x0f172a;
-  const legSpread = (isPureStickman || isPillStick) ? 0.12 : 0.14;
-  const legRTop = (isPureStickman || isPillStick) ? 0.032 : 0.046;
-  const legRMid = (isPureStickman || isPillStick) ? 0.030 : 0.042;
-  const legRBot = (isPureStickman || isPillStick) ? 0.028 : 0.038;
+  const shoeCol = isBeanOrStick ? 0x111827 : (isBot ? 0x334155 : 0x0f172a);
+  const legSpread = isBeanOrStick ? 0.11 : 0.14;
+  const legRTop = isBeanOrStick ? 0.024 : 0.046;
+  const legRMid = isBeanOrStick ? 0.022 : 0.042;
+  const legRBot = isBeanOrStick ? 0.020 : 0.038;
+  const hipY = isBeanOrStick ? 0.86 : 0.90;
+  const segLen = hipY / 2;
 
   [-legSpread, legSpread].forEach((lx, idx) => {
     const phase = idx === 0 ? 0 : Math.PI;
@@ -1472,28 +1500,34 @@ function buildCharacter(spec, opts) {
       : (isDancing ? Math.max(0.12, Math.sin(gt * 6.8 + phase) * 0.32) : (action === 'sneak' ? 0.30 : 0));
 
     const hip = new THREE.Group();
-    hip.position.set(lx + shiverX, 0.90 + crouchDrop + stepBob, 0);
+    hip.position.set(lx + shiverX, hipY + crouchDrop + stepBob, 0);
     hip.rotation.x = stride;
     if (isDancing) hip.rotation.z = Math.sin(gt * 6.8) * 0.06;
     const hipBall = makeMesh(new THREE.SphereGeometry(legRTop, 10, 8), toonMat(pantsCol), 1.02);
     hip.add(hipBall);
-    const thigh = makeMesh(new THREE.CylinderGeometry(legRTop, legRMid, 0.45, 10), toonMat(pantsCol), 1.03);
-    thigh.position.y = -0.225;
+    const thigh = makeMesh(new THREE.CylinderGeometry(legRTop, legRMid, segLen, 10), toonMat(pantsCol), 1.03);
+    thigh.position.y = -segLen / 2;
     hip.add(thigh);
 
     const knee = new THREE.Group();
-    knee.position.y = -0.45;
+    knee.position.y = -segLen;
     knee.rotation.x = kneeBend;
     const kneeCap = makeMesh(new THREE.SphereGeometry(legRMid, 8, 8), toonMat(pantsCol), 1.02);
     knee.add(kneeCap);
-    const shin = makeMesh(new THREE.CylinderGeometry(legRMid, legRBot, 0.45, 10), toonMat(pantsCol), 1.03);
-    shin.position.y = -0.225;
+    const shin = makeMesh(new THREE.CylinderGeometry(legRMid, legRBot, segLen, 10), toonMat(pantsCol), 1.03);
+    shin.position.y = -segLen / 2;
     knee.add(shin);
-    const shoeR = (isPureStickman || isPillStick) ? 0.068 : 0.095;
-    const shoe = makeMesh(new THREE.SphereGeometry(shoeR, 10, 8), toonMat(shoeCol), 1.05);
-    shoe.scale.set(0.90, 0.52, 1.48);
-    shoe.position.set(0, -0.44, 0.05);
-    knee.add(shoe);
+    if (isBeanOrStick) {
+      // Minimal flat horizontal L-tick stickman foot matching approved sheet
+      const stickFoot = makeMesh(new THREE.BoxGeometry(0.056, 0.032, 0.16), toonMat(shoeCol), 1.03);
+      stickFoot.position.set(0, -segLen + 0.016, 0.055);
+      knee.add(stickFoot);
+    } else {
+      const shoe = makeMesh(new THREE.SphereGeometry(0.095, 10, 8), toonMat(shoeCol), 1.05);
+      shoe.scale.set(0.90, 0.52, 1.48);
+      shoe.position.set(0, -segLen + 0.01, 0.05);
+      knee.add(shoe);
+    }
 
     hip.add(knee);
     root.add(hip);
@@ -1509,7 +1543,7 @@ function buildCharacter(spec, opts) {
     ? Math.cos(gt * 6.8) * 0.16
     : (isWalking ? Math.sin(gt * stepRate) * 0.05 : (opts.isSpeaking ? Math.sin(gt * 1.2) * 0.02 : 0.0));
   const upperPivot = new THREE.Group();
-  upperPivot.position.set(shiverX, 0.90 + crouchDrop + stepBob, 0);
+  upperPivot.position.set(shiverX, hipY + crouchDrop + stepBob, 0);
   upperPivot.rotation.z = swayZ;
   upperPivot.rotation.y = (opts.turnY || 0) + idleTwist;
   const leanMap = {
@@ -1519,22 +1553,23 @@ function buildCharacter(spec, opts) {
   const leanT = leanMap[action] != null ? leanMap[action] : 0;
   upperPivot.rotation.x = opts.cueBlend != null ? (leanT * opts.cueBlend) : leanT;
 
-  const effSkinTone = isPureStickman ? 'stickman_white' : (isNoir ? 'noir_shadow' : (spec.skin_tone || 'warm'));
-  const rawSkinHex = parseInt((SKIN_PALETTES[effSkinTone] || SKIN_PALETTES.warm)[0].slice(1), 16);
-  // Compensate lit MeshToonMaterial brightness so neck/ears/hands match unlit face tone naturally
-  const litSkinHex = isPureStickman ? 0xffffff : (isNoir ? 0x090d16 : (isBot ? 0x94a3b8 : shadeHex(rawSkinHex, 0.72)));
-  const neckCol = isPureStickman ? 0x111827 : litSkinHex;
-  const neck = makeMesh(new THREE.CylinderGeometry(isPureStickman ? 0.042 : 0.095, isPureStickman ? 0.046 : 0.105, 0.22, 10), toonMat(neckCol), 1.04);
-  neck.position.set(0, 1.15, 0.02);
-  upperPivot.add(neck);
+  const effSkinTone = isBeanOrStick ? 'stickman_white' : (isNoir ? 'noir_shadow' : (spec.skin_tone || 'warm'));
+  const rawSkinHex = parseInt((SKIN_PALETTES[effSkinTone] || SKIN_PALETTES.stickman_white)[0].slice(1), 16);
+  const litSkinHex = isBeanOrStick ? 0xffffff : (isNoir ? 0x090d16 : (isBot ? 0x94a3b8 : shadeHex(rawSkinHex, 0.72)));
+  if (!isBeanOrStick) {
+    const neckCol = litSkinHex;
+    const neck = makeMesh(new THREE.CylinderGeometry(0.095, 0.105, 0.22, 10), toonMat(neckCol), 1.04);
+    neck.position.set(0, 1.15, 0.02);
+    upperPivot.add(neck);
+  }
 
-  // Character-Style Silhouette Torso (`pill_stickman` capsule torso, `stickman` ink spine, `noir_silhouette`, `bot`, or `full_body`)
+  // Character-Style Silhouette Torso (`pill_stickman` rounded bean torso, `stickman` ink spine, `noir_silhouette`, `bot`, or `full_body`)
   const outfitHexStr = isNoir ? '#090d16' : (isBot ? '#0f766e' : (spec.outfit_color || '#1e293b'));
   const outfitTex = getOutfitTex(outfitHexStr, spec.shirt_style || 'casual');
   const buildType = (spec.body_build || 'average').toLowerCase();
   const stockyMult = isStocky ? 1.24 : 1.0;
   const buildX = (buildType === 'heavy' ? 1.18 : (buildType === 'muscular' ? 1.06 : (buildType === 'slim' ? 0.82 : 0.94))) * stockyMult;
-  const buildZ = (buildType === 'heavy' ? 0.95 : 0.68) * (isPillStick ? 1.05 : 1.0);
+  const buildZ = (buildType === 'heavy' ? 0.95 : 0.68) * (isPillStick ? 1.08 : 1.0);
 
   let armAnchorX = 0.27 * buildX;
   let armRadiusScale = 1.0;
@@ -1543,42 +1578,41 @@ function buildCharacter(spec, opts) {
     : 0x09090b;
 
   if (isPureStickman) {
-    // Classic Ink-Line Stickman torso + minimal colored tie/badge accent
-    const spine = makeMesh(new THREE.CylinderGeometry(0.052, 0.046, 0.94, 12), toonMat(0x111827), 1.05);
-    spine.position.y = 0.56;
+    const spine = makeMesh(new THREE.CylinderGeometry(0.042, 0.038, 0.86, 12), toonMat(0x111827), 1.05);
+    spine.position.y = 0.50;
     upperPivot.add(spine);
-    const stickShoulder = makeMesh(new THREE.CylinderGeometry(0.042, 0.042, 0.42 * buildX, 10), toonMat(0x111827), 1.05);
+    const stickShoulder = makeMesh(new THREE.CylinderGeometry(0.036, 0.036, 0.38 * buildX, 10), toonMat(0x111827), 1.05);
     stickShoulder.rotation.z = Math.PI / 2;
-    stickShoulder.position.set(0, 0.96, 0.0);
+    stickShoulder.position.set(0, 0.86, 0.0);
     upperPivot.add(stickShoulder);
     const tieCol = colorInt === 0x1e293b || colorInt === 0x0f172a || colorInt === 0x334155 ? 0xdc2626 : colorInt;
-    const stickTie = makeMesh(new THREE.BoxGeometry(0.085, 0.38, 0.05), toonMat(tieCol), 1.04);
-    stickTie.position.set(0, 0.78, 0.06);
+    const stickTie = makeMesh(new THREE.BoxGeometry(0.08, 0.34, 0.05), toonMat(tieCol), 1.04);
+    stickTie.position.set(0, 0.68, 0.05);
     upperPivot.add(stickTie);
-    armAnchorX = 0.21 * buildX;
-    armRadiusScale = 0.56;
+    armAnchorX = 0.19 * buildX;
+    armRadiusScale = 0.44;
     sleeveTint = 0x111827;
   } else if (isPillStick) {
-    // @colonycable-inspired Smooth Pill/Capsule Torso + Slim Black Stickman Limbs
-    const pillR = 0.235 * buildX;
+    // Approved rounded bean/capsule torso with crisp outline + ultra-thin black ink arms
+    const pillR = 0.255 * buildX;
     const pillTorso = makeMesh(
-      new THREE.CylinderGeometry(pillR, pillR * 0.92, 0.54, 18),
+      new THREE.CylinderGeometry(pillR, pillR * 0.94, 0.46, 18),
       toonMat(0xffffff, { map: outfitTex }),
-      1.07
+      1.075
     );
-    pillTorso.scale.set(1.0, 1.0 + breath * 0.5, buildZ);
-    pillTorso.position.y = 0.56;
+    pillTorso.scale.set(1.0, 1.0 + breath * 0.4, buildZ);
+    pillTorso.position.y = 0.54;
     upperPivot.add(pillTorso);
-    const topCap = makeMesh(new THREE.SphereGeometry(pillR, 18, 12), toonMat(0xffffff, { map: outfitTex }), 1.07);
-    topCap.scale.set(1.0, 0.88, buildZ);
-    topCap.position.y = 0.83;
+    const topCap = makeMesh(new THREE.SphereGeometry(pillR, 18, 12), toonMat(0xffffff, { map: outfitTex }), 1.075);
+    topCap.scale.set(1.0, 0.82, buildZ);
+    topCap.position.y = 0.77;
     upperPivot.add(topCap);
-    const botCap = makeMesh(new THREE.SphereGeometry(pillR * 0.92, 18, 12), toonMat(0xffffff, { map: outfitTex }), 1.07);
-    botCap.scale.set(1.0, 0.85, buildZ);
-    botCap.position.y = 0.29;
+    const botCap = makeMesh(new THREE.SphereGeometry(pillR * 0.94, 18, 12), toonMat(0xffffff, { map: outfitTex }), 1.075);
+    botCap.scale.set(1.0, 0.80, buildZ);
+    botCap.position.y = 0.31;
     upperPivot.add(botCap);
-    armAnchorX = pillR * 0.98;
-    armRadiusScale = 0.58;
+    armAnchorX = pillR * 0.96;
+    armRadiusScale = 0.46;
     sleeveTint = 0x111827;
   } else if (isBot) {
     const torso = makeMesh(new THREE.BoxGeometry(0.46 * buildX, 0.78, 0.34), toonMat(0x0f766e), 1.06);
@@ -1620,11 +1654,11 @@ function buildCharacter(spec, opts) {
   // Clothing details (skip bulky blocks on pure stickman)
   if (!isPureStickman && !isNoir && !isBot) {
     if (spec.shirt_style === 'suit' || spec.shirt_style === 'lab_coat') {
-      const shirt = makeMesh(new THREE.ConeGeometry(0.14, 0.30, 4), toonMat(0xffffff), 1.02);
-      shirt.rotation.x = Math.PI; shirt.position.set(0, 1.00, 0.22);
+      const shirt = makeMesh(new THREE.ConeGeometry(isPillStick ? 0.11 : 0.14, isPillStick ? 0.24 : 0.30, 4), toonMat(0xffffff), 1.02);
+      shirt.rotation.x = Math.PI; shirt.position.set(0, isPillStick ? 0.78 : 0.92, isPillStick ? 0.21 : 0.22);
       upperPivot.add(shirt);
-      const tie = makeMesh(new THREE.BoxGeometry(0.08, 0.34, 0.06), toonMat(0xdc2626), 1.03);
-      tie.position.set(0, 0.82, 0.28);
+      const tie = makeMesh(new THREE.BoxGeometry(0.075, isPillStick ? 0.28 : 0.34, 0.055), toonMat(0xdc2626), 1.03);
+      tie.position.set(0, isPillStick ? 0.58 : 0.76, isPillStick ? 0.25 : 0.28);
       upperPivot.add(tie);
     } else if (spec.shirt_style === 'uniform') {
       const belt = makeMesh(new THREE.BoxGeometry(buildX * 0.52, 0.09, buildZ * 0.44), toonMat(0x0f172a), 1.03);
@@ -1632,31 +1666,31 @@ function buildCharacter(spec, opts) {
       const buckle = makeMesh(new THREE.BoxGeometry(0.13, 0.11, 0.10), toonMat(0xfacc15), 1.04);
       buckle.position.set(0, 0.28, buildZ * 0.24); upperPivot.add(buckle);
       const badge = makeMesh(new THREE.CylinderGeometry(0.07, 0.07, 0.04, 6), toonMat(0xfacc15), 1.04);
-      badge.rotation.x = Math.PI / 2; badge.position.set(-0.14, 0.78, buildZ * 0.24); upperPivot.add(badge);
+      badge.rotation.x = Math.PI / 2; badge.position.set(-0.14, isPillStick ? 0.66 : 0.78, buildZ * 0.24); upperPivot.add(badge);
     } else if (spec.shirt_style === 'apron') {
       const apron = makeMesh(new THREE.BoxGeometry(buildX * 0.42, 0.65, 0.08), toonMat(0xf8fafc), 1.04);
       apron.position.set(0, 0.50, buildZ * 0.24); upperPivot.add(apron);
     } else if (spec.shirt_style === 'tank_top') {
       const strapL = makeMesh(new THREE.BoxGeometry(0.09, 0.40, 0.09), toonMat(0xf8fafc), 1.03);
-      strapL.position.set(-0.14, 0.82, 0.14); upperPivot.add(strapL);
+      strapL.position.set(-0.14, 0.76, 0.14); upperPivot.add(strapL);
       const strapR = makeMesh(new THREE.BoxGeometry(0.09, 0.40, 0.09), toonMat(0xf8fafc), 1.03);
-      strapR.position.set(0.14, 0.82, 0.14); upperPivot.add(strapR);
+      strapR.position.set(0.14, 0.76, 0.14); upperPivot.add(strapR);
     } else if (spec.shirt_style === 'hoodie') {
       [-0.08, 0.08].forEach((hx) => {
-        const cord = makeMesh(new THREE.CylinderGeometry(0.022, 0.022, 0.30, 6), toonMat(0xf8fafc), 1.02);
-        cord.position.set(hx, 0.88, 0.24);
+        const cord = makeMesh(new THREE.CylinderGeometry(0.022, 0.022, 0.26, 6), toonMat(0xf8fafc), 1.02);
+        cord.position.set(hx, isPillStick ? 0.68 : 0.80, 0.24);
         upperPivot.add(cord);
       });
     } else if (spec.shirt_style === 'vest') {
       for (let bi = 0; bi < 3; bi++) {
         const btn = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), toonMat(0xfacc15));
-        btn.position.set(0, 0.84 - bi * 0.18, 0.24);
+        btn.position.set(0, 0.78 - bi * 0.16, 0.24);
         upperPivot.add(btn);
       }
     } else if (spec.shirt_style === 'overalls') {
       [-0.14, 0.14].forEach((sx) => {
-        const strap = makeMesh(new THREE.BoxGeometry(0.08, 0.54, 0.10), toonMat(0x1e3a8a), 1.04);
-        strap.position.set(sx, 0.78, 0.22);
+        const strap = makeMesh(new THREE.BoxGeometry(0.075, isPillStick ? 0.44 : 0.54, 0.09), toonMat(0x1e3a8a), 1.04);
+        strap.position.set(sx, isPillStick ? 0.64 : 0.76, 0.22);
         upperPivot.add(strap);
       });
     }
@@ -1787,13 +1821,13 @@ function solveArmTargets(action, opts, gt, isWalking, stepRate, isRight) {
   const curL = solveArmTargets(action, poseOptsL, gt, isWalking, stepRate, false);
   const prvL = opts.prevAction ? solveArmTargets(opts.prevAction, poseOptsL, gt, isWalking, stepRate, false) : curL;
   const lArm = makeJointedArm(lerpA(prvL.upZ, curL.upZ) * anticSign * anticScale, lerpA(prvL.upX, curL.upX), lerpA(prvL.elbZ, curL.elbZ), lerpA(prvL.elbX, curL.elbX), 'none', sleeveTint, litSkinHex, false, armRadiusScale);
-  lArm.position.set(-armAnchorX, isPillStick ? 0.88 : 0.96, 0.02);
+  lArm.position.set(-armAnchorX, isPillStick ? 0.80 : (isPureStickman ? 0.86 : 0.96), 0.02);
   upperPivot.add(lArm);
 
   const curR = solveArmTargets(action, poseOptsL, gt, isWalking, stepRate, true);
   const prvR = opts.prevAction ? solveArmTargets(opts.prevAction, poseOptsL, gt, isWalking, stepRate, true) : curR;
   const rArm = makeJointedArm(lerpA(prvR.upZ, curR.upZ) * anticSign * anticScale, lerpA(prvR.upX, curR.upX), lerpA(prvR.elbZ, curR.elbZ), lerpA(prvR.elbX, curR.elbX), heldProp, sleeveTint, litSkinHex, true, armRadiusScale, opts.propText || '');
-  rArm.position.set(armAnchorX, isPillStick ? 0.88 : 0.96, 0.02);
+  rArm.position.set(armAnchorX, isPillStick ? 0.80 : (isPureStickman ? 0.86 : 0.96), 0.02);
   upperPivot.add(rArm);
 
   // Story comedy/impact overlays attached to active actors (`web`, `sparkle`, `nest`)
@@ -1812,22 +1846,23 @@ function solveArmTargets(action, opts, gt, isWalking, stepRate, isRight) {
     upperPivot.add(burst);
   }
 
-  if (!isPureStickman && !isBot) {
+  if (!isBeanOrStick && !isBot) {
     const collarCol = isNoir ? 0x1e293b : shadeHex(colorInt, 1.15);
     const neckCollar = makeMesh(new THREE.TorusGeometry(0.15, 0.038, 8, 16), toonMat(collarCol), 1.03);
     neckCollar.rotation.x = Math.PI / 2; neckCollar.position.set(0, 1.06, 0.02);
     upperPivot.add(neckCollar);
   }
 
-  // Expressive Head with Calm Natural Gaze, Gentle Nods & Speech Sync
+  // Expressive Head tucked neatly onto rounded bean shoulders (no tall floating lollipop neck!)
   const headPivot = new THREE.Group();
   const actionNod = action === 'nod' ? Math.sin(lt * 4.0) * 0.12 : 0;
   const listenNod = (!opts.isSpeaking && opts.partnerSpeaking && mouth > 0.50) ? Math.sin(gt * 3.2) * 0.035 : 0;
-  headPivot.position.set(0, 1.66 + breath * 0.35 + (opts.isSpeaking ? mouth * 0.024 : 0), 0.04);
+  const headBaseY = isPillStick ? 1.38 : (isPureStickman ? 1.44 : 1.60);
+  headPivot.position.set(0, headBaseY + breath * 0.30 + (opts.isSpeaking ? mouth * 0.022 : 0), 0.03);
   if (isChibi) headPivot.scale.setScalar(1.16);
-  headPivot.rotation.z = opts.isSpeaking ? Math.sin(gt * 2.0) * 0.025 * Math.min(1.0, 0.3 + mouth) : 0.012 * Math.sin(gt * 1.1);
-  headPivot.rotation.y = (opts.lookDir || 0) * 0.26 + (opts.isSpeaking ? Math.sin(gt * 1.4) * 0.025 : 0.0);
-  headPivot.rotation.x = actionNod + (mouth > 0.35 ? -0.06 * mouth : listenNod) + ((opts.mood === 'worried' || opts.mood === 'embarrassed') ? 0.08 : 0);
+  headPivot.rotation.z = opts.isSpeaking ? Math.sin(gt * 2.0) * 0.024 * Math.min(1.0, 0.3 + mouth) : 0.012 * Math.sin(gt * 1.1);
+  headPivot.rotation.y = (opts.lookDir || 0) * 0.24 + (opts.isSpeaking ? Math.sin(gt * 1.4) * 0.024 : 0.0);
+  headPivot.rotation.x = actionNod + (mouth > 0.35 ? -0.05 * mouth : listenNod) + ((opts.mood === 'worried' || opts.mood === 'embarrassed') ? 0.07 : 0);
 
   // Seeded deterministic blinks + micro eye-dart saccades + continuous idle head sway
   const rngBlink = mulberry32(hashSeed((opts.seedKey || spec.name || 'hero') + '_' + Math.floor(gt / 2.7)));
@@ -1837,6 +1872,7 @@ function solveArmTargets(action, opts, gt, isWalking, stepRate, isRight) {
   const eyeDart = (rngDart() - 0.5) * 0.45;
   const mouthShapeMix = Math.sin(gt * 9.5) > 0.25 ? 1 : 0;
   const browLiftFlag = (opts.stressAge != null && opts.stressAge < 0.25);
+  const effMood = (action === 'drag' || action === 'push') && (!opts.mood || opts.mood === 'deadpan' || opts.mood === 'neutral') ? 'strain' : (opts.mood || 'deadpan');
 
   if (isBot) {
     const botBox = makeMesh(new THREE.BoxGeometry(0.98, 0.84, 0.72), toonMat(0x1e293b), 1.06);
@@ -1862,22 +1898,21 @@ function solveArmTargets(action, opts, gt, isWalking, stepRate, isRight) {
     const antBulb = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 8), toonMat(0x22d3ee, { emissive: 0x22d3ee, emissiveIntensity: 1.0 }));
     antBulb.position.y = 0.70; headPivot.add(antBulb);
   } else {
-    const faceTex = makeFaceTexture(opts.mood || 'deadpan', mouth, blink, spec.accessory || 'none', (opts.lookDir || 0) + eyeDart, effSkinTone, mouthShapeMix, opts.visemeOverride, browLiftFlag);
+    const faceTex = makeFaceTexture(effMood, mouth, blink, spec.accessory || 'none', (opts.lookDir || 0) + eyeDart, effSkinTone, mouthShapeMix, opts.visemeOverride, browLiftFlag);
     const headMat = new THREE.MeshBasicMaterial({ map: faceTex });
-    const headMesh = makeMesh(new THREE.SphereGeometry(0.56, 28, 22), headMat, 1.07);
+    const headMesh = makeMesh(new THREE.SphereGeometry(isBeanOrStick ? 0.54 : 0.56, 28, 22), headMat, isBeanOrStick ? 1.08 : 1.07);
     headMesh.rotation.y = -Math.PI / 2;
+    if (isBeanOrStick) headMesh.scale.set(0.92, 0.96, 1.06);
     headPivot.add(headMesh);
 
     if (isNoir) {
-      // Glowing eye slits over shadow silhouette
       [-0.17, 0.17].forEach((ex) => {
         const gEye = new THREE.Mesh(new THREE.SphereGeometry(0.062, 10, 8), new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
         gEye.scale.set(1.25, 0.68, 0.5);
         gEye.position.set(ex, 0.04, 0.52);
         headPivot.add(gEye);
       });
-    } else if (!isPureStickman) {
-      // Cute stylized ears matching skin tone
+    } else if (!isBeanOrStick) {
       [-0.56, 0.56].forEach((ex) => {
         const ear = makeMesh(new THREE.SphereGeometry(0.10, 10, 8), toonMat(litSkinHex), 1.05);
         ear.scale.set(0.65, 1.08, 0.75); ear.position.set(ex, -0.02, 0.0);
@@ -1887,14 +1922,19 @@ function solveArmTargets(action, opts, gt, isWalking, stepRate, isRight) {
 
     if (spec.hat && spec.hat !== 'none') {
       const hat = buildHatMesh(spec.hat);
-      hat.position.set(0, 0.50, 0);
-      hat.rotation.z = Math.sin((gt - 0.08) * 3.8) * 0.035;
+      hat.position.set(0, isBeanOrStick ? 0.41 : 0.48, 0);
+      if (isBeanOrStick) hat.scale.setScalar(0.90);
+      hat.rotation.z = Math.sin((gt - 0.08) * 3.8) * 0.030;
       headPivot.add(hat);
     } else if (!isPureStickman && !isNoir) {
-      const hair = buildHairMesh(spec.hair_style || 'short', colorInt);
-      hair.position.set(0, 0.37, 0);
-      hair.rotation.z = Math.sin((gt - 0.08) * 3.2) * 0.018;
-      headPivot.add(hair);
+      const hStyle = (spec.hair_style || 'short').toLowerCase();
+      if (!(isPillStick && hStyle === 'hoodie')) {
+        const hair = buildHairMesh(hStyle, colorInt);
+        hair.position.set(0, isPillStick ? 0.32 : 0.36, 0);
+        if (isPillStick) hair.scale.set(0.97, 0.90, 0.90);
+        hair.rotation.z = Math.sin((gt - 0.08) * 3.2) * 0.016;
+        headPivot.add(hair);
+      }
     }
   }
   if (fxName === 'nest') {
@@ -1978,8 +2018,8 @@ function solveArmTargets(action, opts, gt, isWalking, stepRate, isRight) {
       g.fillText(badgeStr, w / 2, h / 2 + 2, w - 48);
     });
     const badgeSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: bTex, transparent: true }));
-    badgeSprite.scale.set(1.45, 0.44, 1);
-    badgeSprite.position.set(0, 3.35, 0.35);
+    badgeSprite.scale.set(1.32, 0.40, 1);
+    badgeSprite.position.set(0, hipY + headBaseY + 0.82, 0.35);
     root.add(badgeSprite);
   }
 
@@ -2735,68 +2775,76 @@ function buildProceduralWorld(ws, themeRaw) {
     top.position.set(0, 1.12, -1.65); world.add(top);
   }
 
-  // Barred / sunlit window + translucent volumetric light shaft across room
-  if (s.window_bars || s.light_shaft !== false) {
-    const wx = -2.2, wy = 4.6, wz = -5.92;
-    const wGlow = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.6, 1.55),
-      toonMat(0xf8fafc, { emissive: 0xe0f2fe, emissiveIntensity: 0.95 })
-    );
-    wGlow.position.set(wx, wy, wz); world.add(wGlow);
-    if (s.window_bars) {
-      for (let bi = -1.0; bi <= 1.0; bi += 0.5) {
-        const bar = makeMesh(new THREE.CylinderGeometry(0.04, 0.04, 1.6, 8), toonMat(0x1e293b), 1.03);
-        bar.position.set(wx + bi, wy, wz + 0.06); world.add(bar);
-      }
-      const hbar = makeMesh(new THREE.BoxGeometry(2.6, 0.07, 0.08), toonMat(0x1e293b), 1.03);
-      hbar.position.set(wx, wy, wz + 0.06); world.add(hbar);
-    }
-    if (s.light_shaft !== false) {
-      const beam = new THREE.Mesh(
-        new THREE.ConeGeometry(2.8, 8.6, 4, 1, true),
-        new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide })
+  // Indoor sunlit/barred window, light shaft, ceiling fixture & inner doorway ONLY for non-outdoor rooms
+  if (rType !== 'outdoor_street') {
+    if (s.window_bars || s.light_shaft !== false) {
+      const wx = -2.2, wy = 4.6, wz = -5.92;
+      const wGlow = new THREE.Mesh(
+        new THREE.PlaneGeometry(2.6, 1.55),
+        toonMat(0xf8fafc, { emissive: 0xe0f2fe, emissiveIntensity: 0.95 })
       );
-      beam.position.set(wx + 1.4, wy - 2.1, wz + 2.4);
-      beam.rotation.set(0.75, 0.0, -0.45);
-      world.add(beam);
+      wGlow.position.set(wx, wy, wz); world.add(wGlow);
+      if (s.window_bars) {
+        for (let bi = -1.0; bi <= 1.0; bi += 0.5) {
+          const bar = makeMesh(new THREE.CylinderGeometry(0.04, 0.04, 1.6, 8), toonMat(0x1e293b), 1.03);
+          bar.position.set(wx + bi, wy, wz + 0.06); world.add(bar);
+        }
+        const hbar = makeMesh(new THREE.BoxGeometry(2.6, 0.07, 0.08), toonMat(0x1e293b), 1.03);
+        hbar.position.set(wx, wy, wz + 0.06); world.add(hbar);
+      }
+      if (s.light_shaft !== false) {
+        const beam = new THREE.Mesh(
+          new THREE.ConeGeometry(2.8, 8.6, 4, 1, true),
+          new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide })
+        );
+        beam.position.set(wx + 1.4, wy - 2.1, wz + 2.4);
+        beam.rotation.set(0.75, 0.0, -0.45);
+        world.add(beam);
+      }
+    }
+
+    const fix = (s.ceiling_fixture || 'fluorescent').toLowerCase();
+    if (fix === 'fluorescent') {
+      const housing = makeMesh(new THREE.BoxGeometry(2.8, 0.16, 0.55), toonMat(0x1e293b), 1.03);
+      housing.position.set(0, 6.2, -1.6); world.add(housing);
+      const tube = new THREE.Mesh(
+        new THREE.BoxGeometry(2.5, 0.10, 0.34),
+        toonMat(0xffffff, { emissive: 0xe0f2fe, emissiveIntensity: 1.0 })
+      );
+      tube.position.set(0, 6.1, -1.6); world.add(tube);
+    } else if (fix === 'chandelier') {
+      const ring = makeMesh(new THREE.TorusGeometry(0.95, 0.08, 8, 18), toonMat(0xfacc15), 1.04);
+      ring.rotation.x = Math.PI / 2; ring.position.set(0, 5.8, -1.6); world.add(ring);
+    }
+
+    if (s.inner_door_color) {
+      const innerCol = parseInt(String(s.inner_door_color).replace('#', ''), 16) || 0xec4899;
+      const doorHole = new THREE.Mesh(
+        new THREE.PlaneGeometry(2.3, 3.6),
+        toonMat(innerCol, { emissive: innerCol, emissiveIntensity: 0.25 })
+      );
+      doorHole.position.set(1.2, 1.85, -5.90); world.add(doorHole);
+      const doorFrame = makeMesh(new THREE.BoxGeometry(2.55, 3.8, 0.18), toonMat(0x1e293b), 1.03);
+      doorFrame.position.set(1.2, 1.9, -5.94); world.add(doorFrame);
+      const openDoor = makeMesh(new THREE.BoxGeometry(1.9, 3.55, 0.14), toonMat(0x475569), 1.03);
+      openDoor.position.set(-0.6, 1.8, -4.9); openDoor.rotation.y = 1.05; world.add(openDoor);
     }
   }
 
-  // Ceiling fixture (fluorescent bar cage, chandelier, spotlight)
-  const fix = (s.ceiling_fixture || 'fluorescent').toLowerCase();
-  if (fix === 'fluorescent') {
-    const housing = makeMesh(new THREE.BoxGeometry(2.8, 0.16, 0.55), toonMat(0x1e293b), 1.03);
-    housing.position.set(0, 6.2, -1.6); world.add(housing);
-    const tube = new THREE.Mesh(
-      new THREE.BoxGeometry(2.5, 0.10, 0.34),
-      toonMat(0xffffff, { emissive: 0xe0f2fe, emissiveIntensity: 1.0 })
-    );
-    tube.position.set(0, 6.1, -1.6); world.add(tube);
-  } else if (fix === 'chandelier') {
-    const ring = makeMesh(new THREE.TorusGeometry(0.95, 0.08, 8, 18), toonMat(0xfacc15), 1.04);
-    ring.rotation.x = Math.PI / 2; ring.position.set(0, 5.8, -1.6); world.add(ring);
-  }
-
-  // Optional open inner doorway portal revealing contrasting room behind
-  if (s.inner_door_color) {
-    const innerCol = parseInt(String(s.inner_door_color).replace('#', ''), 16) || 0xec4899;
-    const doorHole = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.3, 3.6),
-      toonMat(innerCol, { emissive: innerCol, emissiveIntensity: 0.25 })
-    );
-    doorHole.position.set(1.2, 1.85, -5.90); world.add(doorHole);
-    const doorFrame = makeMesh(new THREE.BoxGeometry(2.55, 3.8, 0.18), toonMat(0x1e293b), 1.03);
-    doorFrame.position.set(1.2, 1.9, -5.94); world.add(doorFrame);
-    const openDoor = makeMesh(new THREE.BoxGeometry(1.9, 3.55, 0.14), toonMat(0x475569), 1.03);
-    openDoor.position.set(-0.6, 1.8, -4.9); openDoor.rotation.y = 1.05; world.add(openDoor);
-  }
-
-  // Optional painted signage placard on wall (e.g. 'POD C', 'PAINT SHOP')
+  // Painted signage: mounted on back wall indoors, or grounded street signpost outdoors (never floating in sky!)
   if (s.sign_text) {
     const sTex = makePropLabelTex(s.sign_text, '#f8fafc', '#0f172a');
-    const signBoard = makeMesh(new THREE.BoxGeometry(3.2, 0.95, 0.14), toonMat(0xffffff, { map: sTex }), 1.03);
-    signBoard.position.set(s.inner_door_color ? 1.2 : 0, 4.45, -5.85);
-    world.add(signBoard);
+    if (rType === 'outdoor_street') {
+      const signPost = makeMesh(new THREE.CylinderGeometry(0.08, 0.10, 2.75, 8), toonMat(0x334155), 1.03);
+      signPost.position.set(2.45, 1.38, -5.6); world.add(signPost);
+      const signBoard = makeMesh(new THREE.BoxGeometry(2.2, 0.72, 0.14), toonMat(0xffffff, { map: sTex }), 1.03);
+      signBoard.position.set(2.45, 2.55, -5.52);
+      world.add(signBoard);
+    } else {
+      const signBoard = makeMesh(new THREE.BoxGeometry(3.2, 0.95, 0.14), toonMat(0xffffff, { map: sTex }), 1.03);
+      signBoard.position.set(s.inner_door_color ? 1.2 : 0, 4.45, -5.85);
+      world.add(signBoard);
+    }
   }
 
   worldCache[wKey] = { world, animItems };
@@ -4140,81 +4188,203 @@ function sampleSplineCam(pts, t) {
   return [v.x, v.y, v.z];
 }
 
+const _framingCam = new THREE.PerspectiveCamera(40, 1080 / 1920, 0.1, 200);
+const _projVec = new THREE.Vector3();
+
+function getCharacterFrameBox(ch, coordX, coordZ) {
+  const ws = Math.max(0.2, Math.min(2.2, Number(ch && ch.scale) || 1.0));
+  const st = String((ch && ch.character_style) || 'pill_stickman').toLowerCase();
+  const isChibi = st === 'chibi';
+  const isBot = st === 'bot';
+  const isPillOrStick = st === 'pill_stickman' || st === 'stickman';
+  const hipY = isPillOrStick ? 0.86 : 0.90;
+  const localHeadY = isPillOrStick ? (st === 'stickman' ? 1.44 : 1.38) : 1.60;
+  const headBaseY = hipY + localHeadY;
+  const headScale = isChibi ? 1.16 : 1.0;
+  const headRad = (isBot ? 0.44 : 0.54) * headScale;
+  let extraTop = 0.14;
+  const hat = String((ch && ch.hat) || 'none').toLowerCase();
+  if (hat === 'top_hat') extraTop = 0.70;
+  else if (hat === 'crown') extraTop = 0.48;
+  else if (hat && hat !== 'none') extraTop = 0.36;
+  else if (isBot) extraTop = 0.38;
+  else if (ch && ch.hair_style && ch.hair_style !== 'bald') extraTop = 0.26;
+  const badgeStr = String((ch && ch.badge_text) || '').trim();
+  const hasBadge = Boolean(badgeStr && badgeStr.toLowerCase() !== 'none' && badgeStr.toLowerCase() !== 'null');
+  if (hasBadge) extraTop = Math.max(extraTop, 0.62);
+  const floatY = Math.max(0, Math.min(2.5, Number(ch && ch.float_y) || 0));
+  const localTop = (headBaseY + headRad + extraTop) * 1.05;
+  return {
+    x: coordX,
+    z: coordZ,
+    halfWidth: 0.64 * ws,
+    headTopY: floatY + localTop * ws,
+    headCenterY: floatY + headBaseY * ws,
+    feetY: floatY,
+  };
+}
+
+function solveCameraFraming(cam, pose, boxes, focusIdx, aspect) {
+  const out = {
+    fov: pose.fov,
+    pos: [pose.pos[0], pose.pos[1], pose.pos[2]],
+    look: [pose.look[0], pose.look[1], pose.look[2]],
+    rotZ: pose.rotZ,
+  };
+  if (!boxes || boxes.length === 0 || cam === 'top_down' || cam === 'desk_closeup') {
+    return out;
+  }
+  const tightCams = new Set(['close_up', 'reaction_cut', 'dramatic_zoom', 'prop_zoom', 'impact_shake']);
+  const wideCams = new Set(['wide_shot', 'establishing_crane', 'crane_pullback', 'low_angle']);
+  const targetBoxes = (tightCams.has(cam) && boxes[focusIdx]) ? [boxes[focusIdx]] : boxes;
+  // Tight close-ups guarantee >=5.5% top margin (NDC <= 0.89); medium ~24% sky; wide ~38%+ sky
+  const maxNdcY = tightCams.has(cam) ? 0.88 : (wideCams.has(cam) ? 0.26 : 0.54);
+  const maxNdcX = tightCams.has(cam) ? 0.84 : 0.86;
+  const effAspect = aspect || (1080 / 1920);
+
+  for (let it = 0; it < 6; it++) {
+    _framingCam.fov = out.fov;
+    _framingCam.aspect = effAspect;
+    _framingCam.position.set(out.pos[0], out.pos[1], out.pos[2]);
+    _framingCam.lookAt(out.look[0], out.look[1], out.look[2]);
+    _framingCam.updateMatrixWorld(true);
+    _framingCam.updateProjectionMatrix();
+
+    let worstY = -9;
+    let worstAbsX = 0;
+    let minNdcX = 9;
+    let maxNdcXSeen = -9;
+    for (let bi = 0; bi < targetBoxes.length; bi++) {
+      const bx = targetBoxes[bi];
+      const pts = [
+        [bx.x - bx.halfWidth, bx.headTopY, bx.z],
+        [bx.x + bx.halfWidth, bx.headTopY, bx.z],
+        [bx.x - bx.halfWidth, bx.headCenterY, bx.z],
+        [bx.x + bx.halfWidth, bx.headCenterY, bx.z],
+      ];
+      for (let pi = 0; pi < pts.length; pi++) {
+        _projVec.set(pts[pi][0], pts[pi][1], pts[pi][2]).project(_framingCam);
+        if (_projVec.y > worstY) worstY = _projVec.y;
+        const ax = Math.abs(_projVec.x);
+        if (ax > worstAbsX) worstAbsX = ax;
+        if (_projVec.x < minNdcX) minNdcX = _projVec.x;
+        if (_projVec.x > maxNdcXSeen) maxNdcXSeen = _projVec.x;
+      }
+    }
+    if (worstY <= maxNdcY && worstAbsX <= maxNdcX) break;
+
+    const avgZ = targetBoxes.reduce((acc, b) => acc + b.z, 0) / targetBoxes.length;
+    const distZ = Math.max(2.0, out.pos[2] - avgZ);
+    if (worstY > maxNdcY) {
+      const excessY = worstY - maxNdcY;
+      const lift = Math.min(0.40, excessY * distZ * 0.14);
+      out.look[1] += lift;
+      out.pos[1] += lift * 0.40;
+      out.pos[2] += excessY * distZ * 0.62 + 0.18;
+    }
+    if (worstAbsX > maxNdcX) {
+      const midNdcX = (minNdcX + maxNdcXSeen) * 0.5;
+      if (Math.abs(midNdcX) > 0.06) {
+        const shiftX = midNdcX * distZ * 0.28;
+        out.pos[0] += shiftX;
+        out.look[0] += shiftX;
+      }
+      const spanExcess = Math.max(0, worstAbsX - maxNdcX);
+      out.pos[2] += spanExcess * distZ * 0.72 + 0.25;
+    }
+  }
+  return out;
+}
+
 function computeCameraPose(cam, opts) {
-  const { focusX, driftX, trainClackY, normT, localSec, globalSec, cast, coords, speakerIdx, staging, forceWide, camAge, globalFx, globalFxAge } = opts;
+  const { focusX, focusZ, midX, driftX, trainClackY, normT, localSec, globalSec, cast, coords, speakerIdx, focusIdx, frameBoxes, staging, forceWide, camAge, globalFx, globalFxAge, aspect } = opts;
+  const fBox = (frameBoxes && frameBoxes[focusIdx]) ? frameBoxes[focusIdx] : { x: focusX || 0, z: focusZ || 0, headCenterY: 1.40, headTopY: 2.15 };
+  const targetX = fBox.x;
+  const targetZ = fBox.z;
+  const headY = fBox.headCenterY || 1.40;
+  const groupMidX = midX != null ? midX : 0;
+
   const fastNorm = Math.max(normT, Math.min(1.0, localSec / 2.2));
   const smoothT = fastNorm * fastNorm * (3 - 2 * fastNorm);
-  const breatheY = Math.sin(globalSec * 2.6) * 0.045;
-  // Low-amplitude deterministic handheld micro-shake so no frame is ever frozen
-  const hhX = Math.sin(globalSec * 19.0) * 0.015;
-  const hhY = Math.cos(globalSec * 14.3) * 0.011;
+  const breatheY = Math.sin(globalSec * 2.6) * 0.035;
+  const hhX = Math.sin(globalSec * 19.0) * 0.012;
+  const hhY = Math.cos(globalSec * 14.3) * 0.009;
   let fov = 40;
-  let rotZ = Math.sin(globalSec * 1.45) * 0.011;
-  let pos = [driftX * 0.85 + hhX, 2.25 + trainClackY + breatheY + hhY, (cast.length >= 3 ? 8.3 : 7.4) - smoothT * 0.36];
-  let look = [focusX * 0.25, 2.05, -0.5];
+  let rotZ = Math.sin(globalSec * 1.45) * 0.009;
+  let pos = [groupMidX + driftX * 0.75 + hhX, 1.85 + trainClackY + breatheY + hhY, (cast.length >= 3 ? 7.8 : 6.7) - smoothT * 0.35];
+  let look = [groupMidX, 1.55, -0.4];
 
   if (staging === 'spy_balcony') {
-    fov = 38; pos = sampleSplineCam([[0.55, 2.85, 5.9], [0.20, 2.65, 5.0], [-0.10, 2.52, 4.2]], smoothT); look = [-0.15, 1.78, -1.0];
+    fov = 38; pos = sampleSplineCam([[groupMidX + 0.45, 2.35, 6.1], [groupMidX + 0.15, 2.18, 5.4], [groupMidX - 0.10, 2.05, 4.9]], smoothT); look = [groupMidX, 1.52, -0.8];
   } else if (cam === 'crane_pullback') {
     const pull = Math.min(1.0, (camAge != null ? camAge : localSec) / 1.4);
     const ePull = pull * pull * (3 - 2 * pull);
     fov = 44;
-    pos = sampleSplineCam([[driftX * 0.4, 2.35, 7.0], [1.4, 4.4, 10.6], [driftX * 0.6, 7.2, 14.0]], ePull);
-    look = [0, 2.0 - ePull * 0.4, -3.5 * ePull - 0.5];
+    pos = sampleSplineCam([[groupMidX + driftX * 0.3, 1.95, 6.8], [groupMidX + 1.1, 3.8, 10.2], [groupMidX + driftX * 0.5, 5.8, 13.0]], ePull);
+    look = [groupMidX, 1.65 - ePull * 0.25, -3.2 * ePull - 0.4];
   } else if (cam === 'desk_closeup') {
-    fov = 37; pos = sampleSplineCam([[0.45, 3.95, 3.8], [0.15, 3.72, 3.4], [-0.25, 3.60, 3.15]], smoothT); look = [0, 1.35, -0.2];
+    fov = 37; pos = sampleSplineCam([[0.45, 3.65, 4.1], [0.15, 3.45, 3.7], [-0.25, 3.35, 3.45]], smoothT); look = [0, 1.25, -0.2];
   } else if (cam === 'impact_shake') {
     const damp = Math.exp(-(camAge != null ? camAge : localSec) * 6.5);
-    const sx = Math.sin(globalSec * 52.0) * 0.24 * damp;
-    const sy = Math.cos(globalSec * 44.0) * 0.17 * damp;
-    fov = 36; pos = [focusX * 0.45 + sx, 2.22 + sy + trainClackY, 6.2 - smoothT * 0.45]; look = [focusX * 0.45, 2.08, 0];
-    rotZ += sx * 0.09;
+    const sx = Math.sin(globalSec * 52.0) * 0.20 * damp;
+    const sy = Math.cos(globalSec * 44.0) * 0.14 * damp;
+    fov = 35;
+    pos = [targetX + sx, headY + 0.14 + sy + trainClackY, targetZ + 4.35 - smoothT * 0.38];
+    look = [targetX, headY - 0.08, targetZ];
+    rotZ += sx * 0.08;
   } else if (cam === 'tracking_shot' || cam === 'handheld_shake') {
-    const jx = cam === 'handheld_shake' ? Math.sin(globalSec * 28.0) * 0.08 : 0;
-    const jy = cam === 'handheld_shake' ? Math.cos(globalSec * 23.0) * 0.06 : 0;
-    fov = 37;
-    const pCurve = sampleSplineCam([[-1.25, 2.35, 6.6], [0.05, 2.18, 5.75], [1.15, 2.30, 5.95]], smoothT);
+    const jx = cam === 'handheld_shake' ? Math.sin(globalSec * 28.0) * 0.07 : 0;
+    const jy = cam === 'handheld_shake' ? Math.cos(globalSec * 23.0) * 0.05 : 0;
+    fov = 38;
+    const pCurve = sampleSplineCam([[groupMidX - 0.95, 1.95, 6.5], [groupMidX + 0.05, 1.82, 5.8], [groupMidX + 0.95, 1.92, 6.1]], smoothT);
     pos = [pCurve[0] + jx, pCurve[1] + jy + trainClackY, pCurve[2]];
-    look = [focusX * 0.45, 2.12, -0.4];
+    look = [groupMidX, 1.52, -0.3];
   } else if (cam === 'close_up' || cam === 'reaction_cut') {
-    fov = 33; pos = [focusX * 0.85 + driftX * 0.50, 2.34 + trainClackY + breatheY, 5.6 - smoothT * 0.65]; look = [focusX * 0.85, 2.08, 0];
+    fov = 34;
+    pos = [targetX + driftX * 0.24, headY + 0.12 + trainClackY + breatheY, targetZ + 4.15 - smoothT * 0.35];
+    look = [targetX, headY - 0.10, targetZ];
   } else if (cam === 'over_shoulder' && cast.length > 1) {
     const fg = speakerIdx === 0 ? coords[1] : coords[0], bg = coords[speakerIdx];
-    fov = 37;
-    pos = sampleSplineCam([[fg[0] * 1.40, 2.60, 4.35], [fg[0] * 1.28, 2.52, 4.00], [fg[0] * 1.18, 2.48, 3.75]], smoothT);
-    look = [bg[0] * 0.45, 2.18, bg[1]];
+    fov = 38;
+    pos = sampleSplineCam([[fg[0] * 1.25, 2.08, 4.95], [fg[0] * 1.15, 2.02, 4.65], [fg[0] * 1.08, 1.96, 4.45]], smoothT);
+    look = [bg[0] * 0.45, 1.55, bg[1]];
   } else if (cam === 'dutch_tilt') {
-    fov = 40; pos = [focusX * 0.4 + driftX, 2.05 + trainClackY, 6.2 - smoothT * 0.55]; look = [focusX * 0.5, 2.15, 0]; rotZ = 0.092;
+    fov = 40; pos = [groupMidX + driftX * 0.7, 1.82 + trainClackY, 6.2 - smoothT * 0.45]; look = [groupMidX, 1.52, 0]; rotZ = 0.082;
   } else if (cam === 'orbit_pan') {
-    const ang = -0.42 + smoothT * 0.84; fov = 38;
-    pos = [Math.sin(ang) * 7.1, 2.38 + Math.sin(smoothT * Math.PI) * 0.35 + trainClackY, Math.cos(ang) * 7.1]; look = [0, 2.05, -0.5];
+    const ang = -0.36 + smoothT * 0.72; fov = 39;
+    pos = [groupMidX + Math.sin(ang) * 6.8, 1.95 + Math.sin(smoothT * Math.PI) * 0.30 + trainClackY, Math.cos(ang) * 6.8]; look = [groupMidX, 1.52, -0.4];
   } else if (cam === 'establishing_crane') {
     fov = 44;
-    pos = sampleSplineCam([[-1.5 + driftX, 5.0, 11.0], [0.4, 3.5, 8.6], [focusX * 0.35, 2.35 + trainClackY, 7.1]], smoothT);
-    look = [0, 1.95, -2.5 * (1 - smoothT * 0.55)];
+    pos = sampleSplineCam([[groupMidX - 1.2 + driftX, 4.4, 10.6], [groupMidX + 0.3, 3.1, 8.4], [groupMidX + driftX * 0.3, 2.05 + trainClackY, 6.9]], smoothT);
+    look = [groupMidX, 1.60, -2.0 * (1 - smoothT * 0.55)];
   } else if (cam === 'dramatic_zoom') {
-    const zPush = 7.4 - 2.35 * smoothT; fov = 37 - 3 * smoothT;
-    pos = [focusX * 0.58, 2.25 + trainClackY + breatheY, zPush]; look = [focusX * 0.58, 2.15, 0];
+    const zPush = targetZ + 4.95 - 1.15 * smoothT;
+    fov = 36 - 2 * smoothT;
+    pos = [targetX + driftX * 0.18, headY + 0.10 + trainClackY + breatheY, zPush];
+    look = [targetX, headY - 0.10, targetZ];
   } else if (cam === 'top_down') {
     fov = 42; pos = [Math.sin(smoothT * Math.PI) * 0.35, 5.2, 1.70 - smoothT * 0.30]; look = [0.0, 0.85, -0.45];
   } else if (cam === 'prop_zoom') {
-    fov = 31; pos = [focusX * 0.85 + 0.55, 2.55 + breatheY, 3.85 - smoothT * 0.70]; look = [focusX * 0.85 + 0.35, 2.35, 0.25];
+    fov = 33;
+    pos = [targetX + 0.35, headY + 0.16 + breatheY, targetZ + 3.95 - smoothT * 0.35];
+    look = [targetX + 0.22, headY - 0.15, targetZ + 0.15];
   } else if (cam === 'low_angle') {
-    fov = 44; pos = [0.35 + driftX * 0.4, 1.05 + trainClackY, 6.6 - smoothT * 0.45]; look = [0, 2.55, -2.0];
+    fov = 44; pos = [groupMidX + 0.30 + driftX * 0.35, 0.95 + trainClackY, 6.8 - smoothT * 0.40]; look = [groupMidX, 2.15, -2.0];
   } else if (cam === 'wide_shot') {
-    fov = 46; pos = [Math.sin(localSec * 0.9) * 0.65, 2.5 + trainClackY + breatheY, forceWide ? 9.6 : (8.8 - smoothT * 0.55)]; look = [0, 2.1, -3.5];
+    fov = 46; pos = [groupMidX + Math.sin(localSec * 0.9) * 0.55, 2.15 + trainClackY + breatheY, forceWide ? 9.4 : (8.6 - smoothT * 0.50)]; look = [groupMidX, 1.72, -3.0];
   } else {
     const punch = easeOutBack(Math.min(1.0, localSec / 0.24));
-    const baseZ = cast.length >= 3 ? 7.6 : 6.7;
-    pos = [driftX * 1.1, 2.24 + trainClackY + breatheY, baseZ - smoothT * 0.55 - (punch - 1.0) * 0.18];
+    const baseZ = cast.length >= 3 ? 7.6 : 6.6;
+    pos = [groupMidX + driftX * 0.85, 1.84 + trainClackY + breatheY, baseZ - smoothT * 0.45 - (punch - 1.0) * 0.16];
+    look = [groupMidX, 1.50, -0.35];
   }
   if (globalFx === 'shake' && globalFxAge != null && globalFxAge < 0.55) {
     const gd = Math.exp(-globalFxAge * 6.5);
-    pos[0] += Math.sin(globalSec * 50.0) * 0.18 * gd;
-    pos[1] += Math.cos(globalSec * 44.0) * 0.14 * gd;
-    rotZ += Math.sin(globalSec * 46.0) * 0.03 * gd;
+    pos[0] += Math.sin(globalSec * 50.0) * 0.16 * gd;
+    pos[1] += Math.cos(globalSec * 44.0) * 0.12 * gd;
+    rotZ += Math.sin(globalSec * 46.0) * 0.025 * gd;
   }
-  return { fov, pos, look, rotZ };
+  return solveCameraFraming(cam, { fov, pos, look, rotZ }, frameBoxes, focusIdx, aspect);
 }
 
 function populateStageGroup(group, settingName, themeName, paletteName, weather, beat, localSec, beatDur, mouthOpen, globalSec, castSubset, toDispose, forceWide) {
@@ -4340,13 +4510,16 @@ function inferStoryObjectsFromBeat(beat) {
   const speakerIdx = cueState.speakerIdx;
   const normT = Math.min(1.0, localSec / Math.max(0.5, beatDur));
 
+  const actorXs = [];
   cast.slice(0, 3).forEach((ch, idx) => {
     const ast = cueState.actorStates[idx] || { action: 'talk', prevAction: null, mood: 'deadpan', prop: 'none', propFx: '', cueAge: localSec, cueBlend: 1.0 };
     const spk = isDialogue && idx === speakerIdx;
     const act = (staging === 'spy_balcony' && idx === 1 && !ast.prevAction) ? 'water_plant' : ast.action;
     const otherX = cast.length > 1 ? (coords[idx][0] < 0 ? 1 : -1) : 0;
-    const moveX = (act === 'walk' || act === 'run' || act === 'sneak') ? ((normT - 0.5) * (act === 'run' ? 2.2 : 1.1)) : 0;
+    const moveX = (act === 'walk' || act === 'run' || act === 'sneak') ? ((normT - 0.5) * (act === 'run' ? 1.6 : 0.9)) : 0;
     const lungeX = act === 'thrust' ? (coords[idx][0] < 0 ? 0.35 : -0.35) * Math.sin(Math.min(Math.PI, ast.cueAge * 7.5)) : 0;
+    const actorX = coords[idx][0] + moveX + lungeX;
+    actorXs[idx] = actorX;
     const actor = buildCharacter(ch, {
       isSpeaking: spk,
       partnerSpeaking: isDialogue && !spk,
@@ -4372,14 +4545,14 @@ function inferStoryObjectsFromBeat(beat) {
     toDispose.push(...actor.disposableTextures);
     const floatY = Math.max(0, Math.min(2.5, Number(ch.float_y) || 0));
     const hoverOffset = floatY > 0 ? floatY + Math.sin(globalSec * 3.2 + idx * 1.3) * 0.12 : 0;
-    actor.root.position.set(coords[idx][0] + moveX + lungeX, hoverOffset, coords[idx][1]);
+    actor.root.position.set(actorX, hoverOffset, coords[idx][1]);
     group.add(actor.root);
     const contactShadow = new THREE.Mesh(
       new THREE.CircleGeometry(0.46, 16),
       new THREE.MeshBasicMaterial({ color: 0x090d16, transparent: true, opacity: 0.26, depthWrite: false })
     );
     contactShadow.rotation.x = -Math.PI / 2;
-    contactShadow.position.set(coords[idx][0] + moveX + lungeX, 0.015, coords[idx][1]);
+    contactShadow.position.set(actorX, 0.015, coords[idx][1]);
     group.add(contactShadow);
   });
 
@@ -4405,23 +4578,33 @@ function inferStoryObjectsFromBeat(beat) {
   beat._globalFx = cueState.globalFx;
   beat._globalFxAge = cueState.globalFxAge;
   const focusIdx = cam === 'reaction_cut' && cast.length > 1 ? (speakerIdx === 0 ? 1 : 0) : speakerIdx;
-  const focusX = cast.length > 1 ? coords[focusIdx][0] * 0.85 : 0;
-  const driftX = Math.sin(localSec * 1.3) * 0.14;
+  const frameBoxes = cast.slice(0, 3).map((ch, idx) => getCharacterFrameBox(ch, actorXs[idx] != null ? actorXs[idx] : coords[idx][0], coords[idx][1]));
+  const focusX = (frameBoxes[focusIdx]) ? frameBoxes[focusIdx].x : 0;
+  const focusZ = (frameBoxes[focusIdx]) ? frameBoxes[focusIdx].z : 0;
+  const midX = frameBoxes.length ? (frameBoxes.reduce((acc, b) => acc + b.x, 0) / frameBoxes.length) : 0;
+  const driftX = Math.sin(localSec * 1.3) * 0.12;
   const trainClackY = resolvedSetting === 'train_car' ? Math.sin(globalSec * 11.0) * 0.015 : 0;
-  const camCtx = { focusX, driftX, trainClackY, normT, localSec, globalSec, cast, coords, speakerIdx, staging, forceWide, camAge: cueState.camAge, globalFx: cueState.globalFx, globalFxAge: cueState.globalFxAge };
+  const camCtx = { focusX, focusZ, midX, driftX, trainClackY, normT, localSec, globalSec, cast, coords, speakerIdx, focusIdx, frameBoxes, staging, forceWide, camAge: cueState.camAge, globalFx: cueState.globalFx, globalFxAge: cueState.globalFxAge, aspect: camera.aspect };
   const curPose = computeCameraPose(cam, camCtx);
   const prevPose = (cueState.camBlend < 1.0 && prevCam !== cam) ? computeCameraPose(prevCam, camCtx) : curPose;
   const spPreset = SPRING_PRESETS[cam === 'dramatic_zoom' ? 'dramatic' : (cam === 'whip_left' ? 'whip' : (cam === 'impact_shake' ? 'punch' : 'smooth'))];
   const cb = springEase(cueState.camBlend, spPreset.stiffness, spPreset.damping);
   const lrp = (a, b) => a + (b - a) * cb;
   const sAge = beat._stressAge != null ? beat._stressAge : 9.0;
-  const stressZoom = sAge < 0.25 ? Math.sin((sAge / 0.25) * Math.PI) * 3.2 : 0;
+  const stressZoom = sAge < 0.25 ? Math.sin((sAge / 0.25) * Math.PI) * 3.0 : 0;
 
-  camera.fov = Math.max(24, lrp(prevPose.fov, curPose.fov) - stressZoom);
+  const finalPose = solveCameraFraming(cam, {
+    fov: Math.max(24, lrp(prevPose.fov, curPose.fov) - stressZoom),
+    pos: [lrp(prevPose.pos[0], curPose.pos[0]), lrp(prevPose.pos[1], curPose.pos[1]), lrp(prevPose.pos[2], curPose.pos[2])],
+    look: [lrp(prevPose.look[0], curPose.look[0]), lrp(prevPose.look[1], curPose.look[1]), lrp(prevPose.look[2], curPose.look[2])],
+    rotZ: lrp(prevPose.rotZ, curPose.rotZ),
+  }, frameBoxes, focusIdx, camera.aspect);
+
+  camera.fov = finalPose.fov;
   camera.updateProjectionMatrix();
-  camera.position.set(lrp(prevPose.pos[0], curPose.pos[0]), lrp(prevPose.pos[1], curPose.pos[1]), lrp(prevPose.pos[2], curPose.pos[2]));
-  camera.lookAt(lrp(prevPose.look[0], curPose.look[0]), lrp(prevPose.look[1], curPose.look[1]), lrp(prevPose.look[2], curPose.look[2]));
-  camera.rotation.z = lrp(prevPose.rotZ, curPose.rotZ);
+  camera.position.set(finalPose.pos[0], finalPose.pos[1], finalPose.pos[2]);
+  camera.lookAt(finalPose.look[0], finalPose.look[1], finalPose.look[2]);
+  camera.rotation.z = finalPose.rotZ;
   return { isOutdoor, effWeather };
 }
 

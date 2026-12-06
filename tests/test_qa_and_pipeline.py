@@ -717,6 +717,25 @@ def test_phase_s0_audit_helpers(tmp_path: Path) -> None:
     assert summ[0]["total_blank_held_props"] == 1
 
 
+def test_phase_s3_vector_white_head_crop_vs_cloud_safety() -> None:
+    import numpy as np
+    from PIL import Image, ImageDraw
+    from creatoros.qa import detect_top_edge_head_crop
+
+    # Plain fluffy white cloud at top border over blue sky (no sharp dark ink outline -> NOT a cropped head)
+    cloud = Image.new("RGB", (270, 480), (55, 130, 225))
+    dc = ImageDraw.Draw(cloud)
+    dc.rectangle([70, 0, 200, 65], fill=(246, 250, 255))
+    assert detect_top_edge_head_crop(np.asarray(cloud.convert("RGB"), dtype=np.float32))[0] is False
+
+    # Pure flat-white vector stickman head with bold dark outline sliced at top edge -> True
+    white_crop = Image.new("RGB", (270, 480), (55, 130, 225))
+    dw = ImageDraw.Draw(white_crop)
+    dw.rectangle([80, 0, 190, 22], fill=(24, 24, 34))
+    dw.rectangle([84, 15, 186, 95], fill=(255, 255, 255))
+    assert detect_top_edge_head_crop(np.asarray(white_crop.convert("RGB"), dtype=np.float32))[0] is True
+
+
 
 
 
