@@ -5265,7 +5265,7 @@ function solveCameraFraming(cam, pose, boxes, focusIdx, aspect) {
 }
 
 function computeCameraPose(cam, opts) {
-  const { focusX, focusZ, midX, driftX, trainClackY, normT, localSec, globalSec, cast, coords, speakerIdx, focusIdx, frameBoxes, staging, forceWide, camAge, globalFx, globalFxAge, aspect } = opts;
+  const { focusX, focusZ, midX, driftX, trainClackY, normT, localSec, globalSec, cast, coords, speakerIdx, focusIdx, frameBoxes, staging, forceWide, camAge, globalFx, globalFxAge, aspect, primaryObjPos } = opts;
   const fBox = (frameBoxes && frameBoxes[focusIdx]) ? frameBoxes[focusIdx] : { x: focusX || 0, z: focusZ || 0, headCenterY: 1.40, headTopY: 2.15 };
   const targetX = fBox.x;
   const targetZ = fBox.z;
@@ -5308,9 +5308,9 @@ function computeCameraPose(cam, opts) {
     pos = [pCurve[0] + jx, pCurve[1] + jy + trainClackY, pCurve[2]];
     look = [groupMidX, 1.52, -0.3];
   } else if (cam === 'close_up' || cam === 'reaction_cut') {
-    fov = 34;
-    pos = [targetX + driftX * 0.24, headY + 0.12 + trainClackY + breatheY, targetZ + 4.15 - smoothT * 0.35];
-    look = [targetX, headY - 0.10, targetZ];
+    fov = 37;
+    pos = [targetX + driftX * 0.24, headY + 0.08 + trainClackY + breatheY, targetZ + 4.95 - smoothT * 0.35];
+    look = [targetX, headY - 0.22, targetZ];
   } else if (cam === 'over_shoulder' && cast.length > 1) {
     const fg = speakerIdx === 0 ? coords[1] : coords[0], bg = coords[speakerIdx];
     fov = 38;
@@ -5326,16 +5326,22 @@ function computeCameraPose(cam, opts) {
     pos = sampleSplineCam([[groupMidX - 1.2 + driftX, 4.4, 10.6], [groupMidX + 0.3, 3.1, 8.4], [groupMidX + driftX * 0.3, 2.05 + trainClackY, 6.9]], smoothT);
     look = [groupMidX, 1.60, -2.0 * (1 - smoothT * 0.55)];
   } else if (cam === 'dramatic_zoom') {
-    const zPush = targetZ + 4.95 - 1.15 * smoothT;
-    fov = 36 - 2 * smoothT;
-    pos = [targetX + driftX * 0.18, headY + 0.10 + trainClackY + breatheY, zPush];
-    look = [targetX, headY - 0.10, targetZ];
+    const zPush = targetZ + 5.55 - 1.05 * smoothT;
+    fov = 38 - 2 * smoothT;
+    pos = [targetX + driftX * 0.18, headY + 0.06 + trainClackY + breatheY, zPush];
+    look = [targetX, headY - 0.22, targetZ];
   } else if (cam === 'top_down') {
     fov = 42; pos = [Math.sin(smoothT * Math.PI) * 0.35, 5.2, 1.70 - smoothT * 0.30]; look = [0.0, 0.85, -0.45];
   } else if (cam === 'prop_zoom') {
-    fov = 33;
-    pos = [targetX + 0.35, headY + 0.16 + breatheY, targetZ + 3.95 - smoothT * 0.35];
-    look = [targetX + 0.22, headY - 0.15, targetZ + 0.15];
+    if (primaryObjPos && Array.isArray(primaryObjPos)) {
+      fov = 38;
+      pos = [primaryObjPos[0] + 0.45, primaryObjPos[1] + 0.55 + breatheY, primaryObjPos[2] + 3.45 - smoothT * 0.35];
+      look = [primaryObjPos[0], primaryObjPos[1], primaryObjPos[2]];
+    } else {
+      fov = 36;
+      pos = [targetX + 0.35, headY + 0.08 + breatheY, targetZ + 4.55 - smoothT * 0.35];
+      look = [targetX + 0.22, headY - 0.22, targetZ + 0.15];
+    }
   } else if (cam === 'low_angle') {
     fov = 44; pos = [groupMidX + 0.30 + driftX * 0.35, 0.95 + trainClackY, 6.8 - smoothT * 0.40]; look = [groupMidX, 2.15, -2.0];
   } else if (cam === 'wide_shot') {
@@ -5509,10 +5515,11 @@ function inferStoryObjectsFromBeat(beat) {
       ? 'water_plant'
       : ((staging === 'chase' && ast.action === 'talk') ? 'run'
       : ((staging === 'crowd_march' && ast.action === 'talk') ? 'walk' : ast.action));
-    const otherX = cast.length > 1 ? (coords[idx][0] < 0 ? 1 : -1) : 0;
+    const cPos = coords[idx % coords.length] || [0, 0];
+    const otherX = cast.length > 1 ? (cPos[0] < 0 ? 1 : -1) : 0;
     const moveX = (act === 'walk' || act === 'run' || act === 'sneak') ? ((normT - 0.5) * (act === 'run' ? 1.6 : 0.9)) : 0;
-    const lungeX = act === 'thrust' ? (coords[idx][0] < 0 ? 0.35 : -0.35) * Math.sin(Math.min(Math.PI, ast.cueAge * 7.5)) : 0;
-    const actorX = coords[idx][0] + moveX + lungeX;
+    const lungeX = act === 'thrust' ? (cPos[0] < 0 ? 0.35 : -0.35) * Math.sin(Math.min(Math.PI, ast.cueAge * 7.5)) : 0;
+    const actorX = cPos[0] + moveX + lungeX;
     actorXs[idx] = actorX;
     const actor = buildCharacter(ch, {
       isSpeaking: spk,
@@ -5521,7 +5528,6 @@ function inferStoryObjectsFromBeat(beat) {
       mood: ast.mood,
       action: act,
       lookUp: staging === 'sky_flyover',
-      action: act,
       prevAction: ast.prevAction,
       cueAge: ast.cueAge,
       cueBlend: ast.cueBlend,
@@ -5529,7 +5535,7 @@ function inferStoryObjectsFromBeat(beat) {
       propText: (beat.prop_text || beat.headline || beat.stat_value || '').slice(0, 24),
       propFx: ast.propFx,
       lookDir: spk ? (cast.length > 1 ? otherX * 0.35 : 0) : otherX,
-      turnY: (act === 'walk' || act === 'run') ? 0.55 : (staging === 'spy_balcony' && idx === 0 ? -2.55 : (cast.length > 1 ? (coords[idx][0] < 0 ? 0.34 : -0.34) : 0)),
+      turnY: (act === 'walk' || act === 'run') ? 0.55 : (staging === 'spy_balcony' && idx === 0 ? -2.55 : (cast.length > 1 ? (cPos[0] < 0 ? 0.34 : -0.34) : 0)),
       gt: globalSec + idx * 0.7,
       lt: localSec,
       noEntryPop: Boolean(beat.is_beat_zero || beat.beat_id === 'beat_1'),
@@ -5543,7 +5549,7 @@ function inferStoryObjectsFromBeat(beat) {
     const hoverOffset = floatY > 0 ? floatY + Math.sin(globalSec * 3.2 + idx * 1.3) * 0.12 : 0;
     let finalX = actorX;
     let finalY = hoverOffset;
-    let finalZ = coords[idx][1];
+    let finalZ = cPos[1];
     const desiredSocket = act === 'drive' ? 'driver_seat' : ((act === 'sit' || act === 'type') ? 'seat' : (act === 'open_door' ? 'door_handle' : null));
     if (desiredSocket && idx === 0 && placedObjects.length) {
       const targetObj = placedObjects.find((po) => po.sockets && Array.isArray(po.sockets[desiredSocket]));
@@ -5589,13 +5595,19 @@ function inferStoryObjectsFromBeat(beat) {
   beat._globalFx = cueState.globalFx;
   beat._globalFxAge = cueState.globalFxAge;
   const focusIdx = cam === 'reaction_cut' && cast.length > 1 ? (speakerIdx === 0 ? 1 : 0) : speakerIdx;
-  const frameBoxes = cast.slice(0, 3).map((ch, idx) => getCharacterFrameBox(ch, actorXs[idx] != null ? actorXs[idx] : coords[idx][0], coords[idx][1]));
+  const frameBoxes = cast.slice(0, 3).map((ch, idx) => {
+    const cPos = coords[idx % coords.length] || [0, 0];
+    return getCharacterFrameBox(ch, actorXs[idx] != null ? actorXs[idx] : cPos[0], cPos[1]);
+  });
   const focusX = (frameBoxes[focusIdx]) ? frameBoxes[focusIdx].x : 0;
   const focusZ = (frameBoxes[focusIdx]) ? frameBoxes[focusIdx].z : 0;
   const midX = frameBoxes.length ? (frameBoxes.reduce((acc, b) => acc + b.x, 0) / frameBoxes.length) : 0;
   const driftX = Math.sin(localSec * 1.3) * 0.12;
   const trainClackY = resolvedSetting === 'train_car' ? Math.sin(globalSec * 11.0) * 0.015 : 0;
-  const camCtx = { focusX, focusZ, midX, driftX, trainClackY, normT, localSec, globalSec, cast, coords, speakerIdx, focusIdx, frameBoxes, staging, forceWide, camAge: cueState.camAge, globalFx: cueState.globalFx, globalFxAge: cueState.globalFxAge, aspect: camera.aspect };
+  const primaryObjPos = (placedObjects && placedObjects.length > 0)
+    ? [placedObjects[0].mesh.position.x, placedObjects[0].mesh.position.y + 0.72, placedObjects[0].mesh.position.z]
+    : null;
+  const camCtx = { focusX, focusZ, midX, driftX, trainClackY, normT, localSec, globalSec, cast, coords, speakerIdx, focusIdx, frameBoxes, staging, forceWide, camAge: cueState.camAge, globalFx: cueState.globalFx, globalFxAge: cueState.globalFxAge, aspect: camera.aspect, primaryObjPos };
   const curPose = computeCameraPose(cam, camCtx);
   const prevPose = (cueState.camBlend < 1.0 && prevCam !== cam) ? computeCameraPose(prevCam, camCtx) : curPose;
   const spPreset = SPRING_PRESETS[cam === 'dramatic_zoom' ? 'dramatic' : (cam === 'whip_left' ? 'whip' : (cam === 'impact_shake' ? 'punch' : 'smooth'))];

@@ -44,9 +44,8 @@ _MONEY_SUB_PAT = re.compile(
     re.IGNORECASE,
 )
 _TECH_SUB_PAT = re.compile(
-    r"(?:\b(?:code|developer|programmer|software|internet|server|cloud|algorithm|ai|robot|cyber|hack|bug|app|"
-    r"wifi|smartwatch|browser|outage|npm|git|laptop)\b|"
-    r"कोड|इंटरनेट|सर्वर|ऐप|रोबोट|स्मार्टवॉच|कंप्यूटर)",
+    r"(?:\b(?:code|coding|developer|programmer|software|server|cloud|algorithm|cyber|hack|hacker|bug|npm|git|python|javascript)\b|"
+    r"कोड|प्रोग्रामर|सॉफ्टवेयर|हैक)",
     re.IGNORECASE,
 )
 _HISTORY_SUB_PAT = re.compile(

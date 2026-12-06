@@ -239,6 +239,32 @@ def _heuristic_object_blueprint(name: str) -> list[dict[str, Any]]:
         return [
             {"shape": "stopwatch_dial", "color": "#0f172a", "label": "08:20", "x": 0.0, "y": 3.1, "z": -1.2, "sx": 1.0, "sy": 1.0, "sz": 1.0, "motion": "tick"},
         ]
+    if any(t in k for t in ("router", "wifi", "modem", "switch")):
+        return [
+            {"shape": "box", "color": "#1e293b", "x": 0.7, "y": 0.78, "z": -1.1, "sx": 0.65, "sy": 0.14, "sz": 0.42, "motion": "static"},
+            {"shape": "cylinder", "color": "#0f172a", "x": 0.5, "y": 1.05, "z": -1.2, "sx": 0.05, "sy": 0.42, "sz": 0.05, "rz": 0.15, "motion": "static"},
+            {"shape": "cylinder", "color": "#0f172a", "x": 0.9, "y": 1.05, "z": -1.2, "sx": 0.05, "sy": 0.42, "sz": 0.05, "rz": -0.15, "motion": "static"},
+            {"shape": "glow_halo", "color": "#38bdf8", "emissive": "#0ea5e9", "emissiveIntensity": 1.4, "opacity": 0.7, "x": 0.7, "y": 0.88, "z": -0.9, "sx": 0.4, "sy": 0.4, "sz": 0.4, "motion": "pulse"},
+        ]
+    if any(t in k for t in ("stair", "steps")):
+        return [
+            {"shape": "box", "color": "#78350f", "x": 0.6, "y": 0.25, "z": -1.6, "sx": 1.1, "sy": 0.28, "sz": 0.55, "motion": "static"},
+            {"shape": "box", "color": "#92400e", "x": 0.6, "y": 0.55, "z": -2.0, "sx": 1.1, "sy": 0.28, "sz": 0.55, "motion": "static"},
+            {"shape": "box", "color": "#b45309", "x": 0.6, "y": 0.85, "z": -2.4, "sx": 1.1, "sy": 0.28, "sz": 0.55, "motion": "static"},
+        ]
+    if any(t in k for t in ("droplet", "drop", "raindrop")):
+        return [
+            {"shape": "sphere", "color": "#38bdf8", "emissive": "#0ea5e9", "emissiveIntensity": 0.6, "x": -0.6, "y": 2.1, "z": -1.2, "sx": 0.18, "sy": 0.26, "sz": 0.18, "motion": "hover"},
+            {"shape": "sphere", "color": "#7dd3fc", "emissive": "#38bdf8", "emissiveIntensity": 0.6, "x": 0.5, "y": 2.4, "z": -1.4, "sx": 0.15, "sy": 0.22, "sz": 0.15, "motion": "hover"},
+            {"shape": "sphere", "color": "#38bdf8", "emissive": "#0ea5e9", "emissiveIntensity": 0.6, "x": 0.1, "y": 1.75, "z": -1.0, "sx": 0.16, "sy": 0.24, "sz": 0.16, "motion": "hover"},
+        ]
+    if any(t in k for t in ("balcony", "railing")):
+        return [
+            {"shape": "box", "color": "#334155", "x": 0.0, "y": 0.92, "z": -1.1, "sx": 2.6, "sy": 0.08, "sz": 0.12, "motion": "static"},
+            {"shape": "cylinder", "color": "#475569", "x": -0.9, "y": 0.46, "z": -1.1, "sx": 0.08, "sy": 0.92, "sz": 0.08, "motion": "static"},
+            {"shape": "cylinder", "color": "#475569", "x": 0.0, "y": 0.46, "z": -1.1, "sx": 0.08, "sy": 0.92, "sz": 0.08, "motion": "static"},
+            {"shape": "cylinder", "color": "#475569", "x": 0.9, "y": 0.46, "z": -1.1, "sx": 0.08, "sy": 0.92, "sz": 0.08, "motion": "static"},
+        ]
     if any(t in k for t in ("plane", "jet", "heli", "drone", "bird", "rocket", "wing", "ufo")):
         return [
             {"shape": "cylinder", "color": "#cbd5e1", "x": 0.0, "y": 3.0, "z": -3.2, "sx": 0.45, "sy": 1.6, "sz": 0.45, "rz": 1.57, "motion": "fly_across"},

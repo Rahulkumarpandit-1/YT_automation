@@ -1847,8 +1847,30 @@ def _sanitize_storyboard_payload(
                 (("ghost", "spirit", "haunted", "भूत", "प्रेत"), "ghost"),
                 (("fire", "flame", "burn", "blaze", "आग", "लपट"), "fire_flame"),
                 (("bomb", "explos", "blast", "detonat", "बम", "धमाक"), "bomb_timer"),
-                (("crown", "king", "queen", "royal", "ताज", "राजा"), "crown_gold"),
+                (("crown", "king", "queen", "royal", "ताज", "राजा"), "crown"),
                 (("skull", "skeleton", "खोपड़ी", "कंकाल"), "skull_icon"),
+                (("car", "taxi", "sedan", "drive", "gaadi", "गाड़ी", "कार"), "car_sedan"),
+                (("helicopter", "chopper", "हेलीकॉप्टर"), "helicopter"),
+                (("plane", "jet", "flight", "aircraft", "हवाई"), "airplane"),
+                (("rocket", "space", "missile", "रॉकेट"), "rocket"),
+                (("boat", "ship", "ocean", "sea", "नाव", "जहाज"), "boat"),
+                (("chair", "sit", "seat", "कुर्सी"), "chair"),
+                (("sofa", "couch", "सोफा"), "sofa"),
+                (("desk", "office", "computer", "डेस्क"), "desk"),
+                (("bed", "sleep", "bedroom", "बिस्तर"), "bed"),
+                (("door", "knock", "entrance", "दरवाजा"), "door"),
+                (("laptop", "macbook", "notebook", "लैपटॉप"), "laptop"),
+                (("vault", "safe", "bank", "तिजोरी"), "vault_safe"),
+                (("money", "paisa", "wealth", "gold", "treasur", "पैसा", "सोना", "खर्च", "invest"), "chest"),
+                (("cat", "kitten", "pet", "बिल्ली"), "cat"),
+                (("robot", "drone", "bot", "रोबोट", "ड्रोन"), "robot_drone"),
+                (("mic", "microphone", "podcast", "माइक"), "microphone"),
+                (("camera", "film", "कैमरा"), "camera_rig"),
+                (("sword", "blade", "तलवार"), "sword"),
+                (("box", "crate", "parcel", "package", "डिब्बा"), "box_crate"),
+                (("tree", "forest", "पेड़", "जंगल"), "tree_broadleaf"),
+                (("router", "wifi", "वाई-फाई", "राउटर", "इंटरनेट"), "router"),
+                (("stair", "सीढ़ि", "सीढ़ी"), "staircase"),
             )
             for kws, obj_name in auto_map:
                 if any(k in beat_only_ctx for k in kws) and obj_name not in clean_objs:
@@ -1862,6 +1884,9 @@ def _sanitize_storyboard_payload(
                 continue
             clean_props.append(sanitize_prop_part(cp))
         beat["custom_props"] = clean_props
+        # Ensure cast is never empty on character_scene beats
+        if beat.get("shot_type") == "character_scene" and not beat.get("cast"):
+            beat["cast"] = [{"name": "Hero", "character_style": "pill_stickman", "outfit_color": "#2563eb", "hat": "none", "hair_style": "short"}]
         # Upgrade passive dialogue_pair staging on narrator beats into live action choreography ("Show, Don't Tell")
         if beat.get("speak_mode") == "narrator" and beat.get("staging") == "dialogue_pair":
             act_l = str(beat.get("action") or "").lower()
@@ -2012,6 +2037,21 @@ def _sanitize_storyboard_payload(
                 beat["action"] = "shiver" if re.search(r"कांप|trembl|shiver|डर", n_low_act) else "recoil"
             elif b_mood in ("shocked", "panic", "wide_eyed") or i == 0:
                 beat["action"] = "recoil"
+        elif beat.get("action") == "talk":
+            if re.search(r"\b(sit|sat|chair|sofa|bench|desk)\b|बैठ|कुर्सी", n_low_act):
+                beat["action"] = "sit"
+            elif re.search(r"\b(driv\w*|car|truck|vehicle|steer)\b|गाड़ी|कार|चला", n_low_act):
+                beat["action"] = "drive"
+            elif re.search(r"\b(door|enter|open|knock)\b|दरवाज़|खोल", n_low_act):
+                beat["action"] = "open_door"
+            elif re.search(r"\b(money|invest\w*|wealth|spend|spent|gold|chest)\b|पैसा|खर्च|निवेश", n_low_act):
+                beat["action"] = "point"
+            elif re.search(r"\b(walk\w*|born|travel\w*|journey|street|town)\b|जनम|जन्म|गया|चला", n_low_act):
+                beat["action"] = "walk"
+            elif i == 0:
+                beat["action"] = "point"
+            elif i % 2 == 1:
+                beat["action"] = "lean_in"
 
         # Dark moody horror/night rooms should never use bright default pink/cyan furniture
         if beat.get("scene_palette") in ("noir_night", "tension_red") and (beat.get("arch_theme") or "default") == "default":
