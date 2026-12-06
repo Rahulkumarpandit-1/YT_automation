@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from difflib import SequenceMatcher
 import logging
 import re
 import threading
@@ -34,6 +35,167 @@ def _format_ass_time(seconds: float) -> str:
         secs += 1
         cs -= 100
     return f"{hrs}:{mins:02d}:{secs:02d}.{cs:02d}"
+
+
+_VALID_HI_TOKEN_RE = re.compile(r"[\u0900-\u097FA-Za-z0-9]")
+_STRIP_PUNCT_RE = re.compile(r"[^\w\u0900-\u097F]+")
+
+
+def _norm_align_token(token: str) -> str:
+    return _STRIP_PUNCT_RE.sub("", token).lower()
+
+
+def _is_usable_hindi_whisper(
+    wh_words: list[WordTimestamp],
+    expected_total: int,
+    total_dur: float,
+) -> bool:
+    """Return True when Whisper Hindi/Hinglish word timings match script length and timing without hallucination."""
+    if not wh_words:
+        return False
+    if len(wh_words) < max(2, int(expected_total * 0.60)):
+        return False
+    if len(wh_words) > int(expected_total * 1.65) + 4:
+        return False
+    if wh_words[0].start >= 2.0 or wh_words[-1].end <= total_dur * 0.60:
+        return False
+    if max((w.end - w.start) for w in wh_words) > 2.5:
+        return False
+    valid_script_tokens = sum(1 for w in wh_words if _VALID_HI_TOKEN_RE.search(w.word))
+    if valid_script_tokens < max(2, int(len(wh_words) * 0.50)):
+        return False
+    return True
+
+
+def _distribute_tokens_over_voiced(
+    tokens: list[str],
+    wh_slice: list[WordTimestamp],
+    span_start: float,
+    span_end: float,
+) -> list[WordTimestamp]:
+    """Map clean script tokens onto real Whisper voiced spans (skipping silent pauses)."""
+    if not tokens:
+        return []
+    if len(tokens) == len(wh_slice) and wh_slice:
+        return [
+            WordTimestamp(word=tok, start=round(w.start, 3), end=round(w.end, 3))
+            for tok, w in zip(tokens, wh_slice)
+        ]
+
+    voiced: list[tuple[float, float]] = []
+    for w in wh_slice:
+        ws = max(0.0, float(w.start))
+        we = max(ws + 0.02, float(w.end))
+        if voiced and ws <= voiced[-1][1]:
+            voiced[-1] = (voiced[-1][0], max(voiced[-1][1], we))
+        else:
+            voiced.append((ws, we))
+
+    if not voiced:
+        safe_end = max(span_start + 0.04 * len(tokens), span_end)
+        # Keep missing-word fill tight instead of stretching across a dramatic pause
+        if safe_end - span_start > 0.35 * len(tokens):
+            safe_end = span_start + 0.28 * len(tokens)
+        return _proportional_word_timestamps(" ".join(tokens), span_start, safe_end)
+
+    total_voiced = sum(e - s for s, e in voiced)
+    weights = [max(1, len(_norm_align_token(t)) or len(t)) for t in tokens]
+    total_w = float(sum(weights))
+
+    def _voiced_pos_to_time(v_off: float) -> float:
+        rem = max(0.0, min(total_voiced, v_off))
+        for vs, ve in voiced:
+            seg_d = ve - vs
+            if rem <= seg_d + 1e-9:
+                return vs + rem
+            rem -= seg_d
+        return voiced[-1][1]
+
+    out: list[WordTimestamp] = []
+    cum_w = 0.0
+    for tok, w_val in zip(tokens, weights):
+        t0 = _voiced_pos_to_time(total_voiced * (cum_w / total_w))
+        cum_w += w_val
+        t1 = _voiced_pos_to_time(total_voiced * (cum_w / total_w))
+        if t1 <= t0:
+            t1 = t0 + 0.02
+        out.append(WordTimestamp(word=tok, start=round(t0, 3), end=round(t1, 3)))
+    return out
+
+
+def _map_script_words_to_whisper_timings(
+    full_text: str,
+    wh_words: list[WordTimestamp],
+    total_dur: float,
+) -> list[WordTimestamp]:
+    """Map clean script words onto real Whisper word timings using anchors and voiced intervals."""
+    script_tokens = [w.strip() for w in full_text.replace("—", " ").replace("–", " ").split() if w.strip()]
+    if not script_tokens:
+        return []
+    if not wh_words:
+        return _proportional_word_timestamps(full_text, 0.0, max(0.3, total_dur - 0.15))
+
+    s_norms = [_norm_align_token(t) for t in script_tokens]
+    w_norms = [_norm_align_token(w.word) for w in wh_words]
+
+    def _align_block(i0: int, i1: int, j0: int, j1: int) -> list[WordTimestamp]:
+        if i0 >= i1:
+            return []
+        if i1 - i0 == j1 - j0 and (j1 - j0) > 0:
+            return [
+                WordTimestamp(word=script_tokens[i], start=round(wh_words[j].start, 3), end=round(wh_words[j].end, 3))
+                for i, j in zip(range(i0, i1), range(j0, j1))
+            ]
+        # Inside small uneven replace spans, find best phonetic/character anchor >= 0.58 similarity
+        if (i1 - i0) >= 2 and (j1 - j0) >= 2 and (i1 - i0) <= 24 and (j1 - j0) <= 24:
+            best_score = 0.0
+            best_pair: tuple[int, int] | None = None
+            for ii in range(i0, i1):
+                sa = s_norms[ii]
+                if not sa:
+                    continue
+                for jj in range(j0, j1):
+                    wb = w_norms[jj]
+                    if not wb:
+                        continue
+                    score = SequenceMatcher(None, sa, wb).ratio()
+                    if score > best_score:
+                        best_score = score
+                        best_pair = (ii, jj)
+            if best_pair is not None and best_score >= 0.58:
+                ai, aj = best_pair
+                # Do not steal a merged Whisper token if it leaves neighbor script words with 0 Whisper words
+                left_ok = (ai == i0) or (aj > j0)
+                right_ok = (ai == i1 - 1) or (aj < j1 - 1)
+                if left_ok and right_ok:
+                    return (
+                        _align_block(i0, ai, j0, aj)
+                        + [WordTimestamp(word=script_tokens[ai], start=round(wh_words[aj].start, 3), end=round(wh_words[aj].end, 3))]
+                        + _align_block(ai + 1, i1, aj + 1, j1)
+                    )
+
+        span_s = wh_words[j0 - 1].end if j0 > 0 else 0.0
+        span_e = wh_words[j1].start if j1 < len(wh_words) else total_dur
+        return _distribute_tokens_over_voiced(script_tokens[i0:i1], wh_words[j0:j1], span_s, span_e)
+
+    out: list[WordTimestamp] = []
+    sm = SequenceMatcher(None, s_norms, w_norms, autojunk=False)
+    for tag, i0, i1, j0, j1 in sm.get_opcodes():
+        if tag == "equal":
+            for i, j in zip(range(i0, i1), range(j0, j1)):
+                out.append(WordTimestamp(word=script_tokens[i], start=round(wh_words[j].start, 3), end=round(wh_words[j].end, 3)))
+        elif tag in ("replace", "delete"):
+            out.extend(_align_block(i0, i1, j0, j1))
+        # "insert": extra Whisper token has no corresponding script word -> skip cleanly
+
+    # Guarantee non-decreasing monotonic timestamps
+    prev_end = 0.0
+    for idx, w in enumerate(out):
+        s = max(prev_end, min(total_dur, w.start))
+        e = max(s + 0.02, min(total_dur + 0.02, w.end))
+        out[idx] = WordTimestamp(word=w.word, start=round(s, 3), end=round(e, 3))
+        prev_end = out[idx].start
+    return out
 
 
 def _proportional_word_timestamps(
@@ -428,18 +590,21 @@ class AudioAligner:
                 logger.warning("Continuous Whisper alignment fallback: %s", exc)
                 all_words = []
 
+        expected_total = sum(max(1, len(b.narration.split())) for b in beats)
         if lang_norm in ("hi", "hinglish"):
-            # Whisper base often transliterates Hindi into Urdu/Tamil scripts; keep real speech boundaries
-            # from Whisper while preserving the clean Hindi/Hinglish script words for captions.
-            speech_start = all_words[0].start if (all_words and all_words[0].start < 2.0) else 0.0
-            speech_end = (
-                all_words[-1].end
-                if (all_words and all_words[-1].end > total_dur * 0.6)
-                else max(0.3, total_dur - 0.15)
-            )
-            all_words = _proportional_word_timestamps(full_text, speech_start, min(total_dur, speech_end))
+            if _is_usable_hindi_whisper(all_words, expected_total, total_dur):
+                # Map clean Hindi/Hinglish script words directly onto real Whisper word timings
+                # so breathing/dramatic pauses remain synchronized with audio instead of drifting.
+                all_words = _map_script_words_to_whisper_timings(full_text, all_words, total_dur)
+            else:
+                speech_start = all_words[0].start if (all_words and all_words[0].start < 2.0) else 0.0
+                speech_end = (
+                    all_words[-1].end
+                    if (all_words and all_words[-1].end > total_dur * 0.6)
+                    else max(0.3, total_dur - 0.15)
+                )
+                all_words = _proportional_word_timestamps(full_text, speech_start, min(total_dur, speech_end))
         else:
-            expected_total = sum(max(1, len(b.narration.split())) for b in beats)
             too_few = len(all_words) < max(2, int(expected_total * 0.65))
             too_many = len(all_words) > int(expected_total * 1.6) + 4
             has_gap = bool(all_words) and (

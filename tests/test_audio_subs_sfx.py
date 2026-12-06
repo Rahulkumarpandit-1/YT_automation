@@ -46,3 +46,56 @@ def test_proportional_alignment_fallback_and_ass_escaping(tmp_path: Path) -> Non
 
     escaped = escape_ffmpeg_filter_path(ass_file)
     assert "\\" not in escaped.replace(r"\:", "")
+
+
+def test_hindi_continuous_alignment_preserves_whisper_pauses_and_falls_back(tmp_path: Path, monkeypatch) -> None:
+    import types
+    import numpy as np
+    import soundfile as sf
+
+    wav_path = tmp_path / "hi_narration.wav"
+    sf.write(str(wav_path), np.zeros(16000 * 6, dtype=np.float32), 16000)
+
+    beats = [
+        StoryboardBeat(beat_id="beat_1", narration="अरे भाई! फ्रिज के अंदर", scene_type=SceneType.HOOK_CARD),
+        StoryboardBeat(beat_id="beat_2", narration="ये क्या है", scene_type=SceneType.TIMELINE_CARD),
+    ]
+
+    # Case 1: Good Whisper Hindi timing with a real 1.2s dramatic pause after "भाई!" and a merged "फ्रिज्के"
+    mock_words = [
+        ("आरे", 0.00, 0.30),
+        ("भाई,", 0.30, 0.65),
+        # 1.25s dramatic pause here (0.65 -> 1.90)
+        ("फ्रिज्के", 1.90, 2.50),
+        ("अंदर", 2.50, 2.90),
+        ("ये", 3.40, 3.70),
+        ("क्या", 3.70, 4.10),
+        ("है", 4.10, 4.60),
+    ]
+    fake_seg = types.SimpleNamespace(
+        words=[types.SimpleNamespace(word=w, start=s, end=e) for w, s, e in mock_words]
+    )
+
+    aligner = AudioAligner("small")
+    monkeypatch.setattr(aligner, "_transcribe_16k", lambda *a, **kw: [fake_seg])
+    aligned = aligner.align_continuous_narration(beats, wav_path, language="hinglish", use_whisper=True)
+
+    all_w = [w for ab in aligned for w in ab.words]
+    assert [w.word for w in all_w] == ["अरे", "भाई!", "फ्रिज", "के", "अंदर", "ये", "क्या", "है"]
+    # Clean script words kept and 1.25s pause preserved (no flat-spread drift into the pause!)
+    assert all_w[1].end == 0.65
+    assert all_w[2].start >= 1.90
+    assert all_w[3].end <= 2.50
+    assert all_w[4].start == 2.50
+    assert all_w[5].start == 3.40
+
+    # Case 2: Non-Devanagari/non-Latin hallucinated garbage falls back cleanly to proportional timing
+    garbled_seg = types.SimpleNamespace(
+        words=[types.SimpleNamespace(word=tok, start=float(i) * 0.7, end=float(i) * 0.7 + 0.5) for i, tok in enumerate(["ا", "ب", "ت", "ث", "ج", "ح", "خ"])]
+    )
+    monkeypatch.setattr(aligner, "_transcribe_16k", lambda *a, **kw: [garbled_seg])
+    aligned_fb = aligner.align_continuous_narration(beats, wav_path, language="hi", use_whisper=True)
+    fb_words = [w for ab in aligned_fb for w in ab.words]
+    assert [w.word for w in fb_words] == ["अरे", "भाई!", "फ्रिज", "के", "अंदर", "ये", "क्या", "है"]
+    # Proportional fallback does not leave the 1.25s gap at word index 2
+    assert fb_words[2].start < 1.85
