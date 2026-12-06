@@ -1,0 +1,81 @@
+{
+  "license": "CC0-1.0",
+  "author": "CreatorOS",
+  "assets": {
+    "car": [
+      {"shape": "vehicle", "color": "#ef4444", "label": "", "x": 1.6, "y": 0.45, "z": -1.8, "sx": 1.0, "sy": 1.0, "sz": 1.0, "motion": "static"}
+    ],
+    "sedan_car": [
+      {"shape": "vehicle", "color": "#2563eb", "label": "", "x": 1.6, "y": 0.45, "z": -1.8, "sx": 1.0, "sy": 1.0, "sz": 1.0, "motion": "travel_x"}
+    ],
+    "delivery_van": [
+      {"shape": "vehicle", "color": "#f97316", "label": "EXPRESS", "x": 1.5, "y": 0.45, "z": -2.1, "sx": 1.25, "sy": 1.25, "sz": 1.15, "motion": "static"}
+    ],
+    "tractor": [
+      {"shape": "vehicle", "color": "#16a34a", "label": "", "x": 1.5, "y": 0.48, "z": -2.0, "sx": 1.15, "sy": 1.2, "sz": 1.1, "motion": "static"}
+    ],
+    "server_rack": [
+      {"shape": "box", "color": "#0f172a", "label": "SERVER", "x": 1.5, "y": 1.25, "z": -1.8, "sx": 1.1, "sy": 2.4, "sz": 0.85, "motion": "static"},
+      {"shape": "screen", "color": "#22d3ee", "emissive": "#06b6d4", "emissiveIntensity": 1.1, "label": "ERR 500", "x": 1.5, "y": 1.8, "z": -1.35, "sx": 0.9, "sy": 0.6, "sz": 0.2, "motion": "pulse"}
+    ],
+    "firewall_gate": [
+      {"shape": "arch", "color": "#ef4444", "emissive": "#dc2626", "emissiveIntensity": 0.65, "label": "FIREWALL", "x": 0.0, "y": 1.4, "z": -2.4, "sx": 1.5, "sy": 1.4, "sz": 0.8, "motion": "pulse"}
+    ],
+    "thermometer": [
+      {"shape": "cylinder", "color": "#f8fafc", "x": 1.35, "y": 1.5, "z": -1.4, "sx": 0.4, "sy": 1.8, "sz": 0.4, "motion": "static"},
+      {"shape": "sphere", "color": "#ef4444", "emissive": "#dc2626", "emissiveIntensity": 0.9, "x": 1.35, "y": 0.65, "z": -1.4, "sx": 0.52, "sy": 0.52, "sz": 0.52, "motion": "pulse"},
+      {"shape": "story_card", "color": "#ef4444", "label": "[chart] TEMP SPIKE", "x": 1.35, "y": 2.45, "z": -1.3, "sx": 0.85, "sy": 0.85, "sz": 0.85, "motion": "bob"}
+    ],
+    "ruler": [
+      {"shape": "story_card", "color": "#facc15", "label": "[scale] 5 CM RULE", "x": 1.3, "y": 1.9, "z": -1.4, "sx": 0.95, "sy": 0.95, "sz": 0.95, "motion": "bob"}
+    ],
+    "oak_tree": [
+      {"shape": "tree", "color": "#16a34a", "x": -1.8, "y": 0.0, "z": -2.4, "sx": 1.1, "sy": 1.1, "sz": 1.1, "motion": "sway"}
+    ],
+    "park_bench": [
+      {"shape": "table_counter", "color": "#78350f", "x": -1.4, "y": 0.0, "z": -1.9, "sx": 0.8, "sy": 0.65, "sz": 0.6, "motion": "static"}
+    ],
+    "street_lamp": [
+      {"shape": "cylinder", "color": "#1e293b", "x": 1.9, "y": 1.8, "z": -2.6, "sx": 0.2, "sy": 3.5, "sz": 0.2, "motion": "static"},
+      {"shape": "glow_halo", "color": "#fde047", "emissive": "#facc15", "emissiveIntensity": 1.2, "x": 1.65, "y": 3.4, "z": -2.5, "sx": 1.1, "sy": 1.1, "sz": 1.1, "motion": "pulse"}
+    ],
+    "house": [
+      {"shape": "box", "color": "#f59e0b", "x": -1.8, "y": 1.35, "z": -3.2, "sx": 2.2, "sy": 2.5, "sz": 1.8, "motion": "static"},
+      {"shape": "cone", "color": "#991b1b", "x": -1.8, "y": 3.1, "z": -3.2, "sx": 2.0, "sy": 1.2, "sz": 1.8, "motion": "static"}
+    ],
+    "hospital": [
+      {"shape": "box", "color": "#f8fafc", "label": "HOSPITAL", "x": 1.7, "y": 1.5, "z": -3.0, "sx": 2.3, "sy": 2.8, "sz": 1.6, "motion": "static"},
+      {"shape": "story_card", "color": "#ef4444", "label": "[warning] EMERGENCY", "x": 1.7, "y": 3.05, "z": -2.2, "sx": 0.9, "sy": 0.9, "sz": 0.9, "motion": "pulse"}
+    ],
+    "school": [
+      {"shape": "box", "color": "#d97706", "label": "SCHOOL", "x": -1.7, "y": 1.4, "z": -3.0, "sx": 2.4, "sy": 2.6, "sz": 1.6, "motion": "static"},
+      {"shape": "stopwatch_dial", "color": "#facc15", "label": "BELL", "x": -1.7, "y": 2.8, "z": -2.2, "sx": 0.75, "sy": 0.75, "sz": 0.75, "motion": "tick"}
+    ],
+    "bank_vault": [
+      {"shape": "box", "color": "#475569", "label": "BANK", "x": 1.6, "y": 1.4, "z": -2.4, "sx": 2.0, "sy": 2.6, "sz": 1.5, "motion": "static"},
+      {"shape": "ring", "color": "#facc15", "x": 1.6, "y": 1.45, "z": -1.6, "sx": 0.95, "sy": 0.95, "sz": 0.95, "motion": "spin"}
+    ],
+    "clock_tower": [
+      {"shape": "box", "color": "#78350f", "x": 1.8, "y": 1.8, "z": -3.2, "sx": 1.3, "sy": 3.6, "sz": 1.3, "motion": "static"},
+      {"shape": "stopwatch_dial", "color": "#fef3c7", "label": "12:00", "x": 1.8, "y": 3.0, "z": -2.4, "sx": 0.9, "sy": 0.9, "sz": 0.9, "motion": "tick"}
+    ],
+    "flag": [
+      {"shape": "cylinder", "color": "#475569", "x": 1.25, "y": 1.4, "z": -1.4, "sx": 0.14, "sy": 2.8, "sz": 0.14, "motion": "static"},
+      {"shape": "sign_board", "color": "#ef4444", "label": "ALERT", "x": 1.65, "y": 2.3, "z": -1.4, "sx": 0.7, "sy": 0.55, "sz": 0.5, "motion": "sway"}
+    ],
+    "umbrella": [
+      {"shape": "cone", "color": "#0f172a", "x": 1.2, "y": 2.1, "z": -1.3, "sx": 1.25, "sy": 0.55, "sz": 1.25, "motion": "sway"},
+      {"shape": "cylinder", "color": "#78350f", "x": 1.2, "y": 1.4, "z": -1.3, "sx": 0.1, "sy": 1.4, "sz": 0.1, "motion": "static"}
+    ],
+    "hammer": [
+      {"shape": "cylinder", "color": "#78350f", "x": 1.25, "y": 1.3, "z": -1.3, "sx": 0.14, "sy": 1.2, "sz": 0.14, "motion": "static"},
+      {"shape": "box", "color": "#64748b", "x": 1.25, "y": 1.95, "z": -1.3, "sx": 0.7, "sy": 0.36, "sz": 0.36, "motion": "bob"}
+    ],
+    "megaphone": [
+      {"shape": "cone", "color": "#ef4444", "rz": 1.57, "x": 1.25, "y": 1.8, "z": -1.3, "sx": 0.55, "sy": 0.95, "sz": 0.55, "motion": "pulse"}
+    ],
+    "compass": [
+      {"shape": "stopwatch_dial", "color": "#d97706", "label": "NORTH", "x": 1.25, "y": 1.8, "z": -1.3, "sx": 0.9, "sy": 0.9, "sz": 0.9, "motion": "spin"}
+    ]
+  }
+}

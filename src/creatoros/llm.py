@@ -2027,6 +2027,14 @@ def _sanitize_storyboard_payload(
         if mid:
             used_media.add(mid)
         beat["media_asset_id"] = mid
+        from creatoros.story_cards import enrich_beat_dict_with_visual_cards
+
+        enrich_beat_dict_with_visual_cards(
+            beat,
+            topic=str(payload.get("topic") or ""),
+            story_mode=str(payload.get("style_profile") or "auto"),
+            beat_index=i,
+        )
 
     # Auto-split overly long (>= 15 words) creative cartoon beats into fast ~2.5s visual cuts
     if is_creative and visual_style == "cartoon":
@@ -2195,7 +2203,8 @@ def generate_grounded_script(
             "- Match `arch_theme` (`luxury_gold|gritty_slum|lush_greenhouse|industrial_engine|spooky_haunted|cyber_tech|royal_palace|default`) to the mood.\n"
             "- WHENEVER a beat contrasts two worlds or sides ('starving in the tail vs luxury in the front', 'before vs after'), set `split_view`: `{\"left_setting\":\"train_car\",\"left_theme\":\"gritty_slum\",\"left_label\":\"THE TAIL\",\"right_setting\":\"train_car\",\"right_theme\":\"luxury_gold\",\"right_label\":\"LUXURY\"}` with 2 contrasting characters!\n"
             "- NEVER use boring abstract text cards — use `shot_type: 'character_scene'` showing LIVE physical interaction + custom props, OR use `cutaway_document` / `cutaway_tag` ONLY when reading a handwritten note/recipe!\n"
-            "- Populate BOTH `story_objects` (e.g. `television`, `doorbell_camera`, `lottery_ticket`, `projector`, `delivery_bag`, `smartphone`, `fountain`, `desk`, `sofa`, `stage`, `newspaper`, `vault_door`) AND rich labeled `custom_props` (`shape`: box|cylinder|sphere|cone|torus|arch|screen|plant|tree|vehicle|sign_board|shelf_rack|liquid_pour|paint_roller_wall|stopwatch_dial|swatch_card|floor_crack|bucket_bowl|table_counter|cell_bars|sun_disc|light_beam|glow_halo|nebula_cloud|foliage_cluster|water_ripples|planet_ringed, `label`: crisp readable label like 'P-618' or 'PAINT SHOP', `color` hex, `x/y/z`, `sx/sy/sz`, `motion`: static|spin|bob|pour|drip|glide|sway|pulse|paint_stroke|tick|grow|travel_x|orbit|flicker_fade|trail) so the exact props and atmospheric beauty described in that beat appear and animate on screen!\n"
+            "- Populate BOTH `story_objects` (e.g. `television`, `doorbell_camera`, `lottery_ticket`, `projector`, `delivery_bag`, `smartphone`, `fountain`, `desk`, `sofa`, `newspaper`, `vault_door`, `car`, `server_rack`) AND rich labeled `custom_props` (`shape`: box|cylinder|sphere|cone|torus|arch|screen|plant|tree|vehicle|sign_board|story_card|shelf_rack|liquid_pour|paint_roller_wall|stopwatch_dial|swatch_card|floor_crack|bucket_bowl|table_counter|cell_bars|sun_disc|light_beam|glow_halo|nebula_cloud|foliage_cluster|water_ripples|planet_ringed, `label`: crisp readable label like '[money] $100 BILLS', '[bird] 20K EMUS', 'P-618', or 'PAINT SHOP', `color` hex, `x/y/z`, `sx/sy/sz`, `motion`: static|spin|bob|pour|drip|glide|sway|pulse|paint_stroke|tick|grow|travel_x|orbit|flicker_fade|trail) so every beat shows story-grounded visuals instead of empty rooms or placeholders!\n"
+            "- NEVER leave held `document`, `blueprint`, `book`, `newspaper`, or `clipboard` props unlabelled: whenever a beat sets `prop` to one of those, ALWAYS populate `prop_text` with a crisp 1-3 word title grounded in the scene (e.g. 'CLASSIFIED', 'RETREAT ORDER', 'CASE #1932', 'BLUEPRINT')!\n"
             "- Match `prop` (`none|paint_roller|stopwatch|swatch_card|paint_can|spear|shield|sword|candle|crown|camera|laptop|phone|flashlight|key|book|knife|plate|box|bottle|flower|coffee|microphone|money_bag|cash_stack|blueprint|document|trophy|wrench|magnifying_glass|megaphone|briefcase`) whenever a character holds something!\n"
             "- Give characters distinct silhouettes & costumes (`body_build`: slim|average|heavy|muscular, `hat`: none|cap|top_hat|bowler|beret|hard_hat|captain|detective|crown, `shirt_style`: hoodie|casual|suit|vest|lab_coat|overalls|uniform|tank_top|apron, `hair_style`: short|spiky|parted|curly|bun|hoodie|bald, `skin_tone`: warm|tan|fair|deep). Optionally for alternate/fantasy worlds set `scale` (0.2-2.2, default 1.0), `power_aura` (''|fire|electric|psychic|shadow|ice|gold|shield), `float_y` (0.0-2.5), and `badge_text` (overhead tag <=16 chars).\n"
             "- Use expressive choreographed `action` (`paint_wall|pour|hold_card|drag|land_heavy|talk|walk|run|dance|raise_weapon|thrust|block|sweat|lean_in|peek|drop|nod|shiver|sneak|film|water_plant|type|recoil|whisper|shush|point|celebrate|panic|facepalm|stamp`) & `camera` (`top_down|prop_zoom|establishing_crane|crane_pullback|desk_closeup|impact_shake|over_shoulder|two_shot|close_up|dramatic_zoom|reaction_cut|dutch_tilt|orbit_pan|tracking_shot|handheld_shake|low_angle|wide_shot`)!\n"

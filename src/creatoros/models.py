@@ -103,7 +103,7 @@ class PropPrimitive(BaseModel):
     shape: Literal[
         "box", "cylinder", "sphere", "cone", "torus", "arch", "screen", "plant", "tree", "vehicle",
         "sign_board", "shelf_rack", "liquid_pour", "paint_roller_wall", "stopwatch_dial",
-        "swatch_card", "floor_crack", "bucket_bowl", "table_counter", "cell_bars", "ring", "star_cluster",
+        "swatch_card", "story_card", "floor_crack", "bucket_bowl", "table_counter", "cell_bars", "ring", "star_cluster",
         "sun_disc", "light_beam", "glow_halo", "nebula_cloud", "foliage_cluster", "water_ripples", "planet_ringed",
     ] = "box"
     color: str = "#64748b"

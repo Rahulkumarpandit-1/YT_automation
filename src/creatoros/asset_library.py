@@ -17,7 +17,29 @@ BUILTIN_STORY_OBJECTS = {
     "army_truck", "television", "doorbell_camera", "lottery_ticket", "projector",
     "delivery_bag", "smartphone", "fountain", "stage", "desk", "sofa", "newspaper",
     "vault_door", "phone", "laptop",
+    "document", "book", "blueprint", "briefcase", "letter", "clipboard", "contract",
+    "server", "database", "firewall", "clock", "timer",
 }
+
+_GEO_CATALOG_PATH = Path(__file__).resolve().parents[2] / "assets" / "geo" / "catalog.json"
+
+
+def load_bundled_geo_catalog() -> dict[str, list[dict[str, Any]]]:
+    """Load offline self-authored CC0 prop blueprints from assets/geo/catalog.json."""
+    if not _GEO_CATALOG_PATH.exists():
+        return {}
+    try:
+        raw = json.loads(_GEO_CATALOG_PATH.read_text(encoding="utf-8"))
+        assets = raw.get("assets") if isinstance(raw, dict) else {}
+        if isinstance(assets, dict):
+            return {
+                _canon_key(str(k)): [sanitize_prop_part(p) for p in v[:14] if isinstance(p, dict)]
+                for k, v in assets.items()
+                if isinstance(v, list) and v
+            }
+    except Exception:
+        pass
+    return {}
 
 _LIB_LOCK = threading.Lock()
 
@@ -38,7 +60,7 @@ def sanitize_prop_part(part: dict[str, Any]) -> dict[str, Any]:
     valid_shapes = {
         "box", "cylinder", "sphere", "cone", "torus", "arch", "screen", "plant", "tree",
         "vehicle", "sign_board", "shelf_rack", "liquid_pour", "paint_roller_wall",
-        "stopwatch_dial", "swatch_card", "floor_crack", "bucket_bowl", "table_counter",
+        "stopwatch_dial", "swatch_card", "story_card", "floor_crack", "bucket_bowl", "table_counter",
         "cell_bars", "ring", "star_cluster",
         "sun_disc", "light_beam", "glow_halo", "nebula_cloud", "foliage_cluster",
         "water_ripples", "planet_ringed",
@@ -228,6 +250,7 @@ def resolve_and_cache_missing_assets(
 ) -> dict[str, int]:
     """Ensure any unknown `story_objects` in payload are synthesized once, saved to library, and injected as `custom_props`."""
     store = AssetLibraryStore(settings.cache_dir)
+    bundled_geo = load_bundled_geo_catalog()
     missing: list[str] = []
     seen_missing: set[str] = set()
     resolved_cache: dict[str, list[dict[str, Any]]] = {}
@@ -239,6 +262,9 @@ def resolve_and_cache_missing_assets(
         for obj in b.get("story_objects") or []:
             k = _canon_key(str(obj))
             if not k or k in BUILTIN_STORY_OBJECTS or k in resolved_cache:
+                continue
+            if k in bundled_geo:
+                resolved_cache[k] = [dict(p) for p in bundled_geo[k]]
                 continue
             cached = store.get_object(k)
             if cached:

@@ -315,6 +315,169 @@ function makePropLabelTex(labelText, bgHex, fgHex) {
   });
 }
 
+function makeHeldPropDocTex(propKind, propLabel) {
+  const pk = String(propKind || 'document').toLowerCase();
+  const title = String(propLabel || (pk === 'blueprint' ? 'BLUEPRINT' : (pk === 'book' ? 'CASE FILE' : (pk === 'newspaper' ? 'DAILY NEWS' : 'OFFICIAL BRIEF')))).trim().slice(0, 22).toUpperCase();
+  return makeCanvasTex(`hdoc_${pk}_${title}`, 384, 512, (g, w, h) => {
+    if (pk === 'blueprint') {
+      g.fillStyle = '#1e3a8a'; g.fillRect(0, 0, w, h);
+      g.strokeStyle = 'rgba(186, 230, 253, 0.35)'; g.lineWidth = 2;
+      for (let i = 0; i < w; i += 32) {
+        g.beginPath(); g.moveTo(i, 0); g.lineTo(i, h); g.stroke();
+        g.beginPath(); g.moveTo(0, i); g.lineTo(w, i); g.stroke();
+      }
+      g.strokeStyle = '#f8fafc'; g.lineWidth = 6; g.strokeRect(18, 18, w - 36, h - 36);
+      g.beginPath(); g.arc(w / 2, h / 2 + 25, 78, 0, Math.PI * 2); g.stroke();
+      g.beginPath(); g.moveTo(72, h / 2 + 25); g.lineTo(w - 72, h / 2 + 25); g.stroke();
+      g.fillStyle = '#fde047'; g.font = '900 34px "Montserrat", "Nirmala UI", "Arial Black", sans-serif';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(title, w / 2, 74, w - 56);
+    } else if (pk === 'book') {
+      g.fillStyle = '#7c2d12'; g.fillRect(0, 0, w, h);
+      g.fillStyle = '#451a03'; g.fillRect(0, 0, 44, h);
+      g.strokeStyle = '#facc15'; g.lineWidth = 10; g.strokeRect(58, 28, w - 82, h - 56);
+      g.fillStyle = '#fef3c7'; g.font = '900 38px "Montserrat", "Nirmala UI", "Arial Black", sans-serif';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(title, (w + 36) / 2, h * 0.42, w - 110);
+      g.fillStyle = '#facc15'; g.fillRect(96, h * 0.64, w - 150, 10);
+    } else if (pk === 'newspaper') {
+      g.fillStyle = '#e2e8f0'; g.fillRect(0, 0, w, h);
+      g.fillStyle = '#0f172a'; g.fillRect(18, 22, w - 36, 68);
+      g.fillStyle = '#ffffff'; g.font = '900 32px "Montserrat", "Arial Black", sans-serif';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(title, w / 2, 56, w - 52);
+      g.fillStyle = '#64748b'; g.fillRect(24, 114, 155, 130);
+      g.fillStyle = '#334155';
+      for (let ly = 114; ly < h - 40; ly += 26) {
+        const lx = ly < 252 ? 194 : 24;
+        g.fillRect(lx, ly, w - lx - 24, 10);
+      }
+    } else if (pk === 'tablet') {
+      g.fillStyle = '#0f172a'; g.fillRect(0, 0, w, h);
+      g.fillStyle = '#0284c7'; g.fillRect(22, 28, w - 44, 62);
+      g.fillStyle = '#ffffff'; g.font = '900 30px "Montserrat", "Nirmala UI", sans-serif';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(title, w / 2, 59, w - 60);
+      const bars = [['#4ade80', 140], ['#38bdf8', 220], ['#facc15', 180], ['#f43f5e', 250]];
+      bars.forEach(([bc, bh], bi) => {
+        g.fillStyle = bc; g.fillRect(46 + bi * 76, 430 - bh, 52, bh);
+      });
+    } else {
+      // Cream paper document / clipboard / letter / brief with rules & tilted red seal
+      g.fillStyle = '#fffbeb'; g.fillRect(0, 0, w, h);
+      g.strokeStyle = '#334155'; g.lineWidth = 10; g.strokeRect(14, 14, w - 28, h - 28);
+      g.fillStyle = '#1e293b'; g.fillRect(28, 32, w - 56, 66);
+      g.fillStyle = '#fde047'; g.font = '900 32px "Montserrat", "Nirmala UI", "Arial Black", sans-serif';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(title, w / 2, 65, w - 72);
+      g.fillStyle = '#64748b';
+      for (let ly = 128; ly < 395; ly += 32) {
+        g.fillRect(36, ly, ly % 64 === 0 ? w - 96 : w - 72, 10);
+      }
+      g.save();
+      g.translate(w * 0.62, 345); g.rotate(-0.22);
+      g.strokeStyle = '#dc2626'; g.lineWidth = 8; g.strokeRect(-92, -32, 184, 64);
+      g.fillStyle = '#dc2626'; g.font = '900 24px "Arial Black", sans-serif';
+      g.fillText('VERIFIED', 0, 2);
+      g.restore();
+    }
+  });
+}
+
+function makeStoryCardTex(labelSpec, accentHex) {
+  let raw = String(labelSpec || 'STORY CLUE').trim();
+  let icon = '';
+  const m = raw.match(/^\[([a-z0-9_]+)\]\s*(.*)$/i);
+  if (m) {
+    icon = m[1].toLowerCase();
+    raw = m[2].trim();
+  }
+  const low = raw.toLowerCase();
+  if (!icon) {
+    if (/money|cash|\$|₹|wealth|rich|bank|loan/.test(low)) icon = 'money';
+    else if (/emu|bird|flock/.test(low)) icon = 'bird';
+    else if (/cm|inch|tiny|shrink|giant|scale/.test(low)) icon = 'scale';
+    else if (/code|bug|app|server|internet/.test(low)) icon = 'code';
+    else if (/train|rail/.test(low)) icon = 'train';
+    else if (/clock|am|pm|time|late/.test(low)) icon = 'clock';
+    else if (/plant|tree|leaf/.test(low)) icon = 'plant';
+    else if (/warn|alert|danger|retreat|fear/.test(low)) icon = 'warning';
+    else if (/\d|%/.test(low)) icon = 'chart';
+    else icon = 'clue';
+  }
+  const title = (raw || icon.toUpperCase()).slice(0, 20).toUpperCase();
+  const acc = accentHex || '#2563eb';
+  return makeCanvasTex(`scard_${icon}_${title}_${acc}`, 512, 360, (g, w, h) => {
+    g.fillStyle = '#f8fafc';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = acc;
+    g.fillRect(0, 0, w, 72);
+    g.strokeStyle = INK;
+    g.lineWidth = 14;
+    g.strokeRect(7, 7, w - 14, h - 14);
+    g.fillStyle = '#ffffff';
+    g.font = '900 32px "Montserrat", "Nirmala UI", "Arial Black", sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(icon.toUpperCase(), w / 2, 38);
+
+    // Draw bold crisp vector pictogram centered at (w/2, 168)
+    g.save();
+    g.translate(w / 2, 166);
+    g.strokeStyle = INK; g.fillStyle = acc; g.lineWidth = 7;
+    if (icon === 'money') {
+      g.fillStyle = '#4ade80'; g.fillRect(-74, -38, 148, 76); g.strokeRect(-74, -38, 148, 76);
+      g.fillStyle = '#14532d'; g.font = '900 54px "Arial Black", sans-serif'; g.fillText('$', 0, 3);
+    } else if (icon === 'warning') {
+      g.fillStyle = '#ef4444';
+      g.beginPath(); g.moveTo(0, -56); g.lineTo(64, 52); g.lineTo(-64, 52); g.closePath(); g.fill(); g.stroke();
+      g.fillStyle = '#ffffff'; g.font = '900 58px "Arial Black", sans-serif'; g.fillText('!', 0, 18);
+    } else if (icon === 'clock') {
+      g.fillStyle = '#fef08a';
+      g.beginPath(); g.arc(0, 0, 56, 0, Math.PI * 2); g.fill(); g.stroke();
+      g.beginPath(); g.moveTo(0, 0); g.lineTo(0, -34); g.moveTo(0, 0); g.lineTo(28, 14); g.stroke();
+    } else if (icon === 'code') {
+      g.fillStyle = '#0f172a'; g.fillRect(-78, -46, 156, 92); g.strokeRect(-78, -46, 156, 92);
+      g.fillStyle = '#22d3ee'; g.font = '900 44px monospace'; g.fillText('</>', 0, 3);
+    } else if (icon === 'chart') {
+      [['#38bdf8', -54, 40], ['#2563eb', -12, 72], ['#22c55e', 30, 102]].forEach(([bc, bx, bh]) => {
+        g.fillStyle = bc; g.fillRect(bx, 52 - bh, 30, bh); g.strokeRect(bx, 52 - bh, 30, bh);
+      });
+    } else if (icon === 'scale') {
+      g.fillStyle = '#facc15'; g.fillRect(-84, -24, 168, 48); g.strokeRect(-84, -24, 168, 48);
+      for (let tx = -60; tx <= 60; tx += 24) {
+        g.beginPath(); g.moveTo(tx, -24); g.lineTo(tx, -2); g.stroke();
+      }
+    } else if (icon === 'bird') {
+      g.fillStyle = '#d97706';
+      g.beginPath(); g.ellipse(0, 10, 48, 30, -0.2, 0, Math.PI * 2); g.fill(); g.stroke();
+      g.beginPath(); g.arc(46, -30, 20, 0, Math.PI * 2); g.fill(); g.stroke();
+      g.fillStyle = '#facc15';
+      g.beginPath(); g.moveTo(64, -34); g.lineTo(90, -26); g.lineTo(64, -18); g.closePath(); g.fill(); g.stroke();
+    } else if (icon === 'plant') {
+      g.fillStyle = '#16a34a';
+      g.beginPath(); g.ellipse(-28, -8, 34, 18, -0.5, 0, Math.PI * 2); g.fill(); g.stroke();
+      g.beginPath(); g.ellipse(28, -14, 34, 18, 0.5, 0, Math.PI * 2); g.fill(); g.stroke();
+      g.beginPath(); g.moveTo(0, 52); g.lineTo(0, -18); g.stroke();
+    } else if (icon === 'train') {
+      g.fillStyle = '#0284c7'; g.fillRect(-76, -34, 152, 68); g.strokeRect(-76, -34, 152, 68);
+      g.fillStyle = '#fef08a'; g.fillRect(-52, -16, 40, 26); g.fillRect(12, -16, 40, 26);
+    } else {
+      g.fillStyle = '#bae6fd';
+      g.beginPath(); g.arc(-12, -10, 36, 0, Math.PI * 2); g.fill(); g.stroke();
+      g.beginPath(); g.moveTo(16, 16); g.lineTo(48, 48); g.stroke();
+    }
+    g.restore();
+
+    // Bottom punchy label pill
+    g.fillStyle = '#0f172a';
+    g.fillRect(22, h - 94, w - 44, 68);
+    g.fillStyle = '#fef08a';
+    g.font = '900 38px "Montserrat", "Nirmala UI", "Arial Black", sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(title, w / 2, h - 60, w - 72);
+  });
+}
+
 function getWoodTex() {
   return makeCanvasTex('wood', 512, 512, (g, w, h) => {
     g.fillStyle = '#78350f'; g.fillRect(0, 0, w, h);
@@ -800,8 +963,9 @@ function makeFaceTexture(mood, mouthOpen, blink, accessory, lookDir, skinTone, m
   return tex;
 }
 
-function makePropMesh(propName) {
+function makePropMesh(propName, propLabel) {
   const g = new THREE.Group();
+  const lbl = String(propLabel || '').trim();
   if (propName === 'money_bag') {
     const bag = makeMesh(new THREE.SphereGeometry(0.32, 18, 16), toonMat(0xf59e0b), 1.08);
     bag.scale.set(1, 1.15, 0.9); g.add(bag);
@@ -818,13 +982,37 @@ function makePropMesh(propName) {
     }
     const band = makeMesh(new THREE.BoxGeometry(0.15, 0.25, 0.34), toonMat(0xfef08a), 1.05);
     g.add(band);
-  } else if (propName === 'document' || propName === 'blueprint') {
-    const col = propName === 'blueprint' ? 0x2563eb : 0xfef3c7;
-    const sheet = makeMesh(new THREE.BoxGeometry(0.48, 0.62, 0.04), toonMat(col), 1.06);
+  } else if (propName === 'document' || propName === 'blueprint' || propName === 'letter' || propName === 'contract' || propName === 'passport' || propName === 'ticket') {
+    const tex = makeHeldPropDocTex(propName, lbl || (propName === 'blueprint' ? 'BLUEPRINT' : 'OFFICIAL BRIEF'));
+    const sheet = makeMesh(new THREE.BoxGeometry(0.48, 0.62, 0.045), toonMat(0xffffff, { map: tex }), 1.06);
     g.add(sheet);
+  } else if (propName === 'clipboard') {
+    const board = makeMesh(new THREE.BoxGeometry(0.48, 0.64, 0.04), toonMat(0x78350f), 1.06);
+    g.add(board);
+    const tex = makeHeldPropDocTex('document', lbl || 'CHECKLIST');
+    const paper = makeMesh(new THREE.BoxGeometry(0.42, 0.54, 0.05), toonMat(0xffffff, { map: tex }), 1.02);
+    paper.position.set(0, -0.02, 0.01); g.add(paper);
+    const clip = makeMesh(new THREE.BoxGeometry(0.20, 0.08, 0.07), toonMat(0x94a3b8), 1.05);
+    clip.position.set(0, 0.29, 0.02); g.add(clip);
+  } else if (propName === 'newspaper') {
+    const tex = makeHeldPropDocTex('newspaper', lbl || 'DAILY CHRONICLE');
+    const sheet = makeMesh(new THREE.BoxGeometry(0.56, 0.66, 0.045), toonMat(0xffffff, { map: tex }), 1.06);
+    g.add(sheet);
+  } else if (propName === 'tablet') {
+    const frame = makeMesh(new THREE.BoxGeometry(0.48, 0.64, 0.05), toonMat(0x1e293b), 1.06);
+    g.add(frame);
+    const scrTex = makeHeldPropDocTex('tablet', lbl || 'LIVE FEED');
+    const scr = new THREE.Mesh(new THREE.BoxGeometry(0.41, 0.56, 0.056), toonMat(0xffffff, { map: scrTex, emissive: 0x0ea5e9, emissiveIntensity: 0.25 }));
+    g.add(scr);
   } else if (propName === 'briefcase') {
     const caseBox = makeMesh(new THREE.BoxGeometry(0.58, 0.42, 0.18), toonMat(0x78350f), 1.06);
     g.add(caseBox);
+    const latch = makeMesh(new THREE.BoxGeometry(0.44, 0.08, 0.20), toonMat(0xfacc15), 1.03);
+    latch.position.y = 0.09; g.add(latch);
+    if (lbl) {
+      const tag = makeMesh(new THREE.BoxGeometry(0.28, 0.14, 0.20), toonMat(0xffffff, { map: makePropLabelTex(lbl, '#fef3c7', '#78350f') }), 1.02);
+      tag.position.y = -0.05; g.add(tag);
+    }
   } else if (propName === 'megaphone') {
     const cone = makeMesh(new THREE.ConeGeometry(0.28, 0.6, 16), toonMat(0xef4444), 1.08);
     cone.rotation.z = -Math.PI / 2;
@@ -899,9 +1087,10 @@ function makePropMesh(propName) {
     const shaft = makeMesh(new THREE.BoxGeometry(0.05, 0.32, 0.03), toonMat(0xfacc15), 1.06);
     shaft.position.y = -0.06; g.add(shaft);
   } else if (propName === 'book') {
-    const cov = makeMesh(new THREE.BoxGeometry(0.42, 0.52, 0.12), toonMat(0x7c2d12), 1.06);
+    const bookTex = makeHeldPropDocTex('book', lbl || 'CASE FILE');
+    const cov = makeMesh(new THREE.BoxGeometry(0.44, 0.54, 0.12), toonMat(0xffffff, { map: bookTex }), 1.06);
     g.add(cov);
-    const pages = makeMesh(new THREE.BoxGeometry(0.38, 0.48, 0.09), toonMat(0xf8fafc), 1.02);
+    const pages = makeMesh(new THREE.BoxGeometry(0.38, 0.48, 0.09), toonMat(0xfef3c7), 1.02);
     pages.position.x = 0.02; g.add(pages);
   } else if (propName === 'knife' || propName === 'dagger') {
     const hilt = makeMesh(new THREE.CylinderGeometry(0.04, 0.04, 0.20, 8), toonMat(0x78350f), 1.07);
@@ -1051,10 +1240,11 @@ function makePropMesh(propName) {
     const knob = makeMesh(new THREE.CylinderGeometry(0.045, 0.045, 0.09, 10), toonMat(0x475569), 1.05);
     knob.position.y = 0.27; g.add(knob);
   } else if (propName === 'swatch_card') {
-    const card = makeMesh(new THREE.BoxGeometry(0.46, 0.54, 0.05), toonMat(0xf8fafc), 1.06);
+    const cardTex = makeHeldPropDocTex('document', lbl || 'COLOR SWATCH');
+    const card = makeMesh(new THREE.BoxGeometry(0.46, 0.54, 0.05), toonMat(0xffffff, { map: cardTex }), 1.06);
     g.add(card);
-    const swatch = makeMesh(new THREE.BoxGeometry(0.36, 0.32, 0.06), toonMat(0xf472b6), 1.03);
-    swatch.position.y = 0.06; g.add(swatch);
+    const swatch = makeMesh(new THREE.BoxGeometry(0.36, 0.24, 0.06), toonMat(0xf472b6), 1.03);
+    swatch.position.y = -0.06; g.add(swatch);
   } else if (propName === 'paint_can') {
     const can = makeMesh(new THREE.CylinderGeometry(0.18, 0.18, 0.34, 14), toonMat(0xe2e8f0), 1.06);
     g.add(can);
@@ -1119,7 +1309,7 @@ function shadeHex(hexInt, factor) {
   return (r << 16) | (g << 8) | b;
 }
 
-function makeJointedArm(upperRotZ, upperRotX, foreRotZ, foreRotX, propName, sleeveCol, skinCol, isRightSide, radiusScale) {
+function makeJointedArm(upperRotZ, upperRotX, foreRotZ, foreRotX, propName, sleeveCol, skinCol, isRightSide, radiusScale, propLabel) {
   const rs = radiusScale || 1.0;
   const shoulder = new THREE.Group();
   shoulder.rotation.z = upperRotZ;
@@ -1161,7 +1351,7 @@ function makeJointedArm(upperRotZ, upperRotX, foreRotZ, foreRotX, propName, slee
   }
 
   if (propName && propName !== 'none') {
-    const pMesh = makePropMesh(propName);
+    const pMesh = makePropMesh(propName, propLabel || '');
     pMesh.position.set(0, -0.37, 0.18);
     elbow.add(pMesh);
   }
@@ -1602,7 +1792,7 @@ function solveArmTargets(action, opts, gt, isWalking, stepRate, isRight) {
 
   const curR = solveArmTargets(action, poseOptsL, gt, isWalking, stepRate, true);
   const prvR = opts.prevAction ? solveArmTargets(opts.prevAction, poseOptsL, gt, isWalking, stepRate, true) : curR;
-  const rArm = makeJointedArm(lerpA(prvR.upZ, curR.upZ) * anticSign * anticScale, lerpA(prvR.upX, curR.upX), lerpA(prvR.elbZ, curR.elbZ), lerpA(prvR.elbX, curR.elbX), heldProp, sleeveTint, litSkinHex, true, armRadiusScale);
+  const rArm = makeJointedArm(lerpA(prvR.upZ, curR.upZ) * anticSign * anticScale, lerpA(prvR.upX, curR.upX), lerpA(prvR.elbZ, curR.elbZ), lerpA(prvR.elbX, curR.elbX), heldProp, sleeveTint, litSkinHex, true, armRadiusScale, opts.propText || '');
   rArm.position.set(armAnchorX, isPillStick ? 0.88 : 0.96, 0.02);
   upperPivot.add(rArm);
 
@@ -2763,9 +2953,11 @@ function makeCutawayRig(shotType, propText, headline, subtext, localSec) {
 }
 
 // ---------- 16 Story-Specific Animated 3D Setpieces (Visuals Match Every Story!) ----------
-function buildStoryObject(objName, globalSec, localSec) {
+function buildStoryObject(objName, globalSec, localSec, beatMeta) {
   const g = new THREE.Group();
   const o = (objName || '').toLowerCase();
+  const bm = beatMeta || {};
+  const bLabel = String(bm.propText || '').trim();
 
   if (o.includes('plant') || o.includes('leaf') || o.includes('leaves') || o.includes('tentacle') || o.includes('vine')) {
     const isCreepy = o.includes('moving') || o.includes('tentacle');
@@ -3221,17 +3413,35 @@ function buildStoryObject(objName, globalSec, localSec) {
       const wh = makeMesh(new THREE.CylinderGeometry(0.32, 0.32, 0.24, 14), toonMat(0x18181b), 1.04);
       wh.rotation.x = Math.PI / 2; wh.position.set(wx, 0.32, wz); g.add(wh);
     });
-  } else if (o) {
-    // Stylized holographic pedestal showcase ensures NO unknown story_object ever disappears!
-    const ped = makeMesh(new THREE.CylinderGeometry(0.45, 0.58, 0.9, 12), toonMat(0x334155), 1.03);
-    ped.position.y = 0.45; g.add(ped);
-    const icon = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.38),
-      toonMat(0x38bdf8, { emissive: 0x0ea5e9, emissiveIntensity: 0.72 })
-    );
-    icon.position.y = 1.38 + Math.sin(globalSec * 2.8) * 0.12;
-    icon.rotation.y = globalSec * 1.4;
-    g.add(icon);
+  } else if (o.includes('document') || o.includes('contract') || o.includes('letter') || o.includes('record') || o.includes('clipboard') || o.includes('newspaper') || o.includes('blueprint') || o === 'book' || o.includes('diary')) {
+    const stand = makeMesh(new THREE.BoxGeometry(1.15, 0.78, 0.65), toonMat(0x475569), 1.03);
+    stand.position.y = 0.39; g.add(stand);
+    const kind = o.includes('blueprint') ? 'blueprint' : (o.includes('newspaper') ? 'newspaper' : (o.includes('book') || o.includes('diary') ? 'book' : 'document'));
+    const dTex = makeHeldPropDocTex(kind, bLabel || o.replace(/_/g, ' '));
+    const board = makeMesh(new THREE.BoxGeometry(1.05, 1.32, 0.08), toonMat(0xffffff, { map: dTex }), 1.04);
+    board.position.y = 1.48; board.rotation.x = -0.10;
+    g.add(board);
+  } else if (o.includes('server') || o.includes('database') || o.includes('firewall') || o === 'briefcase') {
+    if (o === 'briefcase') {
+      const bc = makeMesh(new THREE.BoxGeometry(1.15, 0.78, 0.36), toonMat(0x78350f), 1.04);
+      bc.position.y = 0.52; g.add(bc);
+      const clasp = makeMesh(new THREE.BoxGeometry(0.9, 0.14, 0.40), toonMat(0xfacc15), 1.03);
+      clasp.position.y = 0.72; g.add(clasp);
+    } else {
+      const rack = makeMesh(new THREE.BoxGeometry(1.25, 2.25, 0.88), toonMat(0x0f172a), 1.04);
+      rack.position.y = 1.12; g.add(rack);
+      const sTex = makeHeldPropDocTex('tablet', bLabel || o.toUpperCase());
+      const pnl = makeMesh(new THREE.BoxGeometry(1.02, 1.35, 0.08), toonMat(0xffffff, { map: sTex, emissive: 0x0ea5e9, emissiveIntensity: 0.35 }), 1.02);
+      pnl.position.set(0, 1.35, 0.45); g.add(pnl);
+    }
+  } else if (o && !(bm.customCount > 0)) {
+    // Clean Story Entity Card Standee when no native mesh or custom_props covers this object
+    const plinth = makeMesh(new THREE.BoxGeometry(1.15, 0.42, 0.65), toonMat(0x1e293b), 1.03);
+    plinth.position.y = 0.21; g.add(plinth);
+    const eTex = makeStoryCardTex(bLabel || o.replace(/_/g, ' '), '#2563eb');
+    const plaque = makeMesh(new THREE.BoxGeometry(1.48, 1.04, 0.10), toonMat(0xffffff, { map: eTex }), 1.04);
+    plaque.position.y = 1.05 + Math.sin(globalSec * 2.2) * 0.05;
+    g.add(plaque);
   }
   return g;
 }
@@ -3371,7 +3581,12 @@ function buildCustomProp(spec, globalSec) {
   const propMat = (cOverride, extra) => toonMat(cOverride != null ? cOverride : col, Object.assign({}, matOpts, extra || {}));
 
   let mesh;
-  if (shape === 'sign_board' || shape === 'swatch_card') {
+  if (shape === 'story_card') {
+    const scTex = makeStoryCardTex(spec.label || 'CLUE', colHex);
+    mesh = new THREE.Group();
+    const card = makeMesh(new THREE.BoxGeometry(1.48 * sx, 1.04 * sy, 0.10 * sz), toonMat(0xffffff, { map: scTex }), 1.04);
+    mesh.add(card);
+  } else if (shape === 'sign_board' || shape === 'swatch_card') {
     const bg = shape === 'swatch_card' ? '#f8fafc' : colHex;
     const lblTex = makePropLabelTex(spec.label || 'SIGN', bg, '#0f172a');
     mesh = new THREE.Group();
@@ -4107,9 +4322,14 @@ function inferStoryObjectsFromBeat(beat) {
   else if (staging === 'center_object') { coords = cast.length >= 2 ? [[-1.15, 0.1], [1.15, 0.1]] : [[-0.85, 0.25]]; objCoords = [[0.55, 0.15], [0, -0.8]]; }
 
   if (!forceWide) {
-    (Array.isArray(beat.custom_props) ? beat.custom_props : []).slice(0, 12).forEach((cp) => group.add(buildCustomProp(cp, globalSec)));
+    const customList = (Array.isArray(beat.custom_props) ? beat.custom_props : []).slice(0, 12);
+    customList.forEach((cp) => group.add(buildCustomProp(cp, globalSec)));
+    const beatObjMeta = {
+      propText: beat.prop_text || beat.headline || beat.stat_value || '',
+      customCount: customList.length,
+    };
     meshObjs.slice(0, 3).forEach((objName, oi) => {
-      const m = buildStoryObject(objName, globalSec, localSec);
+      const m = buildStoryObject(objName, globalSec, localSec, beatObjMeta);
       const pos = objCoords[oi % objCoords.length];
       m.position.set(pos[0], 0, pos[1]); group.add(m);
     });
@@ -4137,6 +4357,7 @@ function inferStoryObjectsFromBeat(beat) {
       cueAge: ast.cueAge,
       cueBlend: ast.cueBlend,
       prop: ast.prop,
+      propText: (beat.prop_text || beat.headline || beat.stat_value || '').slice(0, 24),
       propFx: ast.propFx,
       lookDir: spk ? (cast.length > 1 ? otherX * 0.35 : 0) : otherX,
       turnY: (act === 'walk' || act === 'run') ? 0.55 : (staging === 'spy_balcony' && idx === 0 ? -2.55 : (cast.length > 1 ? (coords[idx][0] < 0 ? 0.34 : -0.34) : 0)),

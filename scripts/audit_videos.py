@@ -103,11 +103,11 @@ def _count_blank_held_props(script: VideoScript | None) -> int:
         custom_labels = [
             str(cp.label or "").strip()
             for cp in (b.custom_props or [])
-            if str(cp.shape or "").lower() in {"document", "book", "blueprint", "swatch_card", "sign", "phone", "tablet"}
+            if str(cp.shape or "").lower() in {"document", "book", "blueprint", "swatch_card", "sign", "phone", "tablet", "story_card"}
         ]
-        # Note: makePropMesh renders held document/book/blueprint text from `prop_text` (or custom_prop label), NOT beat.headline
+        # makePropMesh renders textured cover/page artwork for document/book/blueprint when `prop_text` is provided
         has_text = bool((b.prop_text or "").strip() or any(custom_labels))
-        if "book" in printable or not has_text:
+        if not has_text:
             blank += 1
     return blank
 

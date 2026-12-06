@@ -233,6 +233,8 @@ class VideoFactoryPipeline:
                 job = self.store.update_status(job.job_id, JobStatus.SCRIPTED)
             else:
                 script = VideoScript.model_validate_json(script_path.read_text(encoding="utf-8"))
+                from creatoros.story_cards import enrich_script_with_visual_cards
+
                 if not getattr(script, "style_profile", "") or (requested_style_profile and requested_style_profile != script.style_profile):
                     resolved_profile = select_style_profile(
                         job.topic,
@@ -241,6 +243,7 @@ class VideoFactoryPipeline:
                         style_override=requested_style_profile,
                     )
                     apply_style_profile_to_script(script, resolved_profile, apply_visual_defaults=True)
+                    enrich_script_with_visual_cards(script, topic=job.topic, story_mode=resolved_profile.profile_id)
                     script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
                 else:
                     resolved_profile = select_style_profile(
@@ -249,6 +252,7 @@ class VideoFactoryPipeline:
                         has_custom_script=has_custom_script,
                         style_override=script.style_profile,
                     )
+                    enrich_script_with_visual_cards(script, topic=job.topic, story_mode=resolved_profile.profile_id)
 
             audience_path = work_dir / "audience_report.json"
             if not audience_path.exists():
