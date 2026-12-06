@@ -85,7 +85,10 @@ class SplitViewSpec(BaseModel):
 class WorldSpec(BaseModel):
     """Procedural 3D scene specification composed dynamically by the LLM for ANY story environment."""
 
-    room_type: Literal["enclosed_room", "hallway_catwalk", "shop_counter", "outdoor_street", "lab_stage"] = "enclosed_room"
+    room_type: Literal[
+        "enclosed_room", "hallway_catwalk", "shop_counter", "outdoor_street", "lab_stage",
+        "open_landscape", "open_plaza",
+    ] = "enclosed_room"
     wall_color: str = "#334155"
     wall_pattern: Literal["brick", "tile", "wood", "concrete", "plaster", "none"] = "brick"
     floor_color: str = "#475569"
@@ -95,6 +98,11 @@ class WorldSpec(BaseModel):
     ceiling_fixture: Literal["fluorescent", "chandelier", "spotlight", "none"] = "fluorescent"
     sign_text: str = ""
     inner_door_color: str = ""
+    ground_detail: Literal["none", "road_path", "river_stream", "runway_strip", "fence_border"] = "none"
+    scatter_type: Literal["none", "trees", "rocks", "pillars", "crates", "crystals", "lamps"] = "none"
+    landmark_type: Literal["none", "arch_gate", "tower", "bridge", "dome", "monument", "watchtower"] = "none"
+    hill_color: str = "#22c55e"
+    foliage_color: str = "#16a34a"
 
 
 class PropPrimitive(BaseModel):

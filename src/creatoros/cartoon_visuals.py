@@ -2981,7 +2981,12 @@ function buildProceduralWorld(ws, themeRaw, rqRaw) {
   const fCol = s.floor_color || '#475569';
   const fPat = s.floor_pattern || 'concrete';
   const rq = (rqRaw || 'balanced').toLowerCase();
-  const wKey = `proc|${rType}|${wCol}|${wPat}|${fCol}|${fPat}|${s.window_bars?1:0}|${s.light_shaft!==false?1:0}|${s.ceiling_fixture||'fluorescent'}|${s.sign_text||''}|${s.inner_door_color||''}|${themeRaw||''}|${rq}`;
+  const gDet = (s.ground_detail || 'none').toLowerCase();
+  const sType = (s.scatter_type || 'none').toLowerCase();
+  const lMark = (s.landmark_type || 'none').toLowerCase();
+  const hColHex = s.hill_color || '#22c55e';
+  const fColHex = s.foliage_color || '#16a34a';
+  const wKey = `proc|${rType}|${wCol}|${wPat}|${fCol}|${fPat}|${gDet}|${sType}|${lMark}|${hColHex}|${fColHex}|${s.window_bars?1:0}|${s.light_shaft!==false?1:0}|${s.ceiling_fixture||'fluorescent'}|${s.sign_text||''}|${s.inner_door_color||''}|${themeRaw||''}|${rq}`;
   if (worldCache[wKey]) return worldCache[wKey];
 
   const world = new THREE.Group();
@@ -2994,7 +2999,8 @@ function buildProceduralWorld(ws, themeRaw, rqRaw) {
   world.add(floor);
 
   const wallTex = getProceduralTex(wPat, wCol, 3, 2);
-  if (rType !== 'outdoor_street') {
+  const isOpenWorld = (rType === 'outdoor_street' || rType === 'open_landscape' || rType === 'open_plaza');
+  if (!isOpenWorld) {
     const backWall = makeMesh(new THREE.BoxGeometry(24, 10.5, 0.45), toonMat(0xffffff, { map: wallTex }), 1.01, false, true);
     backWall.position.set(0, 5.2, -6.2); world.add(backWall);
 
@@ -3015,6 +3021,75 @@ function buildProceduralWorld(ws, themeRaw, rqRaw) {
     });
     const ceil = makeMesh(new THREE.PlaneGeometry(24, 18), toonMat(0x1e293b), 0, false, false);
     ceil.rotation.x = Math.PI / 2; ceil.position.set(0, 9.8, -1); world.add(ceil);
+  } else if (rType === 'open_landscape' || rType === 'open_plaza') {
+    const hillInt = parseInt(hColHex.replace('#', ''), 16) || 0x22c55e;
+    const folInt = parseInt(fColHex.replace('#', ''), 16) || 0x16a34a;
+    const wallInt = parseInt(wCol.replace('#', ''), 16) || 0x475569;
+    addScenicHorizon(world, hillInt, folInt, rq);
+
+    if (gDet === 'road_path') {
+      const path = makeMesh(new THREE.PlaneGeometry(5.8, 54), toonMat(0xffffff, { map: getAsphaltTex() }), 0, false, true);
+      path.rotation.x = -Math.PI / 2; path.position.set(0, 0.02, -12); world.add(path);
+    } else if (gDet === 'river_stream') {
+      const river = makeMesh(new THREE.PlaneGeometry(6.2, 54), toonMat(0x0ea5e9, { emissive: 0x0284c7, emissiveIntensity: 0.25 }), 0, false, true);
+      river.rotation.x = -Math.PI / 2; river.position.set(0, 0.02, -12); world.add(river);
+    } else if (gDet === 'runway_strip') {
+      const rwy = makeMesh(new THREE.PlaneGeometry(9.0, 56), toonMat(0x475569), 0, false, true);
+      rwy.rotation.x = -Math.PI / 2; rwy.position.set(0, 0.02, -12); world.add(rwy);
+      const rDashes = [];
+      for (let di = 0; di < 9; di++) rDashes.push({ x: 0, y: 0.04, z: 2.0 - di * 4.5 });
+      addInstancedBatch(world, new THREE.BoxGeometry(0.32, 0.02, 2.2), toonMat(0xf8fafc), rDashes, false, true);
+    } else if (gDet === 'fence_border') {
+      const fPosts = [];
+      for (let fx = -10; fx <= 10; fx += 2.0) fPosts.push({ x: fx, y: 0.65, z: -5.5 });
+      addInstancedBatch(world, new THREE.CylinderGeometry(0.08, 0.09, 1.3, 8), toonMat(0x78350f), fPosts, true, false);
+      const rail = makeMesh(new THREE.BoxGeometry(22, 0.12, 0.10), toonMat(0x92400e), 1.02);
+      rail.position.set(0, 1.0, -5.5); world.add(rail);
+    }
+
+    const scList = [];
+    for (let si = 0; si < (rq === 'fast' ? 8 : 12); si++) {
+      const side = si % 2 === 0 ? -1 : 1;
+      scList.push({ x: side * (4.6 + (si % 3) * 1.9), y: 0, z: -3.5 - Math.floor(si / 2) * 3.8, s: 0.85 + (si % 3) * 0.2 });
+    }
+    if (sType === 'trees') {
+      addInstancedBatch(world, new THREE.CylinderGeometry(0.16, 0.22, 2.0, 10), toonMat(0x78350f), scList.map((e) => ({ x: e.x, y: 1.0 * e.s, z: e.z, sy: e.s })), true, false);
+      addInstancedBatch(world, new THREE.SphereGeometry(1.1, 18, 14), toonMat(folInt), scList.map((e) => ({ x: e.x, y: 2.4 * e.s, z: e.z, sx: e.s, sy: e.s, sz: e.s })), false, false);
+    } else if (sType === 'rocks') {
+      addInstancedBatch(world, new THREE.DodecahedronGeometry(0.85, 1), toonMat(wallInt), scList.map((e) => ({ x: e.x, y: 0.45 * e.s, z: e.z, sx: 1.2 * e.s, sy: 0.75 * e.s, sz: e.s })), true, true);
+    } else if (sType === 'pillars') {
+      addInstancedBatch(world, new THREE.CylinderGeometry(0.38, 0.44, 4.6, 12), toonMat(wallInt), scList.map((e) => ({ x: e.x, y: 2.3 * e.s, z: e.z, sy: e.s })), true, true);
+    } else if (sType === 'crates') {
+      addInstancedBatch(world, new THREE.BoxGeometry(1.1, 1.1, 1.1), toonMat(0xb45309), scList.map((e) => ({ x: e.x, y: 0.55 * e.s, z: e.z, sx: e.s, sy: e.s, sz: e.s })), true, true);
+    } else if (sType === 'crystals') {
+      addInstancedBatch(world, new THREE.OctahedronGeometry(0.75), toonMat(0x38bdf8, { emissive: 0x0ea5e9, emissiveIntensity: 0.85 }), scList.map((e) => ({ x: e.x, y: 0.9 * e.s, z: e.z, sx: 0.65 * e.s, sy: 1.5 * e.s, sz: 0.65 * e.s })), false, false);
+    } else if (sType === 'lamps') {
+      addInstancedBatch(world, new THREE.CylinderGeometry(0.08, 0.11, 4.2, 8), toonMat(0x334155), scList.map((e) => ({ x: e.x, y: 2.1, z: e.z })), true, false);
+      addInstancedBatch(world, new THREE.SphereGeometry(0.28, 12, 10), toonMat(0xfef08a, { emissive: 0xfde047, emissiveIntensity: 0.9 }), scList.map((e) => ({ x: e.x, y: 4.3, z: e.z })), false, false);
+    }
+
+    if (lMark === 'arch_gate') {
+      const arch = makeMesh(new THREE.TorusGeometry(4.0, 0.55, 12, 24, Math.PI), toonMat(wallInt), 1.03, true, true);
+      arch.position.set(0, 0.2, -13); world.add(arch);
+    } else if (lMark === 'tower' || lMark === 'watchtower') {
+      const tw = makeMesh(new THREE.CylinderGeometry(1.4, 1.8, 7.5, 14), toonMat(wallInt), 1.03, true, true);
+      tw.position.set(0, 3.75, -14); world.add(tw);
+      const cap = makeMesh(new THREE.ConeGeometry(2.1, 2.0, 14), toonMat(0x991b1b), 1.03);
+      cap.position.set(0, 8.5, -14); world.add(cap);
+    } else if (lMark === 'dome') {
+      const dm = makeMesh(new THREE.SphereGeometry(4.2, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.52), toonMat(wallInt), 1.03, true, true);
+      dm.position.set(0, 0, -14); world.add(dm);
+    } else if (lMark === 'bridge') {
+      const deck = makeMesh(new THREE.BoxGeometry(16, 0.55, 3.2), toonMat(wallInt), 1.03, true, true);
+      deck.position.set(0, 2.4, -12); world.add(deck);
+      [-5.5, 5.5].forEach((px) => {
+        const pil = makeMesh(new THREE.BoxGeometry(0.9, 5.4, 0.9), toonMat(wallInt), 1.03);
+        pil.position.set(px, 2.7, -12); world.add(pil);
+      });
+    } else if (lMark === 'monument') {
+      const ob = makeMesh(new THREE.ConeGeometry(1.3, 8.2, 4), toonMat(wallInt), 1.03, true, true);
+      ob.rotation.y = Math.PI / 4; ob.position.set(0, 4.1, -14); world.add(ob);
+    }
   } else {
     floor.material.map = getAsphaltTex();
     // Instanced yellow road center dashes + sidewalks + flanking buildings + trees + parked car + soft scenic horizon
@@ -3038,8 +3113,8 @@ function buildProceduralWorld(ws, themeRaw, rqRaw) {
     });
     addInstancedBatch(world, new THREE.CylinderGeometry(0.08, 0.11, 4.8, 8), toonMat(0x334155), pPoles, true, false);
     addInstancedBatch(world, new THREE.SphereGeometry(0.24, 10, 8), toonMat(0xfef08a, { emissive: 0xfacc15, emissiveIntensity: 0.85 }), pBulbs, false, false);
-    addInstancedBatch(world, new THREE.CylinderGeometry(0.14, 0.20, 2.0, 8), toonMat(0x78350f), pTrunks, true, false);
-    addInstancedBatch(world, new THREE.DodecahedronGeometry(0.95), toonMat(0x16a34a), pCrowns, false, false);
+    addInstancedBatch(world, new THREE.CylinderGeometry(0.14, 0.20, 2.0, 10), toonMat(0x78350f), pTrunks, true, false);
+    addInstancedBatch(world, new THREE.SphereGeometry(0.98, 18, 14), toonMat(0x16a34a), pCrowns, false, false);
     const pCar = buildVintageCar(0x3b82f6, false, 0);
     pCar.position.set(-3.8, 0, -9.5); pCar.rotation.y = 0.08; world.add(pCar);
     addScenicHorizon(world, 0x5c7c66, 0x355c47, rq);
@@ -3066,7 +3141,7 @@ function buildProceduralWorld(ws, themeRaw, rqRaw) {
   }
 
   // Indoor sunlit/barred window, light shaft, ceiling fixture & inner doorway ONLY for non-outdoor rooms
-  if (rType !== 'outdoor_street') {
+  if (!isOpenWorld) {
     if (s.window_bars || s.light_shaft !== false) {
       const wx = -2.2, wy = 4.6, wz = -5.92;
       const wGlow = new THREE.Mesh(

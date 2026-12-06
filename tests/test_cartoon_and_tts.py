@@ -1942,6 +1942,61 @@ def test_phase_p2_glb_preload_cel_outline_and_poly_pizza_cache(tmp_path: Path, r
     assert errors == []
 
 
+def test_phase_p3_dynamic_open_landscape_and_plaza_world_spec() -> None:
+    import base64
+    import json
+    from playwright.sync_api import sync_playwright
+    from creatoros.cartoon_visuals import CARTOON_STAGE_HTML
+
+    errors: list[str] = []
+    specs = [
+        {
+            "room_type": "open_landscape",
+            "wall_color": "#64748b",
+            "floor_color": "#22c55e",
+            "floor_pattern": "grass",
+            "ground_detail": "river_stream",
+            "scatter_type": "trees",
+            "landmark_type": "arch_gate",
+            "hill_color": "#16a34a",
+            "foliage_color": "#15803d",
+        },
+        {
+            "room_type": "open_plaza",
+            "wall_color": "#38bdf8",
+            "floor_color": "#334155",
+            "floor_pattern": "concrete",
+            "ground_detail": "runway_strip",
+            "scatter_type": "crystals",
+            "landmark_type": "dome",
+            "hill_color": "#0284c7",
+            "foliage_color": "#0ea5e9",
+        },
+    ]
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True)
+        pg = b.new_page(viewport={"width": 1080, "height": 1920})
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.set_content(CARTOON_STAGE_HTML, wait_until="load")
+        for idx, ws in enumerate(specs):
+            beat = {
+                "beat_id": f"p3_{idx}",
+                "setting": "city_avenue",
+                "scene_palette": "warm_day",
+                "weather": "clear",
+                "shot_type": "character_scene",
+                "staging": "dramatic_reveal",
+                "camera": "wide_shot",
+                "transition": "cut",
+                "world_spec": ws,
+                "cast": [{"name": "Hero", "character_style": "pill_stickman", "hat": "cap", "outfit_color": "#2563eb"}],
+            }
+            b64 = pg.evaluate(f"(() => {{ window.renderFrame({json.dumps(beat)}, 0.5, 2.0, 0.0, {idx * 0.8:.2f}); return window.captureFrameB64(); }})()")
+            assert len(base64.b64decode(b64)) > 14_000
+        b.close()
+    assert errors == []
+
+
 
 
 
