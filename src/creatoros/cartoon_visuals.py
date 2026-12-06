@@ -21,6 +21,8 @@ from creatoros.models import (
 
 _THREE_JS_PATH = Path(__file__).parent / "vendor" / "three.min.js"
 _THREE_JS_SRC = _THREE_JS_PATH.read_text(encoding="utf-8") if _THREE_JS_PATH.exists() else ""
+_GLTF_LOADER_PATH = Path(__file__).parent / "vendor" / "GLTFLoader.js"
+_GLTF_LOADER_SRC = _GLTF_LOADER_PATH.read_text(encoding="utf-8") if _GLTF_LOADER_PATH.exists() else ""
 
 
 def compute_frame_rms(
@@ -93,6 +95,7 @@ _STAGE_BODY = r"""<!DOCTYPE html>
   #stage { display: block; width: 1080px; height: 1920px; }
 </style>
 __THREE_SCRIPT__
+__GLTF_LOADER_SCRIPT__
 </head>
 <body>
 <canvas id="gl" width="1080" height="1920"></canvas>
@@ -3287,8 +3290,76 @@ function makeCutawayRig(shotType, propText, headline, subtext, localSec) {
   return { rig, disposable: [tex] };
 }
 
-// ---------- 16 Story-Specific Animated 3D Setpieces (Visuals Match Every Story!) ----------
+// ---------- 16 Story-Specific Animated 3D Setpieces & Preloaded Cel-Shaded GLBs ----------
+const glbCache = {};
+
+window.preloadGlbAssets = async function(glbMap) {
+  if (!glbMap || typeof glbMap !== 'object' || typeof THREE.GLTFLoader !== 'function') return 0;
+  const loader = new THREE.GLTFLoader();
+  let loaded = 0;
+  for (const [rawKey, b64] of Object.entries(glbMap)) {
+    const key = String(rawKey || '').toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
+    if (!key || !b64 || glbCache[key]) continue;
+    try {
+      const binStr = atob(b64);
+      const bytes = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+      const gltf = await new Promise((resolve) => {
+        loader.parse(bytes.buffer, '', (res) => resolve(res), () => resolve(null));
+      });
+      if (!gltf || !gltf.scene) continue;
+      const rawScene = gltf.scene;
+      rawScene.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(rawScene);
+      const size = new THREE.Vector3();
+      box.getSize(size);
+      const maxDim = Math.max(size.x, size.y, size.z, 0.01);
+      const normScale = 1.85 / maxDim;
+      rawScene.scale.multiplyScalar(normScale);
+      rawScene.updateMatrixWorld(true);
+      const box2 = new THREE.Box3().setFromObject(rawScene);
+      const center = new THREE.Vector3();
+      box2.getCenter(center);
+      rawScene.position.set(-center.x, -box2.min.y, -center.z);
+
+      const container = new THREE.Group();
+      container.add(rawScene);
+      rawScene.traverse((node) => {
+        if (!node.isMesh || (node.userData && node.userData.isOutline)) return;
+        node.castShadow = true;
+        node.receiveShadow = true;
+        const srcMat = Array.isArray(node.material) ? node.material[0] : node.material;
+        const hasMap = Boolean(srcMat && srcMat.map);
+        if (hasMap) {
+          srcMat.map.encoding = THREE.sRGBEncoding;
+          srcMat.map.anisotropy = maxAniso;
+        }
+        const colHex = (srcMat && srcMat.color && !hasMap) ? srcMat.color.getHex() : 0xffffff;
+        node.material = charToonMat(colHex, hasMap ? { map: srcMat.map } : {});
+        if (!node.userData.hasOutline) {
+          node.userData.hasOutline = true;
+          const out = new THREE.Mesh(node.geometry, outlineMat);
+          out.scale.set(1.04, 1.04, 1.04);
+          out.userData = { isOutline: true };
+          node.add(out);
+        }
+      });
+      glbCache[key] = container;
+      loaded++;
+    } catch (e) {
+      // Ignore corrupt external GLB cleanly and fall back to procedural setpieces
+    }
+  }
+  return loaded;
+};
+
 function buildStoryObject(objName, globalSec, localSec, beatMeta) {
+  const canonKey = String(objName || '').toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
+  if (canonKey && glbCache[canonKey]) {
+    const inst = glbCache[canonKey].clone();
+    inst.userData = { isGlbClone: true };
+    return inst;
+  }
   const g = new THREE.Group();
   const o = (objName || '').toLowerCase();
   const bm = beatMeta || {};
@@ -5078,6 +5149,9 @@ window.captureFrameB64 = function() {
 CARTOON_STAGE_HTML = _STAGE_BODY.replace(
     "__THREE_SCRIPT__",
     f"<script>{_THREE_JS_SRC}</script>" if _THREE_JS_SRC else "",
+).replace(
+    "__GLTF_LOADER_SCRIPT__",
+    f"<script>{_GLTF_LOADER_SRC}</script>" if _GLTF_LOADER_SRC else "",
 )
 
 
@@ -5137,6 +5211,20 @@ class CartoonRenderer:
         total_frames = sum(max(2, int(round(ab.duration_sec * fps))) for ab in aligned_beats)
         done_frames = 0
 
+        from creatoros.asset_library import find_cached_glb
+
+        glb_payload: dict[str, str] = {}
+        for sb in script.beats:
+            for obj_name in getattr(sb, "story_objects", []) or []:
+                k = str(obj_name).strip().lower().replace(" ", "_")
+                if k and k not in glb_payload:
+                    gpath = find_cached_glb(obj_name)
+                    if gpath is not None:
+                        try:
+                            glb_payload[k] = base64.b64encode(gpath.read_bytes()).decode("ascii")
+                        except Exception:
+                            pass
+
         with sync_playwright() as p:
             browser = self._launch_browser(p)
             context = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=1)
@@ -5144,6 +5232,8 @@ class CartoonRenderer:
             def _open_stage_page():
                 pg = context.new_page()
                 pg.set_content(CARTOON_STAGE_HTML, wait_until="load")
+                if glb_payload:
+                    pg.evaluate(f"window.preloadGlbAssets({json.dumps(glb_payload)})")
                 warm_beat = json.dumps({
                     "beat_id": "warmup",
                     "setting": "apartment_room",
@@ -5336,6 +5426,20 @@ class CartoonRenderer:
             "active_speaker": 0,
             "cast": [c.model_dump() for c in lead.cast],
         }
+        from creatoros.asset_library import find_cached_glb
+
+        glb_payload: dict[str, str] = {}
+        for sb in script.beats:
+            for obj_name in getattr(sb, "story_objects", []) or []:
+                k = str(obj_name).strip().lower().replace(" ", "_")
+                if k and k not in glb_payload:
+                    gpath = find_cached_glb(obj_name)
+                    if gpath is not None:
+                        try:
+                            glb_payload[k] = base64.b64encode(gpath.read_bytes()).decode("ascii")
+                        except Exception:
+                            pass
+
         with sync_playwright() as p:
             browser = self._launch_browser(p)
             page = browser.new_page(viewport={"width": 1080, "height": 1920}, device_scale_factor=1)

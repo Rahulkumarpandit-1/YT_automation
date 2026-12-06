@@ -22,6 +22,7 @@ BUILTIN_STORY_OBJECTS = {
 }
 
 _GEO_CATALOG_PATH = Path(__file__).resolve().parents[2] / "assets" / "geo" / "catalog.json"
+ASSETS_MODELS_DIR = Path(__file__).resolve().parents[2] / "assets" / "models"
 
 
 def load_bundled_geo_catalog() -> dict[str, list[dict[str, Any]]]:
@@ -238,9 +239,124 @@ def _heuristic_object_blueprint(name: str) -> list[dict[str, Any]]:
         return [
             {"shape": "stopwatch_dial", "color": "#0f172a", "label": "08:20", "x": 0.0, "y": 3.1, "z": -1.2, "sx": 1.0, "sy": 1.0, "sz": 1.0, "motion": "tick"},
         ]
+    if any(t in k for t in ("plane", "jet", "heli", "drone", "bird", "rocket", "wing", "ufo")):
+        return [
+            {"shape": "cylinder", "color": "#cbd5e1", "x": 0.0, "y": 3.0, "z": -3.2, "sx": 0.45, "sy": 1.6, "sz": 0.45, "rz": 1.57, "motion": "fly_across"},
+            {"shape": "box", "color": "#38bdf8", "x": 0.0, "y": 3.0, "z": -3.2, "sx": 1.9, "sy": 0.12, "sz": 0.55, "motion": "fly_across"},
+            {"shape": "glow_halo", "color": "#fef08a", "emissive": "#fde047", "emissiveIntensity": 0.8, "opacity": 0.45, "x": 0.0, "y": 3.0, "z": -3.2, "sx": 0.9, "sy": 0.9, "sz": 0.9, "motion": "fly_across"},
+        ]
+    if any(t in k for t in ("car", "truck", "bus", "bike", "train", "ship", "boat", "tank", "van", "rover")):
+        return [
+            {"shape": "vehicle", "color": "#ef4444", "x": 0.0, "y": 0.1, "z": -2.0, "sx": 1.1, "sy": 1.1, "sz": 1.1, "motion": "travel_x"},
+        ]
+    if any(t in k for t in ("tower", "castle", "house", "temple", "bridge", "pillar", "statue", "tree")):
+        return [
+            {"shape": "cylinder", "color": "#64748b", "x": 0.6, "y": 1.2, "z": -2.4, "sx": 0.85, "sy": 2.4, "sz": 0.85, "motion": "static"},
+            {"shape": "cone", "color": "#b45309", "x": 0.6, "y": 2.8, "z": -2.4, "sx": 1.15, "sy": 1.0, "sz": 1.15, "motion": "static"},
+        ]
     return [
-        {"shape": "sign_board", "color": "#38bdf8", "label": k.replace("_", " ").upper()[:18], "x": 0.8, "y": 1.8, "z": -1.8, "sx": 0.9, "sy": 0.9, "sz": 0.9, "motion": "bob"},
+        {"shape": "cylinder", "color": "#475569", "x": 0.9, "y": 0.45, "z": -1.8, "sx": 0.65, "sy": 0.9, "sz": 0.65, "motion": "static"},
+        {"shape": "torus", "color": "#38bdf8", "emissive": "#0ea5e9", "emissiveIntensity": 0.7, "x": 0.9, "y": 1.45, "z": -1.8, "sx": 0.55, "sy": 0.55, "sz": 0.55, "motion": "spin"},
+        {"shape": "sphere", "color": "#facc15", "emissive": "#f59e0b", "emissiveIntensity": 0.85, "label": k.replace("_", " ").upper()[:18], "x": 0.9, "y": 1.45, "z": -1.8, "sx": 0.36, "sy": 0.36, "sz": 0.36, "motion": "bob"},
     ]
+
+
+def find_cached_glb(name: str, models_dir: Path | None = None) -> Path | None:
+    """Return local cached `.glb` path if present for a canonical object key."""
+    k = _canon_key(name)
+    if not k:
+        return None
+    root = models_dir or ASSETS_MODELS_DIR
+    candidate = root / f"{k}.glb"
+    if candidate.is_file() and candidate.stat().st_size > 64:
+        return candidate
+    return None
+
+
+def fetch_free_glb_asset(
+    name: str,
+    *,
+    poly_pizza_key: str = "",
+    sketchfab_token: str = "",
+    models_dir: Path | None = None,
+    max_bytes: int = 4_500_000,
+) -> Path | None:
+    """Fetch a free CC0/CC-BY `.glb` model from Poly Pizza or Sketchfab and cache locally."""
+    existing = find_cached_glb(name, models_dir=models_dir)
+    if existing is not None:
+        return existing
+    k = _canon_key(name)
+    if not k:
+        return None
+    query = k.replace("_", " ").strip()
+    root = models_dir or ASSETS_MODELS_DIR
+    root.mkdir(parents=True, exist_ok=True)
+    target = root / f"{k}.glb"
+
+    try:
+        import httpx
+        from urllib.parse import quote
+    except Exception:
+        return None
+
+    # 1) Poly Pizza REST API (stylized low-poly CC0/CC-BY .glb)
+    if poly_pizza_key:
+        try:
+            with httpx.Client(timeout=12.0, follow_redirects=True) as client:
+                resp = client.get(
+                    f"https://api.poly.pizza/v1.1/search/{quote(query)}",
+                    headers={"x-auth-token": poly_pizza_key.strip()},
+                )
+                if resp.status_code == 200:
+                    data = resp.json()
+                    results = data.get("results") if isinstance(data, dict) else (data if isinstance(data, list) else [])
+                    for item in results[:8]:
+                        if not isinstance(item, dict):
+                            continue
+                        dl = str(item.get("Download") or item.get("download") or "").strip()
+                        tris = int(item.get("TriCount") or item.get("triCount") or 0)
+                        if not dl or (tris > 45_000):
+                            continue
+                        blob = client.get(dl)
+                        if blob.status_code == 200 and 128 <= len(blob.content) <= max_bytes and blob.content[:4] == b"glTF":
+                            target.write_bytes(blob.content)
+                            return target
+        except Exception:
+            pass
+
+    # 2) Sketchfab Data API v3 (downloadable CC models)
+    if sketchfab_token:
+        try:
+            with httpx.Client(timeout=12.0, follow_redirects=True) as client:
+                resp = client.get(
+                    "https://api.sketchfab.com/v3/search",
+                    params={"type": "models", "q": query, "downloadable": "true", "archives_flavours": "false"},
+                    headers={"Authorization": f"Token {sketchfab_token.strip()}"},
+                )
+                if resp.status_code == 200:
+                    results = (resp.json() or {}).get("results") or []
+                    for item in results[:5]:
+                        uid = str(item.get("uid") or "").strip()
+                        if not uid:
+                            continue
+                        dl_resp = client.get(
+                            f"https://api.sketchfab.com/v3/models/{uid}/download",
+                            headers={"Authorization": f"Token {sketchfab_token.strip()}"},
+                        )
+                        if dl_resp.status_code != 200:
+                            continue
+                        glb_info = (dl_resp.json() or {}).get("glb") or {}
+                        dl_url = str(glb_info.get("url") or "").strip()
+                        if not dl_url:
+                            continue
+                        blob = client.get(dl_url)
+                        if blob.status_code == 200 and 128 <= len(blob.content) <= max_bytes and blob.content[:4] == b"glTF":
+                            target.write_bytes(blob.content)
+                            return target
+        except Exception:
+            pass
+
+    return None
 
 
 def resolve_and_cache_missing_assets(
@@ -256,13 +372,25 @@ def resolve_and_cache_missing_assets(
     seen_missing: set[str] = set()
     resolved_cache: dict[str, list[dict[str, Any]]] = {}
 
+    resolved_glb: set[str] = set()
+    poly_key = str(getattr(settings, "poly_pizza_api_key", "") or "").strip()
+    sf_token = str(getattr(settings, "sketchfab_api_token", "") or "").strip()
+
     beats = payload.get("beats") or []
     for b in beats:
         if not isinstance(b, dict):
             continue
         for obj in b.get("story_objects") or []:
             k = _canon_key(str(obj))
-            if not k or k in BUILTIN_STORY_OBJECTS or k in resolved_cache:
+            if not k or k in BUILTIN_STORY_OBJECTS or k in resolved_cache or k in resolved_glb:
+                continue
+            glb_path = find_cached_glb(k) or (
+                fetch_free_glb_asset(k, poly_pizza_key=poly_key, sketchfab_token=sf_token)
+                if (poly_key or sf_token)
+                else None
+            )
+            if glb_path is not None:
+                resolved_glb.add(k)
                 continue
             if k in bundled_geo:
                 resolved_cache[k] = [dict(p) for p in bundled_geo[k]]

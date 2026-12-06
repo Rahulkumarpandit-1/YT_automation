@@ -78,8 +78,10 @@ class Settings(BaseSettings):
     )
     youtube_category_id: str = "28"  # Science & Technology
 
-    # Optional stock video API
+    # Optional stock video & free 3D GLB asset APIs
     pexels_api_key: str = Field(default="", alias="PEXELS_API_KEY")
+    poly_pizza_api_key: str = Field(default="", alias="POLY_PIZZA_API_KEY")
+    sketchfab_api_token: str = Field(default="", alias="SKETCHFAB_API_TOKEN")
 
     # Optional explicit ffmpeg/ffprobe paths
     creatoros_ffmpeg_bin: str = Field(default="", alias="CREATOROS_FFMPEG_BIN")

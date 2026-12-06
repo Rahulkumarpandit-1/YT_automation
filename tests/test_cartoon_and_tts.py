@@ -1858,6 +1858,90 @@ def test_phase_p1_action_stagings_and_motion_verbs_render_cleanly() -> None:
     assert errors == []
 
 
+def _make_minimal_triangle_glb() -> bytes:
+    """Build a valid binary glTF 2.0 (.glb) with one triangle for offline GLTFLoader tests."""
+    import json
+    import struct
+
+    positions = struct.pack("<9f", 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.5, 1.0, 0.0)
+    bin_pad = (-len(positions)) % 4
+    bin_chunk = positions + (b"\x00" * bin_pad)
+    gltf_obj = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+        "buffers": [{"byteLength": len(positions)}],
+        "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": len(positions), "target": 34962}],
+        "accessors": [{
+            "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+            "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0],
+        }],
+    }
+    json_bytes = json.dumps(gltf_obj, separators=(",", ":")).encode("utf-8")
+    json_pad = (-len(json_bytes)) % 4
+    json_chunk = json_bytes + (b" " * json_pad)
+    total_len = 12 + 8 + len(json_chunk) + 8 + len(bin_chunk)
+    return (
+        struct.pack("<III", 0x46546C67, 2, total_len)
+        + struct.pack("<II", len(json_chunk), 0x4E4F534A) + json_chunk
+        + struct.pack("<II", len(bin_chunk), 0x004E4942) + bin_chunk
+    )
+
+
+def test_phase_p2_glb_preload_cel_outline_and_poly_pizza_cache(tmp_path: Path, respx_mock) -> None:
+    import base64
+    import json
+    from playwright.sync_api import sync_playwright
+    from creatoros.asset_library import _heuristic_object_blueprint, fetch_free_glb_asset, find_cached_glb
+    from creatoros.cartoon_visuals import CARTOON_STAGE_HTML
+
+    glb_bytes = _make_minimal_triangle_glb()
+    respx_mock.get("https://api.poly.pizza/v1.1/search/crystal%20orb").respond(
+        200, json={"results": [{"Download": "https://cdn.example.test/crystal_orb.glb", "TriCount": 1200}]}
+    )
+    respx_mock.get("https://cdn.example.test/crystal_orb.glb").respond(200, content=glb_bytes)
+
+    fetched = fetch_free_glb_asset("crystal_orb", poly_pizza_key="free-demo-key", models_dir=tmp_path)
+    assert fetched is not None and fetched.exists()
+    assert find_cached_glb("crystal_orb", models_dir=tmp_path) == fetched
+
+    # Unknown objects get sculpted 3D silhouettes, never a generic sign_board fallback
+    bp = _heuristic_object_blueprint("mysterious_relic")
+    assert all(part["shape"] != "sign_board" for part in bp)
+
+    errors: list[str] = []
+    b64_glb = base64.b64encode(glb_bytes).decode("ascii")
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True)
+        pg = b.new_page(viewport={"width": 1080, "height": 1920})
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.set_content(CARTOON_STAGE_HTML, wait_until="load")
+        loaded_count = pg.evaluate(f"window.preloadGlbAssets({json.dumps({'crystal_orb': b64_glb})})")
+        assert loaded_count == 1
+        beat = {
+            "beat_id": "glb_1",
+            "setting": "city_avenue",
+            "scene_palette": "warm_day",
+            "weather": "clear",
+            "shot_type": "character_scene",
+            "staging": "dramatic_reveal",
+            "camera": "two_shot",
+            "transition": "cut",
+            "story_objects": ["crystal_orb"],
+            "cast": [{"name": "Hero", "character_style": "pill_stickman", "hat": "cap", "outfit_color": "#2563eb"}],
+        }
+        frame_b64 = pg.evaluate(f"(() => {{ window.renderFrame({json.dumps(beat)}, 0.4, 2.0, 0.2, 0.4); return window.captureFrameB64(); }})()")
+        assert len(base64.b64decode(frame_b64)) > 14_000
+        has_toon_outline = pg.evaluate(
+            "(() => { let ok=false; glbCache['crystal_orb'].traverse(n => { if (n.isMesh && !n.userData.isOutline && n.material && n.material.isMeshToonMaterial && n.children.some(c => c.userData && c.userData.isOutline)) ok=true; }); return ok; })()"
+        )
+        assert has_toon_outline is True
+        b.close()
+    assert errors == []
+
+
 
 
 
