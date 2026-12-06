@@ -753,22 +753,23 @@ function setSkyAndLight(paletteName, sunRig, ambRig, rimRig, spotRig, prof) {
     gr.addColorStop(1, p.bot);
     g.fillStyle = gr; g.fillRect(0, 0, w, h);
   });
-  scene.fog = new THREE.Fog(p.fog, 32, 86);
+  scene.fog = new THREE.Fog(p.fog, 48, 128);
   sunRig.color.set(p.sun);
-  sunRig.intensity = p.sunInt != null ? p.sunInt : 1.05;
+  sunRig.intensity = (p.sunInt != null ? p.sunInt : 1.05) * 0.65;
   ambRig.color.set(p.amb);
-  ambRig.intensity = p.ambInt != null ? p.ambInt : 0.78;
+  ambRig.intensity = (p.ambInt != null ? p.ambInt : 0.78) * 0.62;
   if (rimRig) {
     const rimCol = p.rim || ((paletteName === 'noir_night' || paletteName === 'tension_red') ? 0x60a5fa : (p.lowMid || p.sun));
     rimRig.color.set(rimCol);
-    rimRig.intensity = p.rimInt != null ? p.rimInt : ((paletteName === 'noir_night' || paletteName === 'tension_red') ? 1.15 : 0.90);
+    const baseRim = p.rimInt != null ? p.rimInt : ((paletteName === 'noir_night' || paletteName === 'tension_red') ? 1.15 : 0.90);
+    rimRig.intensity = baseRim * 0.55;
   }
   if (spotRig && prof && prof.lighting) {
     if (prof.lighting.spotColor) spotRig.color.set(prof.lighting.spotColor);
-    if (prof.lighting.spotInt != null) spotRig.intensity = prof.lighting.spotInt;
+    if (prof.lighting.spotInt != null) spotRig.intensity = prof.lighting.spotInt * 0.34;
   } else if (spotRig) {
     spotRig.color.set(0xfff3c4);
-    spotRig.intensity = 1.95;
+    spotRig.intensity = 0.62;
   }
   const rq = (prof && prof.render_quality) ? prof.render_quality : 'balanced';
   const targetRes = rq === 'fast' ? 768 : (rq === 'rich' ? 1536 : 1024);
@@ -841,7 +842,14 @@ function makeFaceTexture(mood, mouthOpen, blink, accessory, lookDir, skinTone, m
   const [baseSkin, rimSkin] = SKIN_PALETTES[st];
   g.fillStyle = baseSkin;
   g.fillRect(0, 0, 512, 512);
-  if (!isVectorWhite) {
+  if (isVectorWhite) {
+    // Soft cool-white spherical crescent rim matching approved 2D-on-3D character sheet
+    const wRim = g.createRadialGradient(212, 206, 125, 258, 258, 268);
+    wRim.addColorStop(0.0, 'rgba(255,255,255,0)');
+    wRim.addColorStop(0.68, 'rgba(255,255,255,0)');
+    wRim.addColorStop(1.0, 'rgba(203,213,225,0.58)');
+    g.fillStyle = wRim; g.fillRect(0, 0, 512, 512);
+  } else {
     const rim = g.createRadialGradient(225, 220, 70, 256, 256, 260);
     rim.addColorStop(0, 'rgba(255,255,255,0)');
     rim.addColorStop(0.68, 'rgba(255,255,255,0)');
@@ -889,33 +897,35 @@ function makeFaceTexture(mood, mouthOpen, blink, accessory, lookDir, skinTone, m
       g.moveTo(ex - 20, eyeY - 2); g.quadraticCurveTo(ex, eyeY - 10, ex + 20, eyeY + 2);
       g.stroke();
     } else if (mood === 'shocked' || mood === 'wide_eyed' || mood === 'panic' || (!isVectorWhite && mood === 'worried')) {
-      g.fillStyle = '#ffffff'; g.strokeStyle = INK; g.lineWidth = 8.5;
-      g.beginPath(); g.ellipse(ex, eyeY, 24, 26, 0, 0, Math.PI * 2); g.fill(); g.stroke();
+      g.fillStyle = '#ffffff'; g.strokeStyle = INK; g.lineWidth = isVectorWhite ? 6.5 : 8.5;
+      const ew = isVectorWhite ? 20 : 24;
+      const eh = isVectorWhite ? 21 : 26;
+      g.beginPath(); g.ellipse(ex, eyeY, ew, eh, 0, 0, Math.PI * 2); g.fill(); g.stroke();
       g.fillStyle = INK;
-      const pupilR = (mood === 'shocked' || mood === 'panic') ? 7.2 : 8.5;
+      const pupilR = (mood === 'shocked' || mood === 'panic') ? 5.8 : 7.5;
       g.beginPath(); g.arc(ex + gx, eyeY + (mood === 'worried' ? 3 : 0), pupilR, 0, Math.PI * 2); g.fill();
       if (!isVectorWhite) {
         g.fillStyle = '#ffffff';
         g.beginPath(); g.arc(ex + gx - 2.5, eyeY - 3, 2.8, 0, Math.PI * 2); g.fill();
       }
     } else if (isVectorWhite) {
-      // Crisp flat-white vector dot eyes / flat-lidded DEADPAN eyes
+      // Crisp flat-white vector oval eyes / sleek half-lidded DEADPAN eyes
       const isHalfLidded = (mood === 'deadpan' || mood === 'neutral' || mood === 'focused' || mood === 'smug' || mood === 'smirk' || mood === 'scheming');
       const ix = ex + gx * 0.75 + (mood === 'smug' ? 2 : 0);
       g.fillStyle = INK;
-      g.beginPath(); g.ellipse(ix, eyeY + 2, 13.5, 18.5, 0, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.ellipse(ix, eyeY + 2, 11.5, 16.5, 0, 0, Math.PI * 2); g.fill();
       if (!isHalfLidded) {
         g.fillStyle = '#ffffff';
-        g.beginPath(); g.arc(ix - 4, eyeY - 5, 4.2, 0, Math.PI * 2); g.fill();
+        g.beginPath(); g.arc(ix - 3.5, eyeY - 4.5, 3.8, 0, Math.PI * 2); g.fill();
       }
       if (isHalfLidded) {
         g.fillStyle = baseSkin;
-        g.beginPath(); g.rect(ex - 22, eyeY - 22, 44, 18); g.fill();
-        g.strokeStyle = INK; g.lineWidth = 9; g.lineCap = 'round';
+        g.beginPath(); g.rect(ex - 20, eyeY - 20, 40, 16); g.fill();
+        g.strokeStyle = INK; g.lineWidth = 7; g.lineCap = 'round';
         g.beginPath();
         const tilt = mood === 'scheming' ? (ei === 0 ? 5 : -5) : (mood === 'smug' ? (ei === 0 ? 3 : -2) : 0);
-        g.moveTo(ex - 19, eyeY - 4 + tilt);
-        g.lineTo(ex + 19, eyeY - 4 - tilt);
+        g.moveTo(ex - 17, eyeY - 3 + tilt);
+        g.lineTo(ex + 17, eyeY - 3 - tilt);
         g.stroke();
       }
     } else {
@@ -960,7 +970,7 @@ function makeFaceTexture(mood, mouthOpen, blink, accessory, lookDir, skinTone, m
 
   // Dynamic Eyebrows
   const browLift = (browRaise ? -9 : 0) + (viseme >= 3 ? -7 : (viseme >= 1 ? -3 : 0));
-  g.strokeStyle = INK; g.lineWidth = 10.5; g.lineCap = 'round';
+  g.strokeStyle = INK; g.lineWidth = isVectorWhite ? 8.0 : 10.5; g.lineCap = 'round';
   [-46, 46].forEach((dx, i) => {
     const bx = cx + dx, by = eyeY - 34 + browLift;
     const s = i === 0 ? 1 : -1;
@@ -1490,39 +1500,44 @@ function makeJointedArm(upperRotZ, upperRotX, foreRotZ, foreRotX, propName, slee
 
 function buildHairMesh(hairStyle, outfitColorInt) {
   const g = new THREE.Group();
-  const hairCol = 0x1e1b18;
-  const hairMat = toonMat(hairCol);
+  const hairCol = (hairStyle === 'spiky') ? 0x292524 : 0x4a2c18;
+  const hairMat = charToonMat(hairCol);
   if (hairStyle === 'bald') return g;
   if (hairStyle === 'spiky') {
-    const cap = makeMesh(new THREE.SphereGeometry(0.585, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.46), hairMat, 1.05);
+    const cap = makeMesh(new THREE.SphereGeometry(0.585, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.46), hairMat, 1.07);
     cap.rotation.x = -0.26; cap.position.y = -0.34; g.add(cap);
-    const quiff = makeMesh(new THREE.SphereGeometry(0.24, 14, 10), hairMat, 1.06);
+    const quiff = makeMesh(new THREE.SphereGeometry(0.24, 14, 10), hairMat, 1.07);
     quiff.scale.set(1.35, 0.72, 1.15);
     quiff.position.set(0.06, 0.20, 0.16);
     quiff.rotation.z = -0.18;
     g.add(quiff);
   } else if (hairStyle === 'curly') {
-    const backCap = makeMesh(new THREE.SphereGeometry(0.61, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.54), hairMat, 1.03);
+    const backCap = makeMesh(new THREE.SphereGeometry(0.60, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.54), hairMat, 1.06);
     backCap.rotation.x = -0.40; backCap.position.y = -0.35; g.add(backCap);
     for (let i = 0; i < 7; i++) {
       const ang = -0.9 + i * 0.30;
-      const puff = makeMesh(new THREE.SphereGeometry(0.21, 10, 10), hairMat, 1.05);
+      const puff = makeMesh(new THREE.SphereGeometry(0.20, 10, 10), hairMat, 1.06);
       puff.position.set(Math.sin(ang) * 0.45, 0.14 + Math.cos(ang * 1.4) * 0.12, Math.cos(ang) * 0.18 - 0.10);
       g.add(puff);
     }
   } else if (hairStyle === 'bun') {
-    const cap = makeMesh(new THREE.SphereGeometry(0.605, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.50), hairMat, 1.03);
+    const cap = makeMesh(new THREE.SphereGeometry(0.595, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.50), hairMat, 1.06);
     cap.rotation.x = -0.28; cap.position.y = -0.35; g.add(cap);
-    const bun = makeMesh(new THREE.SphereGeometry(0.24, 12, 10), hairMat, 1.05);
+    const bun = makeMesh(new THREE.SphereGeometry(0.23, 12, 10), hairMat, 1.07);
     bun.position.set(0, 0.28, -0.36); g.add(bun);
   } else if (hairStyle === 'hoodie') {
-    const hood = makeMesh(new THREE.SphereGeometry(0.69, 24, 18, 0, Math.PI * 2, 0, Math.PI * 0.56), toonMat(outfitColorInt), 1.03);
+    const hood = makeMesh(new THREE.SphereGeometry(0.68, 24, 18, 0, Math.PI * 2, 0, Math.PI * 0.56), charToonMat(outfitColorInt), 1.06);
     hood.rotation.x = -0.64; hood.position.set(0, -0.35, -0.22);
     g.add(hood);
   } else {
-    // Sleek sculpted short / parted men's crop cleanly clearing forehead sphere
-    const cap = makeMesh(new THREE.SphereGeometry(0.605, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.48), hairMat, 1.03);
+    // Sleek sculpted brown swept crop matching BOSS character sheet
+    const cap = makeMesh(new THREE.SphereGeometry(0.595, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.48), hairMat, 1.06);
     cap.rotation.x = -0.20; cap.position.y = -0.35; g.add(cap);
+    const wave = makeMesh(new THREE.SphereGeometry(0.21, 14, 10), hairMat, 1.06);
+    wave.scale.set(1.42, 0.58, 1.05);
+    wave.position.set(-0.08, 0.17, 0.16);
+    wave.rotation.z = 0.14;
+    g.add(wave);
   }
   return g;
 }
@@ -1964,7 +1979,7 @@ function solveArmTargets(action, opts, gt, isWalking, stepRate, isRight) {
   const headPivot = new THREE.Group();
   const actionNod = action === 'nod' ? Math.sin(lt * 4.0) * 0.12 : 0;
   const listenNod = (!opts.isSpeaking && opts.partnerSpeaking && mouth > 0.50) ? Math.sin(gt * 3.2) * 0.035 : 0;
-  const headBaseY = isPillStick ? 1.38 : (isPureStickman ? 1.44 : 1.60);
+  const headBaseY = isPillStick ? 1.32 : (isPureStickman ? 1.40 : 1.60);
   headPivot.position.set(0, headBaseY + breath * 0.30 + (opts.isSpeaking ? mouth * 0.022 : 0), 0.03);
   if (isChibi) headPivot.scale.setScalar(1.16);
   headPivot.rotation.z = opts.isSpeaking ? Math.sin(gt * 2.0) * 0.024 * Math.min(1.0, 0.3 + mouth) : 0.012 * Math.sin(gt * 1.1);
@@ -2007,9 +2022,9 @@ function solveArmTargets(action, opts, gt, isWalking, stepRate, isRight) {
   } else {
     const faceTex = makeFaceTexture(effMood, mouth, blink, spec.accessory || 'none', (opts.lookDir || 0) + eyeDart, effSkinTone, mouthShapeMix, opts.visemeOverride, browLiftFlag);
     const headMat = new THREE.MeshBasicMaterial({ map: faceTex });
-    const headMesh = makeMesh(new THREE.SphereGeometry(isBeanOrStick ? 0.54 : 0.56, 28, 22), headMat, isBeanOrStick ? 1.09 : 1.07);
+    const headMesh = makeMesh(new THREE.SphereGeometry(isBeanOrStick ? 0.49 : 0.56, 28, 22), headMat, isBeanOrStick ? 1.09 : 1.07);
     headMesh.rotation.y = -Math.PI / 2;
-    if (isBeanOrStick) headMesh.scale.set(0.92, 0.96, 1.06);
+    if (isBeanOrStick) headMesh.scale.set(0.94, 0.98, 1.04);
     headPivot.add(headMesh);
 
     if (isNoir) {
@@ -2029,16 +2044,16 @@ function solveArmTargets(action, opts, gt, isWalking, stepRate, isRight) {
 
     if (spec.hat && spec.hat !== 'none') {
       const hat = buildHatMesh(spec.hat);
-      hat.position.set(0, isBeanOrStick ? 0.41 : 0.48, 0);
-      if (isBeanOrStick) hat.scale.setScalar(0.90);
+      hat.position.set(0, isBeanOrStick ? 0.30 : 0.48, 0);
+      if (isBeanOrStick) hat.scale.setScalar(0.84);
       hat.rotation.z = Math.sin((gt - 0.08) * 3.8) * 0.030;
       headPivot.add(hat);
     } else if (!isPureStickman && !isNoir) {
       const hStyle = (spec.hair_style || 'short').toLowerCase();
       if (!(isPillStick && hStyle === 'hoodie')) {
         const hair = buildHairMesh(hStyle, colorInt);
-        hair.position.set(0, isPillStick ? 0.32 : 0.36, 0);
-        if (isPillStick) hair.scale.set(1.01, 0.94, 0.98);
+        hair.position.set(0, isPillStick ? 0.28 : 0.36, 0);
+        if (isPillStick) hair.scale.set(0.88, 0.84, 0.88);
         hair.rotation.z = Math.sin((gt - 0.08) * 3.2) * 0.016;
         headPivot.add(hair);
       }
@@ -2314,28 +2329,25 @@ function buildVintageCar(bodyCol, isVan, outlineScale) {
 }
 
 function addScenicHorizon(world, hillCol, pineCol, rq) {
-  // Soft pale rolling hills + misty horizon glaze + InstancedMesh distant pines (ZERO harsh dark outlines on background scenery!)
-  const treeCount = rq === 'fast' ? 18 : (rq === 'rich' ? 32 : 24);
-  [[-16, -42, 20, 10], [2, -46, 25, 11.5], [19, -40, 19, 9.5]].forEach(([hx, hz, hw, hh]) => {
-    const hill = makeMesh(new THREE.ConeGeometry(hw, hh, 12), toonMat(hillCol || 0x5c7c66), 0, false, false);
-    hill.scale.set(1.65, 0.42, 0.36);
-    hill.position.set(hx, hh * 0.16, hz);
+  // Smooth emerald rolling hills + rounded multi-puff broadleaf trees (no spiky cones!)
+  const treeCount = rq === 'fast' ? 16 : (rq === 'rich' ? 28 : 22);
+  [[-16, -42, 18, 8.5], [2, -46, 22, 10.0], [19, -40, 17, 8.0]].forEach(([hx, hz, hw, hh]) => {
+    const hill = makeMesh(new THREE.SphereGeometry(hw * 0.65, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.52), toonMat(hillCol || 0x4ade80), 0, false, false);
+    hill.scale.set(1.65, hh / (hw * 0.65) * 0.72, 0.36);
+    hill.position.set(hx, 0, hz);
     world.add(hill);
   });
-  const mistBand = new THREE.Mesh(
-    new THREE.PlaneGeometry(82, 13),
-    new THREE.MeshBasicMaterial({ color: 0xfef3c7, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide })
-  );
-  mistBand.position.set(0, 4.4, -34);
-  world.add(mistBand);
   const pineEntries = [];
+  const crownEntries = [];
   const step = 48 / Math.max(1, treeCount - 1);
   for (let i = 0; i < treeCount; i++) {
     const px = -24 + i * step;
-    const scY = 0.85 + ((i * 7) % 4) * 0.22;
-    pineEntries.push({ x: px, y: 1.8 * scY, z: -27 - (i % 3) * 1.6, sx: 1.0, sy: scY, sz: 1.0 });
+    const scY = 0.85 + ((i * 7) % 4) * 0.20;
+    pineEntries.push({ x: px, y: 0.9 * scY, z: -27 - (i % 3) * 1.6, sx: 0.9, sy: scY, sz: 0.9 });
+    crownEntries.push({ x: px, y: 2.3 * scY, z: -27 - (i % 3) * 1.6, sx: 1.25 * scY, sy: 1.15 * scY, sz: 1.15 * scY });
   }
-  addInstancedBatch(world, new THREE.ConeGeometry(1.15, 3.8, 6), toonMat(pineCol || 0x355c47), pineEntries, false, false);
+  addInstancedBatch(world, new THREE.CylinderGeometry(0.16, 0.22, 1.8, 8), toonMat(0x78350f), pineEntries, false, false);
+  addInstancedBatch(world, new THREE.IcosahedronGeometry(1.15, 1), toonMat(pineCol || 0x22c55e), crownEntries, false, false);
 }
 
 function buildWorld(settingRaw, themeRaw, rqRaw) {
