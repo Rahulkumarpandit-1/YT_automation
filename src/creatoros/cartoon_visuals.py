@@ -1522,27 +1522,27 @@ function buildHairMesh(hairStyle, outfitColorInt) {
   const hairMat = charToonMat(hairCol);
   if (hairStyle === 'bald') return g;
   if (hairStyle === 'spiky') {
-    const cap = makeMesh(new THREE.SphereGeometry(0.585, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.46), hairMat, 1.07);
-    cap.rotation.x = -0.26; cap.position.y = -0.34; g.add(cap);
-    const quiff = makeMesh(new THREE.SphereGeometry(0.24, 14, 10), hairMat, 1.07);
-    quiff.scale.set(1.35, 0.72, 1.15);
-    quiff.position.set(0.06, 0.20, 0.16);
+    const cap = makeMesh(new THREE.SphereGeometry(0.57, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.42), hairMat, 1.07);
+    cap.rotation.x = -0.22; cap.position.y = -0.27; g.add(cap);
+    const quiff = makeMesh(new THREE.SphereGeometry(0.24, 16, 12), hairMat, 1.07);
+    quiff.scale.set(1.38, 0.72, 1.12);
+    quiff.position.set(0.06, 0.20, 0.14);
     quiff.rotation.z = -0.18;
     g.add(quiff);
   } else if (hairStyle === 'curly') {
-    const backCap = makeMesh(new THREE.SphereGeometry(0.60, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.54), hairMat, 1.06);
-    backCap.rotation.x = -0.40; backCap.position.y = -0.35; g.add(backCap);
+    const backCap = makeMesh(new THREE.SphereGeometry(0.58, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.46), hairMat, 1.06);
+    backCap.rotation.x = -0.32; backCap.position.y = -0.27; g.add(backCap);
     for (let i = 0; i < 7; i++) {
       const ang = -0.9 + i * 0.30;
-      const puff = makeMesh(new THREE.SphereGeometry(0.20, 10, 10), hairMat, 1.06);
-      puff.position.set(Math.sin(ang) * 0.45, 0.14 + Math.cos(ang * 1.4) * 0.12, Math.cos(ang) * 0.18 - 0.10);
+      const puff = makeMesh(new THREE.SphereGeometry(0.20, 12, 10), hairMat, 1.06);
+      puff.position.set(Math.sin(ang) * 0.44, 0.16 + Math.cos(ang * 1.4) * 0.12, Math.cos(ang) * 0.18 - 0.10);
       g.add(puff);
     }
   } else if (hairStyle === 'bun') {
-    const cap = makeMesh(new THREE.SphereGeometry(0.595, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.50), hairMat, 1.06);
-    cap.rotation.x = -0.28; cap.position.y = -0.35; g.add(cap);
-    const bun = makeMesh(new THREE.SphereGeometry(0.23, 12, 10), hairMat, 1.07);
-    bun.position.set(0, 0.28, -0.36); g.add(bun);
+    const cap = makeMesh(new THREE.SphereGeometry(0.575, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.44), hairMat, 1.06);
+    cap.rotation.x = -0.22; cap.position.y = -0.27; g.add(cap);
+    const bun = makeMesh(new THREE.SphereGeometry(0.23, 14, 12), hairMat, 1.07);
+    bun.position.set(0, 0.28, -0.34); g.add(bun);
   } else if (hairStyle === 'hoodie') {
     const hood = makeMesh(new THREE.SphereGeometry(0.68, 24, 18, 0, Math.PI * 2, 0, Math.PI * 0.56), charToonMat(outfitColorInt), 1.06);
     hood.rotation.x = -0.64; hood.position.set(0, -0.35, -0.22);
@@ -1578,10 +1578,12 @@ function buildCharacter(spec, opts) {
   const entryPop = opts.noEntryPop ? 1.0 : Math.min(1.0, lt / 0.22);
   const scalePop = entryPop < 1.0 ? (0.94 + 0.06 * easeOutBack(entryPop)) : 1.0;
   const reactT = Math.min(lt, opts.cueAge != null ? opts.cueAge : 9.0);
-  const reactPulse = reactT < 0.26 ? Math.sin((reactT / 0.26) * Math.PI) * 0.095 : 0;
+  const reactPulse = reactT < 0.36
+    ? (reactT < 0.08 ? -0.07 * (1.0 - reactT / 0.08) : Math.exp(-(reactT - 0.08) * 8.5) * Math.sin((reactT - 0.08) * 24.0) * 0.13)
+    : 0;
   const stressAge = opts.stressAge != null ? opts.stressAge : 9.0;
-  const stressBounce = stressAge < 0.24 ? Math.sin((stressAge / 0.24) * Math.PI) * 0.075 : 0;
-  const speakBounce = (opts.isSpeaking && mouth > 0.35) ? mouth * 0.028 : 0;
+  const stressBounce = stressAge < 0.24 ? Math.sin((stressAge / 0.24) * Math.PI) * 0.09 : 0;
+  const speakBounce = (opts.isSpeaking && mouth > 0.35) ? mouth * 0.036 : 0;
   const worldScale = Math.max(0.2, Math.min(2.2, Number(spec.scale) || 1.0));
   // Volume-preserving squash & stretch on emphasis and landings
   const syMult = scalePop * (1.0 + reactPulse + speakBounce + stressBounce);
@@ -3955,6 +3957,64 @@ function buildStoryObject(objName, globalSec, localSec, beatMeta) {
       const pnl = makeMesh(new THREE.BoxGeometry(1.02, 1.35, 0.08), toonMat(0xffffff, { map: sTex, emissive: 0x0ea5e9, emissiveIntensity: 0.35 }), 1.02);
       pnl.position.set(0, 1.35, 0.45); g.add(pnl);
     }
+  } else if (o.includes('frog') || o.includes('toad') || o.includes('mendhak')) {
+    const hopPhase = (globalSec * 4.8) % Math.PI;
+    const hopY = Math.sin(hopPhase) * 0.85;
+    const squash = hopY < 0.08 ? 0.82 : (1.0 + hopY * 0.16);
+    const frog = new THREE.Group();
+    const fBody = makeMesh(new THREE.SphereGeometry(0.46, 18, 14), charToonMat(0x22c55e), 1.07);
+    fBody.scale.set(1.18, 0.78, 1.05); fBody.position.y = 0.34; frog.add(fBody);
+    const belly = makeMesh(new THREE.SphereGeometry(0.36, 14, 12), charToonMat(0x86efac), 1.02);
+    belly.scale.set(1.05, 0.68, 0.95); belly.position.set(0, 0.24, 0.12); frog.add(belly);
+    [-0.22, 0.22].forEach((ex) => {
+      const eyeOrb = makeMesh(new THREE.SphereGeometry(0.16, 14, 12), charToonMat(0xffffff), 1.07);
+      eyeOrb.position.set(ex, 0.72, 0.24); frog.add(eyeOrb);
+      const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), inkLimbMat);
+      pupil.position.set(ex, 0.73, 0.38); frog.add(pupil);
+      const leg = makeMesh(new THREE.SphereGeometry(0.18, 10, 8), charToonMat(0x16a34a), 1.06);
+      leg.scale.set(0.85, 0.65, 1.45); leg.position.set(ex * 1.8, 0.16, -0.14); frog.add(leg);
+    });
+    frog.position.y = hopY;
+    frog.scale.set(1 / Math.sqrt(squash), squash, 1 / Math.sqrt(squash));
+    g.add(frog);
+  } else if (o.includes('ghost') || o.includes('spirit')) {
+    const gh = new THREE.Group();
+    const sheet = makeMesh(new THREE.CylinderGeometry(0.36, 0.56, 1.35, 18), charToonMat(0xf8fafc), 1.06);
+    sheet.position.y = 0.95; gh.add(sheet);
+    const hd = makeMesh(new THREE.SphereGeometry(0.38, 16, 14), charToonMat(0xf8fafc), 1.06);
+    hd.position.y = 1.62; gh.add(hd);
+    [-0.13, 0.13].forEach((ex) => {
+      const ey = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 8), inkLimbMat);
+      ey.position.set(ex, 1.66, 0.35); gh.add(ey);
+    });
+    gh.position.y = Math.sin(globalSec * 3.2) * 0.28;
+    g.add(gh);
+  } else if (o.includes('fire') || o.includes('flame') || o.includes('burn')) {
+    for (let fi = 0; fi < 3; fi++) {
+      const fl = makeMesh(new THREE.ConeGeometry(0.36 - fi * 0.08, 1.15 - fi * 0.22, 10), charToonMat(fi === 0 ? 0xf97316 : (fi === 1 ? 0xfacc15 : 0xfef08a), { emissive: 0xf97316, emissiveIntensity: 0.7 }), 1.04);
+      fl.position.set((fi - 1) * 0.16, 0.55 + Math.sin(globalSec * 12 + fi) * 0.12, fi * 0.08);
+      fl.rotation.z = Math.sin(globalSec * 9 + fi) * 0.14;
+      g.add(fl);
+    }
+  } else if (o.includes('bomb') || o.includes('tnt')) {
+    const orb = makeMesh(new THREE.SphereGeometry(0.48, 18, 14), charToonMat(0x1e293b), 1.07);
+    orb.position.y = 0.48; g.add(orb);
+    const cap = makeMesh(new THREE.CylinderGeometry(0.14, 0.16, 0.16, 12), charToonMat(0x64748b), 1.06);
+    cap.position.y = 0.96; g.add(cap);
+    const spk = new THREE.Mesh(new THREE.OctahedronGeometry(0.16 + Math.sin(globalSec * 16) * 0.05), toonMat(0xfef08a, { emissive: 0xf97316, emissiveIntensity: 1.2 }));
+    spk.position.set(0.12, 1.18, 0); g.add(spk);
+  } else if (o.includes('crown') || o.includes('trophy')) {
+    const cr = buildHatMesh('crown');
+    cr.position.y = 0.9 + Math.sin(globalSec * 3.0) * 0.12;
+    cr.rotation.y = globalSec * 1.4;
+    g.add(cr);
+  } else if (o.includes('chair') || o.includes('table')) {
+    const top = makeMesh(new THREE.BoxGeometry(1.5, 0.14, 0.95), charToonMat(0x92400e), 1.04);
+    top.position.y = o.includes('chair') ? 0.58 : 0.92; g.add(top);
+    [[-0.6, -0.35], [0.6, -0.35], [-0.6, 0.35], [0.6, 0.35]].forEach(([lx, lz]) => {
+      const leg = makeMesh(new THREE.CylinderGeometry(0.05, 0.05, o.includes('chair') ? 0.58 : 0.92, 8), charToonMat(0x451a03), 1.03);
+      leg.position.set(lx, (o.includes('chair') ? 0.58 : 0.92) / 2, lz); g.add(leg);
+    });
   } else if (o && !(bm.customCount > 0)) {
     // Clean Story Entity Card Standee when no native mesh or custom_props covers this object
     const plinth = makeMesh(new THREE.BoxGeometry(1.15, 0.42, 0.65), toonMat(0x1e293b), 1.03);
@@ -4093,7 +4153,7 @@ function drawCueEffectsOverlay(cam, globalFx, globalFxAge, beat, localSec) {
   // Animated number counter overlay for stat_callout beats (or Beat-0 numeric hook oddity already shown at t=0)
   if (beat && (beat.scene_type === 'stat_callout' || beat.is_beat_zero || beat.beat_id === 'beat_1') && beat.stat_value) {
     const m = String(beat.stat_value).match(/^([^\d]*)(\d+(?:\.\d+)?)(.*)$/);
-    if (m) {
+    if (m && !(m[1] === '' && m[3] === '' && (m[2] === '0' || m[2] === '1'))) {
       const p = (beat.is_beat_zero || beat.beat_id === 'beat_1') ? 1.0 : Math.min(1.0, localSec / 0.65);
       const target = parseFloat(m[2]);
       const curVal = Number.isInteger(target) ? Math.round(target * p) : (target * p).toFixed(1);

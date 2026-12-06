@@ -54,7 +54,7 @@ def _short_card_title(beat_dict: dict[str, Any], topic: str = "", default_txt: s
     narr = str(beat_dict.get("narration") or "").strip()
 
     for cand in (stat, head, vf):
-        if cand:
+        if cand and cand not in ("0", "1"):
             words = re.findall(r"[A-Za-z0-9₹$%+\-/\.]+", cand.upper())
             if words:
                 return " ".join(words[:3])[:18]
@@ -146,7 +146,8 @@ def enrich_beat_dict_with_visual_cards(
         )
     ]
     beat_dict["custom_props"] = existing_props
-    if len(existing_props) == 0:
+    has_story_objs = bool([o for o in (beat_dict.get("story_objects") or []) if str(o).strip()])
+    if len(existing_props) == 0 and not has_story_objs:
         icon, col, fb_txt = _pick_card_category(beat_dict, genre=story_mode)
         title = _short_card_title(beat_dict, topic=topic, default_txt=fb_txt)
         side_x = 1.45 if (beat_index % 2 == 0) else -1.45

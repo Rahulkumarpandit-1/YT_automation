@@ -684,3 +684,31 @@ def test_phase_p1_narrator_beats_upgrade_passive_dialogue_pair_to_action_staging
     assert payload["beats"][2]["staging"] == "dialogue_pair"
 
 
+def test_narration_to_setting_grounding_and_creature_auto_map() -> None:
+    from creatoros.llm import _sanitize_storyboard_payload
+
+    payload = {
+        "topic": "Meeting lie frog",
+        "beats": [
+            {
+                "beat_id": "beat_1",
+                "narration": "मीटिंग में झूठ बोलते ही मेरे गले से मेंढक बाहर आ गया!",
+                "setting": "city_avenue",
+                "camera": "dramatic_zoom",
+                "story_objects": [],
+            },
+            {
+                "beat_id": "beat_2",
+                "narration": "I ran into the kitchen and opened the fridge!",
+                "setting": "city_avenue",
+                "camera": "two_shot",
+                "story_objects": [],
+            },
+        ],
+    }
+    _sanitize_storyboard_payload(payload, valid_facts=set(), valid_media=[], visual_style="cartoon", is_creative=True)
+    assert payload["beats"][0]["setting"] == "office_desk"
+    assert "frog" in payload["beats"][0]["story_objects"]
+    assert payload["beats"][1]["setting"] == "apartment_room"
+
+

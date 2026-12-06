@@ -1747,14 +1747,23 @@ def _sanitize_storyboard_payload(
 
         ws = beat.get("world_spec")
         if isinstance(ws, dict):
-            valid_rooms = {"enclosed_room", "hallway_catwalk", "shop_counter", "outdoor_street", "lab_stage"}
+            valid_rooms = {
+                "enclosed_room", "hallway_catwalk", "shop_counter", "outdoor_street",
+                "lab_stage", "open_landscape", "open_plaza",
+            }
             valid_wpats = {"brick", "tile", "wood", "concrete", "plaster", "none"}
             valid_fpats = {"concrete", "wood", "tile", "grass", "cobble", "grid"}
             valid_fix = {"fluorescent", "chandelier", "spotlight", "none"}
+            valid_gdet = {"none", "road_path", "river_stream", "runway_strip", "fence_border"}
+            valid_scat = {"none", "trees", "rocks", "pillars", "crates", "crystals", "lamps"}
+            valid_land = {"none", "arch_gate", "tower", "bridge", "dome", "monument", "watchtower"}
             rt = str(ws.get("room_type") or "enclosed_room").strip().lower()
             wp = str(ws.get("wall_pattern") or "brick").strip().lower()
             fp = str(ws.get("floor_pattern") or "concrete").strip().lower()
             cf = str(ws.get("ceiling_fixture") or "fluorescent").strip().lower()
+            gd = str(ws.get("ground_detail") or "none").strip().lower()
+            sc = str(ws.get("scatter_type") or "none").strip().lower()
+            lm = str(ws.get("landmark_type") or "none").strip().lower()
             beat["world_spec"] = {
                 "room_type": rt if rt in valid_rooms else "enclosed_room",
                 "wall_color": str(ws.get("wall_color") or "#334155")[:16],
@@ -1766,6 +1775,11 @@ def _sanitize_storyboard_payload(
                 "ceiling_fixture": cf if cf in valid_fix else "fluorescent",
                 "sign_text": str(ws.get("sign_text") or "")[:28],
                 "inner_door_color": str(ws.get("inner_door_color") or "")[:16],
+                "ground_detail": gd if gd in valid_gdet else "none",
+                "scatter_type": sc if sc in valid_scat else "none",
+                "landmark_type": lm if lm in valid_land else "none",
+                "hill_color": str(ws.get("hill_color") or "#22c55e")[:16],
+                "foliage_color": str(ws.get("foliage_color") or "#16a34a")[:16],
             }
         else:
             beat["world_spec"] = None
@@ -1785,6 +1799,22 @@ def _sanitize_storyboard_payload(
         if beat.get("speak_mode") not in ("narrator", "dialogue"):
             beat["speak_mode"] = "narrator"
         raw_nar = str(beat.get("narration") or "").strip()
+        if not raw_nar:
+            raw_nar = ""
+        # Deterministic narration-to-setting grounding so spoken location matches rendered world
+        nar_ctx = f"{raw_nar} {beat.get('caption', '')}".lower()
+        if any(k in nar_ctx for k in ("meeting", "office", "boss", "desk", "cubicle", "मीटिंग", "ऑफिस", "बॉस", "डेस्क")):
+            if beat.get("setting") in ("city_avenue", "village_square", "outback_plains"):
+                beat["setting"] = "office_desk"
+        elif any(k in nar_ctx for k in ("kitchen", "bedroom", "fridge", "apartment", "living room", "कमरा", "किचन", "फ़्रिज", "फ्रिज", "बिस्तर")):
+            if beat.get("setting") in ("city_avenue", "village_square"):
+                beat["setting"] = "apartment_room"
+        elif any(k in nar_ctx for k in ("court", "judge", "trial", "अदालत", "जज")):
+            beat["setting"] = "courtroom"
+        elif any(k in nar_ctx for k in ("lab", "scientist", "experiment", "लैब", "प्रयोग")):
+            beat["setting"] = "workshop_lab"
+        elif any(k in nar_ctx for k in ("bank", "vault", "locker", "बैंक", "तिजोरी")):
+            beat["setting"] = "vault_bank"
         if beat["speak_mode"] == "narrator" and re.match(r'^["“].+["”!?.,]*$', raw_nar):
             beat["speak_mode"] = "dialogue"
         if beat.get("weather") not in valid_weather:
@@ -1812,6 +1842,12 @@ def _sanitize_storyboard_payload(
                 (("delivery", "backpack", "parcel", "courier"), "delivery_bag"),
                 (("phone", "smartphone", "mobile"), "smartphone"),
                 (("fountain", "plaza", "danc", "नाच"), "fountain"),
+                (("frog", "toad", "मेंढक", "मेढक", "mendhak"), "frog"),
+                (("ghost", "spirit", "haunted", "भूत", "प्रेत"), "ghost"),
+                (("fire", "flame", "burn", "blaze", "आग", "लपट"), "fire_flame"),
+                (("bomb", "explos", "blast", "detonat", "बम", "धमाक"), "bomb_timer"),
+                (("crown", "king", "queen", "royal", "ताज", "राजा"), "crown_gold"),
+                (("skull", "skeleton", "खोपड़ी", "कंकाल"), "skull_icon"),
             )
             for kws, obj_name in auto_map:
                 if any(k in beat_only_ctx for k in kws) and obj_name not in clean_objs:
@@ -2291,7 +2327,8 @@ def generate_grounded_script(
             "Write ONE gripping, airtight, 100% LOGICAL 22-32 second story strictly matching the requested GENRE and LANGUAGE.\n"
             "- SCROLL-STOPPER HOOK & ZERO-PLOT-HOLE RULES (MOST IMPORTANT PART!):\n"
             "- BEAT 1 MUST FORCE VIEWERS TO STOP SCROLLING IN <3 SECONDS (7-12 words): Drop directly into the story's exact contradiction, shock, or trouble! BANNED Beat 1 clichés: 'बचाओ! जानलेवा आफत आ गई!', 'Help me!', 'Today we see...', or repeating the title flatly. NEVER use 'इस शहर में लोग' / 'In this town' outside ALT_WORLD!\n"
-            "- TIGHT MIDDLE & 100% LOGIC (NO MID-VIDEO DROP-OFF!): Viewers swipe away if the middle has slow warnings, filler walking, or illogical magic leaps (like a random giant hand appearing, or a fridge turning into a wall portal with zero explanation). Every single beat MUST advance a tight physical A -> B -> C consequence!\n"
+            "- ZERO FILLER & NATURAL LANGUAGE PURITY (CRITICAL!): NEVER write empty transition beats like 'लेकिन असल कहानी तब शुरू हुई...' or 'But the real story started when...'. Every beat MUST deliver a concrete visible action! In Hindi/Hinglish narration, NEVER splice English crutches like 'Turns out,', 'So phir', or 'Actually' into Hindi sentences—use pure natural Hindi connectors ('पर', 'तभी', 'अगले ही पल', 'और फिर').\n"
+            "- TIGHT ESCALATION & 100% LOGIC (RULE OF 3 -> TWIST -> SEAMLESS LOOP): Escalate the stakes across 3 crisp physical beats (Attempt 1 -> Worse Consequence -> Peak Crisis) into a clever ironic twist whose ending flows back toward Beat 1!\n"
             "- NATURAL CONVERSATIONAL HINDI (when Hinglish/Hindi): Sound like a crisp, witty Indian storyteller & believable characters—NEVER robotic Google-Translate Hindi (a boss never calls a junior 'भाई?' mid-scolding!).\n"
             "- PAYOFF + COMMENT/LIKE TRIGGER (FINAL BEAT & PINNED COMMENT): Final beat MUST hit a clever twist PLUS end with a 4-7 word story-specific question ('Aap hote toh kya karte? Comment!', 'Kitne ka loan lete? Comment karo!', 'Sachi ya prank?') so viewers stop & reply. Also set `pinned_comment` to a provocative, fun story-tied poll question!\n"
             f"{lang_voice_rule}"
