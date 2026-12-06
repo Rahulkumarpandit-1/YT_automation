@@ -2111,6 +2111,56 @@ def test_step2_cc0_glb_pack_and_interaction_sockets() -> None:
     assert errors == []
 
 
+def test_step3_skeletal_rig_and_animation_mixer() -> None:
+    import base64
+    import json
+    from playwright.sync_api import sync_playwright
+    from creatoros.cartoon_visuals import CARTOON_STAGE_HTML
+
+    errors: list[str] = []
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True)
+        pg = b.new_page(viewport={"width": 1080, "height": 1920})
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.set_content(CARTOON_STAGE_HTML, wait_until="load")
+
+        clip_info = pg.evaluate("""(() => {
+            const clips = getHumanoidAnimClips();
+            const ch = buildCharacter({ name: 'Hero', character_style: 'pill_stickman', outfit_color: '#2563eb' }, { action: 'sit', prevAction: 'walk', cueBlend: 0.5, gt: 0.35, lt: 0.35 });
+            return {
+                clipCount: Object.keys(clips).length,
+                hasWalk: Boolean(clips.walk_confident),
+                hasSit: Boolean(clips.sit_chair),
+                hasDrive: Boolean(clips.drive_wheel),
+                boneCount: ch.root.userData.skeleton ? ch.root.userData.skeleton.bones.length : 0,
+                animClip: ch.root.userData.animClip || ''
+            };
+        })()""")
+        assert clip_info["clipCount"] >= 25
+        assert clip_info["hasWalk"] and clip_info["hasSit"] and clip_info["hasDrive"]
+        assert clip_info["boneCount"] == 17
+        assert clip_info["animClip"] == "sit_chair"
+
+        for idx, act in enumerate(("walk", "run", "sit", "drive", "open_door", "throw", "recoil", "celebrate")):
+            beat = {
+                "beat_id": f"skel_{idx}",
+                "setting": "city_avenue",
+                "scene_palette": "warm_day",
+                "weather": "clear",
+                "shot_type": "character_scene",
+                "staging": "talk_center",
+                "action": act,
+                "camera": "two_shot",
+                "transition": "cut",
+                "cast": [{"name": "Hero", "character_style": "pill_stickman", "hat": "cap", "outfit_color": "#2563eb"}],
+            }
+            b64 = pg.evaluate(f"(() => {{ window.renderFrame({json.dumps(beat)}, 0.4, 2.0, 0.0, {idx * 0.5:.2f}); return window.captureFrameB64(); }})()")
+            assert len(base64.b64decode(b64)) > 14_000
+        b.close()
+    assert errors == []
+
+
+
 
 
 

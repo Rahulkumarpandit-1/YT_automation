@@ -1565,8 +1565,302 @@ function buildHairMesh(hairStyle, outfitColorInt) {
   return g;
 }
 
+const ANIM_CLIP_CACHE = {};
+const _tmpEuler = new THREE.Euler();
+const _tmpQuat = new THREE.Quaternion();
+
+function _qKeys(times, eulerArr) {
+  const vals = [];
+  for (let i = 0; i < eulerArr.length; i++) {
+    const e = eulerArr[i];
+    _tmpEuler.set(e[0] || 0, e[1] || 0, e[2] || 0, 'XYZ');
+    _tmpQuat.setFromEuler(_tmpEuler);
+    vals.push(_tmpQuat.x, _tmpQuat.y, _tmpQuat.z, _tmpQuat.w);
+  }
+  return vals;
+}
+
+function _makeLoopClip(name, dur, boneKeyframes, hipPosKeys) {
+  const tracks = [];
+  if (hipPosKeys && hipPosKeys.times && hipPosKeys.vals) {
+    tracks.push(new THREE.VectorKeyframeTrack('hips.position', hipPosKeys.times, hipPosKeys.vals));
+  }
+  for (const [bName, kf] of Object.entries(boneKeyframes || {})) {
+    tracks.push(new THREE.QuaternionKeyframeTrack(`${bName}.quaternion`, kf.times, _qKeys(kf.times, kf.eulers)));
+  }
+  return new THREE.AnimationClip(name, dur, tracks);
+}
+
+function getHumanoidAnimClips() {
+  if (Object.keys(ANIM_CLIP_CACHE).length > 0) return ANIM_CLIP_CACHE;
+  const t3 = [0, 0.6, 1.2];
+  const t4 = [0, 0.35, 0.7, 1.05];
+  const tWalk = [0, 0.25, 0.5, 0.75, 1.0];
+  const tRun = [0, 0.16, 0.32, 0.48, 0.64];
+
+  ANIM_CLIP_CACHE.idle_breathe = _makeLoopClip('idle_breathe', 1.2, {
+    spine: { times: t3, eulers: [[0.02, 0, 0], [-0.02, 0, 0.015], [0.02, 0, 0]] },
+    head: { times: t3, eulers: [[0, 0, 0], [-0.03, 0.02, 0], [0, 0, 0]] },
+  });
+  ANIM_CLIP_CACHE.talk_gesture = _makeLoopClip('talk_gesture', 1.05, {
+    spine: { times: t4, eulers: [[0.03, -0.04, 0], [0.06, 0.05, 0.02], [0.02, -0.02, -0.01], [0.03, -0.04, 0]] },
+    rUpperArm: { times: t4, eulers: [[-0.25, 0, 0.28], [-0.55, 0, 0.48], [-0.32, 0, 0.24], [-0.25, 0, 0.28]] },
+    lUpperArm: { times: t4, eulers: [[-0.18, 0, -0.18], [-0.36, 0, -0.32], [-0.14, 0, -0.15], [-0.18, 0, -0.18]] },
+  });
+  ANIM_CLIP_CACHE.walk_confident = _makeLoopClip('walk_confident', 1.0, {
+    spine: { times: tWalk, eulers: [[0.05, -0.08, 0.03], [0.04, 0, 0], [0.05, 0.08, -0.03], [0.04, 0, 0], [0.05, -0.08, 0.03]] },
+    lThigh: { times: tWalk, eulers: [[0.38, 0, 0], [0, 0, 0], [-0.38, 0, 0], [0, 0, 0], [0.38, 0, 0]] },
+    rThigh: { times: tWalk, eulers: [[-0.38, 0, 0], [0, 0, 0], [0.38, 0, 0], [0, 0, 0], [-0.38, 0, 0]] },
+    lShin: { times: tWalk, eulers: [[0.08, 0, 0], [0.42, 0, 0], [0.12, 0, 0], [0.06, 0, 0], [0.08, 0, 0]] },
+    rShin: { times: tWalk, eulers: [[0.12, 0, 0], [0.06, 0, 0], [0.08, 0, 0], [0.42, 0, 0], [0.12, 0, 0]] },
+    lUpperArm: { times: tWalk, eulers: [[-0.36, 0, -0.12], [0, 0, -0.10], [0.32, 0, -0.12], [0, 0, -0.10], [-0.36, 0, -0.12]] },
+    rUpperArm: { times: tWalk, eulers: [[0.32, 0, 0.12], [0, 0, 0.10], [-0.36, 0, 0.12], [0, 0, 0.10], [0.32, 0, 0.12]] },
+  }, { times: tWalk, vals: [0, 0, 0, 0, 0.045, 0, 0, 0, 0, 0, 0.045, 0, 0, 0, 0] });
+  ANIM_CLIP_CACHE.run_panic = _makeLoopClip('run_panic', 0.64, {
+    spine: { times: tRun, eulers: [[0.24, -0.14, 0.05], [0.22, 0, 0], [0.24, 0.14, -0.05], [0.22, 0, 0], [0.24, -0.14, 0.05]] },
+    lThigh: { times: tRun, eulers: [[0.65, 0, 0], [0, 0, 0], [-0.62, 0, 0], [0, 0, 0], [0.65, 0, 0]] },
+    rThigh: { times: tRun, eulers: [[-0.62, 0, 0], [0, 0, 0], [0.65, 0, 0], [0, 0, 0], [-0.62, 0, 0]] },
+    lShin: { times: tRun, eulers: [[0.15, 0, 0], [0.85, 0, 0], [0.22, 0, 0], [0.12, 0, 0], [0.15, 0, 0]] },
+    rShin: { times: tRun, eulers: [[0.22, 0, 0], [0.12, 0, 0], [0.15, 0, 0], [0.85, 0, 0], [0.22, 0, 0]] },
+    lUpperArm: { times: tRun, eulers: [[-0.72, 0, -0.25], [0, 0, -0.20], [0.58, 0, -0.25], [0, 0, -0.20], [-0.72, 0, -0.25]] },
+    rUpperArm: { times: tRun, eulers: [[0.58, 0, 0.25], [0, 0, 0.20], [-0.72, 0, 0.25], [0, 0, 0.20], [0.58, 0, 0.25]] },
+  }, { times: tRun, vals: [0, 0, 0, 0, 0.075, 0, 0, 0, 0, 0, 0.075, 0, 0, 0, 0] });
+  ANIM_CLIP_CACHE.sit_chair = _makeLoopClip('sit_chair', 1.2, {
+    spine: { times: t3, eulers: [[0.06, 0, 0], [0.09, 0.03, 0], [0.06, 0, 0]] },
+    lThigh: { times: t3, eulers: [[-1.45, 0, -0.06], [-1.45, 0, -0.06], [-1.45, 0, -0.06]] },
+    rThigh: { times: t3, eulers: [[-1.45, 0, 0.06], [-1.45, 0, 0.06], [-1.45, 0, 0.06]] },
+    lShin: { times: t3, eulers: [[1.42, 0, 0], [1.42, 0, 0], [1.42, 0, 0]] },
+    rShin: { times: t3, eulers: [[1.42, 0, 0], [1.42, 0, 0], [1.42, 0, 0]] },
+    lUpperArm: { times: t3, eulers: [[-0.38, 0, -0.15], [-0.42, 0, -0.18], [-0.38, 0, -0.15]] },
+    rUpperArm: { times: t3, eulers: [[-0.38, 0, 0.15], [-0.42, 0, 0.18], [-0.38, 0, 0.15]] },
+  }, { times: t3, vals: [0, -0.34, 0, 0, -0.34, 0, 0, -0.34, 0] });
+  ANIM_CLIP_CACHE.drive_wheel = _makeLoopClip('drive_wheel', 1.05, {
+    spine: { times: t4, eulers: [[0.10, -0.03, -0.02], [0.12, 0.04, 0.02], [0.10, -0.02, 0], [0.10, -0.03, -0.02]] },
+    lThigh: { times: t4, eulers: [[-1.38, 0, -0.05], [-1.38, 0, -0.05], [-1.38, 0, -0.05], [-1.38, 0, -0.05]] },
+    rThigh: { times: t4, eulers: [[-1.38, 0, 0.05], [-1.38, 0, 0.05], [-1.38, 0, 0.05], [-1.38, 0, 0.05]] },
+    lShin: { times: t4, eulers: [[1.25, 0, 0], [1.25, 0, 0], [1.25, 0, 0], [1.25, 0, 0]] },
+    rShin: { times: t4, eulers: [[1.25, 0, 0], [1.25, 0, 0], [1.25, 0, 0], [1.25, 0, 0]] },
+    lUpperArm: { times: t4, eulers: [[-0.95, 0.15, -0.12], [-0.90, 0.15, -0.18], [-0.95, 0.15, -0.12], [-0.95, 0.15, -0.12]] },
+    rUpperArm: { times: t4, eulers: [[-0.95, -0.15, 0.12], [-1.00, -0.15, 0.18], [-0.95, -0.15, 0.12], [-0.95, -0.15, 0.12]] },
+  }, { times: t4, vals: [0, -0.32, 0, 0, -0.30, 0, 0, -0.32, 0, 0, -0.32, 0] });
+  ANIM_CLIP_CACHE.open_door = _makeLoopClip('open_door', 1.05, {
+    spine: { times: t4, eulers: [[0.08, -0.10, 0], [0.16, 0.08, 0], [0.06, 0.15, 0], [0.08, -0.10, 0]] },
+    rUpperArm: { times: t4, eulers: [[-0.75, 0, 0.18], [-1.05, 0, 0.25], [-0.62, 0, 0.45], [-0.75, 0, 0.18]] },
+  });
+  ANIM_CLIP_CACHE.throw_toss = _makeLoopClip('throw_toss', 1.05, {
+    spine: { times: t4, eulers: [[-0.14, 0.28, -0.06], [0.22, -0.32, 0.08], [0.10, -0.18, 0.04], [-0.14, 0.28, -0.06]] },
+    rUpperArm: { times: t4, eulers: [[0.65, 0, 0.85], [-1.45, 0, 0.32], [-0.95, 0, 0.18], [0.65, 0, 0.85]] },
+  });
+  ANIM_CLIP_CACHE.point_forward = _makeLoopClip('point_forward', 1.2, {
+    spine: { times: t3, eulers: [[0.10, -0.12, 0], [0.14, -0.15, 0.02], [0.10, -0.12, 0]] },
+    rUpperArm: { times: t3, eulers: [[-1.12, 0, 0.22], [-1.22, 0, 0.26], [-1.12, 0, 0.22]] },
+  });
+  ANIM_CLIP_CACHE.shock_recoil = _makeLoopClip('shock_recoil', 1.05, {
+    spine: { times: t4, eulers: [[-0.24, 0, 0], [-0.30, 0.06, -0.05], [-0.22, -0.04, 0.04], [-0.24, 0, 0]] },
+    head: { times: t4, eulers: [[-0.16, 0, 0], [-0.22, 0.08, 0], [-0.15, -0.06, 0], [-0.16, 0, 0]] },
+    lUpperArm: { times: t4, eulers: [[-0.55, 0, -0.68], [-0.72, 0, -0.82], [-0.55, 0, -0.68], [-0.55, 0, -0.68]] },
+    rUpperArm: { times: t4, eulers: [[-0.55, 0, 0.68], [-0.72, 0, 0.82], [-0.55, 0, 0.68], [-0.55, 0, 0.68]] },
+  });
+  ANIM_CLIP_CACHE.laugh_bounce = _makeLoopClip('laugh_bounce', 0.8, {
+    spine: { times: [0, 0.2, 0.4, 0.6, 0.8], eulers: [[-0.10, 0, -0.04], [-0.18, 0, 0.04], [-0.10, 0, -0.04], [-0.18, 0, 0.04], [-0.10, 0, -0.04]] },
+    head: { times: [0, 0.2, 0.4, 0.6, 0.8], eulers: [[-0.12, 0, 0], [-0.24, 0, 0.05], [-0.12, 0, 0], [-0.24, 0, -0.05], [-0.12, 0, 0]] },
+  }, { times: [0, 0.2, 0.4, 0.6, 0.8], vals: [0, 0, 0, 0, 0.06, 0, 0, 0, 0, 0, 0.06, 0, 0, 0, 0] });
+  ANIM_CLIP_CACHE.type_desk = _makeLoopClip('type_desk', 0.6, {
+    spine: { times: [0, 0.3, 0.6], eulers: [[0.14, 0, 0], [0.16, 0.02, 0], [0.14, 0, 0]] },
+    lUpperArm: { times: [0, 0.15, 0.3, 0.45, 0.6], eulers: [[-0.65, 0, -0.14], [-0.75, 0, -0.16], [-0.65, 0, -0.14], [-0.72, 0, -0.15], [-0.65, 0, -0.14]] },
+    rUpperArm: { times: [0, 0.15, 0.3, 0.45, 0.6], eulers: [[-0.75, 0, 0.16], [-0.65, 0, 0.14], [-0.75, 0, 0.16], [-0.66, 0, 0.15], [-0.75, 0, 0.16]] },
+  });
+  ANIM_CLIP_CACHE.nod_agree = _makeLoopClip('nod_agree', 0.8, {
+    head: { times: [0, 0.2, 0.4, 0.6, 0.8], eulers: [[0.18, 0, 0], [-0.04, 0, 0], [0.18, 0, 0], [-0.04, 0, 0], [0.18, 0, 0]] },
+  });
+  ANIM_CLIP_CACHE.sneak_tiptoe = _makeLoopClip('sneak_tiptoe', 1.0, {
+    spine: { times: tWalk, eulers: [[0.26, -0.06, 0], [0.28, 0, 0], [0.26, 0.06, 0], [0.28, 0, 0], [0.26, -0.06, 0]] },
+    lThigh: { times: tWalk, eulers: [[0.28, 0, 0], [0, 0, 0], [-0.28, 0, 0], [0, 0, 0], [0.28, 0, 0]] },
+    rThigh: { times: tWalk, eulers: [[-0.28, 0, 0], [0, 0, 0], [0.28, 0, 0], [0, 0, 0], [-0.28, 0, 0]] },
+    lShin: { times: tWalk, eulers: [[0.38, 0, 0], [0.55, 0, 0], [0.38, 0, 0], [0.42, 0, 0], [0.38, 0, 0]] },
+    rShin: { times: tWalk, eulers: [[0.38, 0, 0], [0.42, 0, 0], [0.38, 0, 0], [0.55, 0, 0], [0.38, 0, 0]] },
+  }, { times: tWalk, vals: [0, -0.12, 0, 0, -0.09, 0, 0, -0.12, 0, 0, -0.09, 0, 0, -0.12, 0] });
+  ANIM_CLIP_CACHE.celebrate_jump = _makeLoopClip('celebrate_jump', 0.9, {
+    spine: { times: [0, 0.3, 0.6, 0.9], eulers: [[-0.08, 0, 0], [-0.14, 0, 0.05], [-0.14, 0, -0.05], [-0.08, 0, 0]] },
+    lUpperArm: { times: [0, 0.3, 0.6, 0.9], eulers: [[-0.2, 0, -1.65], [-0.2, 0, -1.85], [-0.2, 0, -1.75], [-0.2, 0, -1.65]] },
+    rUpperArm: { times: [0, 0.3, 0.6, 0.9], eulers: [[-0.2, 0, 1.65], [-0.2, 0, 1.85], [-0.2, 0, 1.75], [-0.2, 0, 1.65]] },
+  }, { times: [0, 0.3, 0.6, 0.9], vals: [0, 0, 0, 0, 0.16, 0, 0, 0.04, 0, 0, 0, 0] });
+  ANIM_CLIP_CACHE.facepalm = _makeLoopClip('facepalm', 1.2, {
+    spine: { times: t3, eulers: [[0.14, 0, 0], [0.18, 0, -0.04], [0.14, 0, 0]] },
+    head: { times: t3, eulers: [[0.22, 0, 0], [0.26, -0.05, 0], [0.22, 0, 0]] },
+    rUpperArm: { times: t3, eulers: [[-0.85, 0, 0.65], [-0.90, 0, 0.68], [-0.85, 0, 0.65]] },
+  });
+  ANIM_CLIP_CACHE.whisper_lean = _makeLoopClip('whisper_lean', 1.2, {
+    spine: { times: t3, eulers: [[0.16, 0.18, 0.08], [0.20, 0.22, 0.10], [0.16, 0.18, 0.08]] },
+    rUpperArm: { times: t3, eulers: [[-0.65, 0, 0.95], [-0.70, 0, 1.00], [-0.65, 0, 0.95]] },
+  });
+  ANIM_CLIP_CACHE.shiver_cold = _makeLoopClip('shiver_cold', 0.4, {
+    spine: { times: [0, 0.1, 0.2, 0.3, 0.4], eulers: [[0.10, 0, 0.04], [0.10, 0, -0.04], [0.10, 0, 0.04], [0.10, 0, -0.04], [0.10, 0, 0.04]] },
+  });
+  ANIM_CLIP_CACHE.look_up = _makeLoopClip('look_up', 1.2, {
+    spine: { times: t3, eulers: [[-0.12, 0, 0], [-0.15, 0, 0], [-0.12, 0, 0]] },
+    head: { times: t3, eulers: [[-0.36, 0, 0], [-0.40, 0.04, 0], [-0.36, 0, 0]] },
+  });
+  ANIM_CLIP_CACHE.bow_respect = _makeLoopClip('bow_respect', 1.2, {
+    spine: { times: t3, eulers: [[0.08, 0, 0], [0.46, 0, 0], [0.08, 0, 0]] },
+    head: { times: t3, eulers: [[0.10, 0, 0], [0.28, 0, 0], [0.10, 0, 0]] },
+  });
+  ANIM_CLIP_CACHE.panic_flail = _makeLoopClip('panic_flail', 0.6, {
+    spine: { times: [0, 0.15, 0.3, 0.45, 0.6], eulers: [[-0.08, 0, -0.08], [-0.10, 0, 0.08], [-0.08, 0, -0.08], [-0.10, 0, 0.08], [-0.08, 0, -0.08]] },
+    lUpperArm: { times: [0, 0.15, 0.3, 0.45, 0.6], eulers: [[-0.6, 0, -1.2], [-0.8, 0, -0.6], [-0.6, 0, -1.2], [-0.8, 0, -0.6], [-0.6, 0, -1.2]] },
+    rUpperArm: { times: [0, 0.15, 0.3, 0.45, 0.6], eulers: [[-0.8, 0, 0.6], [-0.6, 0, 1.2], [-0.8, 0, 0.6], [-0.6, 0, 1.2], [-0.8, 0, 0.6]] },
+  });
+  ANIM_CLIP_CACHE.lean_in = _makeLoopClip('lean_in', 1.2, {
+    spine: { times: t3, eulers: [[0.22, 0, 0], [0.26, 0.03, 0], [0.22, 0, 0]] },
+  });
+  ANIM_CLIP_CACHE.water_plant = _makeLoopClip('water_plant', 1.2, {
+    spine: { times: t3, eulers: [[0.12, 0.08, 0], [0.16, 0.12, 0], [0.12, 0.08, 0]] },
+    rUpperArm: { times: t3, eulers: [[-0.65, 0, 0.85], [-0.72, 0, 0.92], [-0.65, 0, 0.85]] },
+  });
+  ANIM_CLIP_CACHE.stamp_desk = _makeLoopClip('stamp_desk', 0.8, {
+    spine: { times: [0, 0.2, 0.4, 0.8], eulers: [[-0.08, 0, 0], [0.20, -0.06, 0], [0.06, 0, 0], [-0.08, 0, 0]] },
+    rUpperArm: { times: [0, 0.2, 0.4, 0.8], eulers: [[-1.1, 0, 0.4], [-0.45, 0, 0.2], [-0.6, 0, 0.25], [-1.1, 0, 0.4]] },
+  });
+  ANIM_CLIP_CACHE.film_phone = _makeLoopClip('film_phone', 1.2, {
+    spine: { times: t3, eulers: [[0.06, 0, 0], [0.08, 0.03, 0], [0.06, 0, 0]] },
+    rUpperArm: { times: t3, eulers: [[-1.20, 0, 0.30], [-1.25, 0, 0.32], [-1.20, 0, 0.30]] },
+  });
+  ANIM_CLIP_CACHE.dance_groove = _makeLoopClip('dance_groove', 0.8, {
+    spine: { times: [0, 0.2, 0.4, 0.6, 0.8], eulers: [[0.04, -0.14, 0.10], [0, 0, 0], [0.04, 0.14, -0.10], [0, 0, 0], [0.04, -0.14, 0.10]] },
+    lUpperArm: { times: [0, 0.2, 0.4, 0.6, 0.8], eulers: [[-0.4, 0, -1.1], [-0.2, 0, -0.7], [-0.4, 0, -1.3], [-0.2, 0, -0.7], [-0.4, 0, -1.1]] },
+    rUpperArm: { times: [0, 0.2, 0.4, 0.6, 0.8], eulers: [[-0.4, 0, 1.3], [-0.2, 0, 0.7], [-0.4, 0, 1.1], [-0.2, 0, 0.7], [-0.4, 0, 1.3]] },
+  }, { times: [0, 0.2, 0.4, 0.6, 0.8], vals: [0, 0, 0, 0, 0.07, 0, 0, 0, 0, 0, 0.07, 0, 0, 0, 0] });
+  ANIM_CLIP_CACHE.raise_weapon = _makeLoopClip('raise_weapon', 1.0, {
+    spine: { times: [0, 0.5, 1.0], eulers: [[-0.08, -0.14, 0], [-0.12, -0.16, 0], [-0.08, -0.14, 0]] },
+    rUpperArm: { times: [0, 0.5, 1.0], eulers: [[-0.80, 0, 1.65], [-0.88, 0, 1.72], [-0.80, 0, 1.65]] },
+  });
+  ANIM_CLIP_CACHE.thrust_lunge = _makeLoopClip('thrust_lunge', 0.8, {
+    spine: { times: [0, 0.25, 0.55, 0.8], eulers: [[-0.06, 0.18, 0], [0.24, -0.26, 0], [0.14, -0.14, 0], [-0.06, 0.18, 0]] },
+    rUpperArm: { times: [0, 0.25, 0.55, 0.8], eulers: [[-0.4, 0, 0.4], [-1.52, 0, 0.55], [-1.25, 0, 0.45], [-0.4, 0, 0.4]] },
+  });
+  return ANIM_CLIP_CACHE;
+}
+
+window.preloadAnimClips = async function(clipGlbMap) {
+  if (!clipGlbMap || typeof clipGlbMap !== 'object' || typeof THREE.GLTFLoader !== 'function') return 0;
+  const loader = new THREE.GLTFLoader();
+  let loaded = 0;
+  getHumanoidAnimClips();
+  for (const [name, b64] of Object.entries(clipGlbMap)) {
+    if (!name || !b64) continue;
+    try {
+      const binStr = atob(b64);
+      const bytes = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+      const gltf = await new Promise((resolve) => loader.parse(bytes.buffer, '', (r) => resolve(r), () => resolve(null)));
+      if (gltf && Array.isArray(gltf.animations) && gltf.animations.length > 0) {
+        ANIM_CLIP_CACHE[String(name)] = gltf.animations[0];
+        loaded++;
+      }
+    } catch (e) {}
+  }
+  return loaded;
+};
+
+function buildHumanoidRig() {
+  const mkBone = (name, x, y, z) => {
+    const b = new THREE.Bone();
+    b.name = name;
+    b.position.set(x, y, z);
+    return b;
+  };
+  const hips = mkBone('hips', 0, 0, 0);
+  const spine = mkBone('spine', 0, 0.18, 0);
+  const chest = mkBone('chest', 0, 0.34, 0);
+  const neck = mkBone('neck', 0, 0.24, 0);
+  const head = mkBone('head', 0, 0.14, 0);
+  hips.add(spine); spine.add(chest); chest.add(neck); neck.add(head);
+
+  const lShoulder = mkBone('lShoulder', -0.18, 0.18, 0);
+  const lUpperArm = mkBone('lUpperArm', -0.06, 0, 0);
+  const lForeArm = mkBone('lForeArm', 0, -0.34, 0);
+  chest.add(lShoulder); lShoulder.add(lUpperArm); lUpperArm.add(lForeArm);
+
+  const rShoulder = mkBone('rShoulder', 0.18, 0.18, 0);
+  const rUpperArm = mkBone('rUpperArm', 0.06, 0, 0);
+  const rForeArm = mkBone('rForeArm', 0, -0.34, 0);
+  chest.add(rShoulder); rShoulder.add(rUpperArm); rUpperArm.add(rForeArm);
+
+  const lThigh = mkBone('lThigh', -0.13, 0, 0);
+  const lShin = mkBone('lShin', 0, -0.43, 0);
+  const lFoot = mkBone('lFoot', 0, -0.43, 0);
+  hips.add(lThigh); lThigh.add(lShin); lShin.add(lFoot);
+
+  const rThigh = mkBone('rThigh', 0.13, 0, 0);
+  const rShin = mkBone('rShin', 0, -0.43, 0);
+  const rFoot = mkBone('rFoot', 0, -0.43, 0);
+  hips.add(rThigh); rThigh.add(rShin); rShin.add(rFoot);
+
+  const bones = { hips, spine, chest, neck, head, lShoulder, lUpperArm, lForeArm, rShoulder, rUpperArm, rForeArm, lThigh, lShin, lFoot, rThigh, rShin, rFoot };
+  const skeleton = new THREE.Skeleton(Object.values(bones));
+  return { hips, bones, skeleton };
+}
+
+function mapActionToClipName(action, isSpeaking, mood) {
+  const m = {
+    talk: isSpeaking ? 'talk_gesture' : 'idle_breathe',
+    walk: 'walk_confident',
+    run: 'run_panic',
+    sit: 'sit_chair',
+    drive: 'drive_wheel',
+    open_door: 'open_door',
+    throw: 'throw_toss',
+    point: 'point_forward',
+    recoil: 'shock_recoil',
+    laugh: 'laugh_bounce',
+    type: 'type_desk',
+    nod: 'nod_agree',
+    sneak: 'sneak_tiptoe',
+    celebrate: 'celebrate_jump',
+    facepalm: 'facepalm',
+    whisper: 'whisper_lean',
+    shiver: 'shiver_cold',
+    look_up: 'look_up',
+    bow: 'bow_respect',
+    panic: 'panic_flail',
+    lean_in: 'lean_in',
+    water_plant: 'water_plant',
+    stamp: 'stamp_desk',
+    film: 'film_phone',
+    dance: 'dance_groove',
+    raise_weapon: 'raise_weapon',
+    thrust: 'thrust_lunge',
+  };
+  if (m[action]) return m[action];
+  if (mood === 'shocked' || mood === 'panic') return 'shock_recoil';
+  return isSpeaking ? 'talk_gesture' : 'idle_breathe';
+}
+
 function buildCharacter(spec, opts) {
   const root = new THREE.Group();
+  const rig = buildHumanoidRig();
+  root.add(rig.hips);
+  const clips = getHumanoidAnimClips();
+  const mixer = new THREE.AnimationMixer(rig.hips);
+  const clipName = mapActionToClipName(opts.action || 'talk', Boolean(opts.isSpeaking), opts.mood);
+  const prevClipName = opts.prevAction ? mapActionToClipName(opts.prevAction, Boolean(opts.isSpeaking), opts.mood) : null;
+  const clipBlend = opts.cueBlend != null ? springEase(opts.cueBlend, 180, 14) : 1.0;
+  const curClip = clips[clipName] || clips.idle_breathe;
+  const curAct = mixer.clipAction(curClip);
+  curAct.enabled = true;
+  curAct.setEffectiveWeight(prevClipName && prevClipName !== clipName ? clipBlend : 1.0);
+  curAct.play();
+  if (prevClipName && prevClipName !== clipName && clips[prevClipName]) {
+    const prevAct = mixer.clipAction(clips[prevClipName]);
+    prevAct.enabled = true;
+    prevAct.setEffectiveWeight(1.0 - clipBlend);
+    prevAct.play();
+  }
+  const mixTime = opts.animateOnTwos ? Math.floor((opts.gt || 0) * 15) / 15 : (opts.gt || 0);
+  mixer.setTime(mixTime);
+  root.userData.skeleton = rig.skeleton;
+  root.userData.bones = rig.bones;
+  root.userData.animClip = clipName;
   const colorInt = parseInt((spec.outfit_color || '#1e293b').replace('#', ''), 16) || 0x1e293b;
   const rawGt = opts.gt || 0;
   const rawLt = opts.lt || 0;
@@ -1634,18 +1928,26 @@ function buildCharacter(spec, opts) {
   const legRBot = isBeanOrStick ? 0.034 : 0.038;
   const hipY = isBeanOrStick ? 0.86 : 0.90;
   const segLen = hipY / 2;
+  const mixerHipY = (rig.bones.hips.position.y || 0);
+  const mixerSpine = rig.bones.spine.rotation;
+  const legBoneArr = [rig.bones.lThigh, rig.bones.rThigh];
+  const shinBoneArr = [rig.bones.lShin, rig.bones.rShin];
 
   [-legSpread, legSpread].forEach((lx, idx) => {
     const phase = idx === 0 ? 0 : Math.PI;
-    const stride = isWalking
+    const boneThighX = legBoneArr[idx].rotation.x || 0;
+    const boneShinX = shinBoneArr[idx].rotation.x || 0;
+    const procStride = isWalking
       ? Math.sin(gt * stepRate + phase) * (isRunning ? 0.45 : 0.30)
       : (isDancing ? Math.sin(gt * 6.8 + phase) * 0.24 : 0);
-    const kneeBend = isWalking
+    const stride = Math.abs(boneThighX) > 0.01 ? boneThighX : procStride;
+    const procKnee = isWalking
       ? Math.max(0.06, -Math.sin(gt * stepRate + phase) * (isRunning ? 0.68 : 0.38))
       : (isDancing ? Math.max(0.12, Math.sin(gt * 6.8 + phase) * 0.32) : (action === 'sneak' ? 0.30 : 0));
+    const kneeBend = Math.abs(boneShinX) > 0.01 ? boneShinX : procKnee;
 
     const hip = new THREE.Group();
-    hip.position.set(lx + shiverX, hipY + crouchDrop + stepBob, 0);
+    hip.position.set(lx + shiverX, hipY + crouchDrop + stepBob + mixerHipY, 0);
     hip.rotation.x = stride;
     if (isDancing) hip.rotation.z = Math.sin(gt * 6.8) * 0.06;
     const hipBall = makeMesh(new THREE.SphereGeometry(legRTop, 10, 8), legMat, isBeanOrStick ? 0 : 1.02);
@@ -1688,9 +1990,9 @@ function buildCharacter(spec, opts) {
     ? Math.cos(gt * 6.8) * 0.16
     : (isWalking ? Math.sin(gt * stepRate) * 0.05 : (opts.isSpeaking ? Math.sin(gt * 1.2) * 0.02 : 0.0));
   const upperPivot = new THREE.Group();
-  upperPivot.position.set(shiverX, hipY + crouchDrop + stepBob, 0);
-  upperPivot.rotation.z = swayZ;
-  upperPivot.rotation.y = (opts.turnY || 0) + idleTwist;
+  upperPivot.position.set(shiverX, hipY + crouchDrop + stepBob + mixerHipY, 0);
+  upperPivot.rotation.z = swayZ + (mixerSpine.z || 0) * 0.7;
+  upperPivot.rotation.y = (opts.turnY || 0) + idleTwist + (mixerSpine.y || 0) * 0.8;
   const leanMap = {
     recoil: -0.22 * (0.4 + 0.6 * burstDamp), panic: -0.10, lean_in: 0.24, thrust: 0.18, peek: 0.14, sneak: 0.16,
     type: 0.14, run: 0.16, walk: 0.05, dance: -0.06 + Math.sin(gt * 6.8) * 0.08, shiver: 0.10, sweat: -0.04, nod: 0.03, drop: 0.14,
@@ -1936,6 +2238,14 @@ function solveArmTargets(action, opts, gt, isWalking, stepRate, isRight) {
     upZ = 0.34 + recPulse; upX = -0.68 - recPulse; elbZ = 0.28 + recPulse; elbX = -0.78;
   } else if (action === 'land_heavy') {
     upZ = 0.85; upX = -0.35; elbZ = 0.25; elbX = -0.45;
+  } else if (action === 'sit') {
+    upZ = 0.16; upX = -0.38; elbZ = 0.14; elbX = -0.62;
+  } else if (action === 'drive') {
+    upZ = 0.18; upX = -0.95; elbZ = 0.12; elbX = -0.48;
+  } else if (action === 'open_door') {
+    upZ = 0.28; upX = -0.92; elbZ = 0.16; elbX = -0.32;
+  } else if (action === 'throw') {
+    upZ = 0.42; upX = -1.35 * eSettle; elbZ = 0.20; elbX = -0.18;
   } else if (heldProp && heldProp !== 'none') {
     const propBob = Math.sin(gt * 4.2) * 0.09;
     upZ = 0.42 + propBob * 0.5; upX = -0.66 - propBob; elbZ = 0.50; elbX = -0.64 + propBob;
