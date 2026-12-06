@@ -1778,6 +1778,45 @@ def test_phase_s4_instanced_open_town_road_and_quality_budgets() -> None:
     assert errors == []
 
 
+def test_only_active_speaker_animates_mouth_and_pear_bean_rig() -> None:
+    import json
+    from playwright.sync_api import sync_playwright
+    from creatoros.cartoon_visuals import CARTOON_STAGE_HTML
+
+    errors: list[str] = []
+    beat = {
+        "beat_id": "spk_check",
+        "setting": "village_square",
+        "scene_palette": "warm_day",
+        "weather": "clear",
+        "shot_type": "character_scene",
+        "camera": "two_shot",
+        "transition": "cut",
+        "speak_mode": "dialogue",
+        "active_speaker": 0,
+        "_viseme": 4,
+        "mood": "shocked",
+        "cast": [
+            {"name": "Hero", "character_style": "pill_stickman", "hat": "cap", "outfit_color": "#facc15", "shirt_style": "overalls"},
+            {"name": "Buddy", "character_style": "pill_stickman", "hat": "hard_hat", "outfit_color": "#22c55e", "shirt_style": "hoodie"},
+        ],
+    }
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True)
+        pg = b.new_page(viewport={"width": 1080, "height": 1920})
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.set_content(CARTOON_STAGE_HTML, wait_until="load")
+        pg.evaluate(f"(() => {{ window.renderFrame({json.dumps(beat)}, 0.5, 2.0, 0.85, 0.5); }})()")
+        keys = pg.evaluate("Object.keys(faceTexCache)")
+        b.close()
+    assert errors == []
+    # Speaker (actor 0, shocked) uses viseme 4 while silent listener (actor 1, deadpan) stays locked on viseme 0
+    assert any(k.startswith("v2_shocked|4|") for k in keys)
+    assert any(k.startswith("v2_deadpan|0|") for k in keys)
+    assert not any(k.startswith("v2_deadpan|4|") for k in keys)
+
+
+
 
 
 
