@@ -1349,7 +1349,7 @@ def build_custom_script_storyboard(
                 "For `story_objects` (0-3 items per beat): use any built-in object OR invent any needed object name (e.g. `sun`, `earth`, `moon`, `photon_particle`, `galaxy_stars`, `countdown_timer`) — missing 3D objects are automatically synthesized and saved to the asset library!\n"
                 "Valid `camera`: establishing_crane, crane_pullback, desk_closeup, impact_shake, two_shot, over_shoulder, close_up, reaction_cut, dramatic_zoom, dutch_tilt, orbit_pan, low_angle, wide_shot.\n"
                 "Valid `transition`: whip_left, whip_right, zoom_punch, iris_pop, fade_black, cut.\n"
-                "Valid `shot_type`: use `character_scene` on EVERY action/story beat; use `cutaway_newspaper`, `cutaway_document`, or `cutaway_blueprint` ONLY when literally reading a newspaper, official order, or blueprint (NEVER `cutaway_tag` or `cutaway_sign`).\n"
+                "Valid `shot_type`: use `character_scene` on action/story beats; use `cutaway_newspaper`, `cutaway_document`, `cutaway_blueprint`, or `cutaway_diagram` when showing headlines, official orders, blueprints, maps, or data comparisons (NEVER `cutaway_tag` or `cutaway_sign`).\n"
                 "Valid `scene_palette`: warm_day, sunset_gold, noir_night, tension_red, royal_interior, ocean_breeze.\n"
                 "Valid `action`: talk, walk, run, raise_weapon, thrust, block, sweat, lean_in, peek, drop, nod, sneak, film, water_plant, type, recoil, whisper, shush, point, celebrate, panic, facepalm, stamp.\n"
                 "Valid `prop`: none, spear, shield, sword, candle, crown, phone, coffee, microphone, money_bag, cash_stack, blueprint, document, trophy, wrench, magnifying_glass, megaphone, briefcase.\n"
@@ -1492,6 +1492,7 @@ def _sanitize_storyboard_payload(
         "cutaway_tag",
         "cutaway_sign",
         "cutaway_blueprint",
+        "cutaway_diagram",
     }
     valid_palettes = {"warm_day", "sunset_gold", "noir_night", "tension_red", "royal_interior", "ocean_breeze"}
     valid_weather = {"auto", "clear", "clouds", "snow", "rain", "night_stars", "embers", "none"}
@@ -1774,8 +1775,8 @@ def _sanitize_storyboard_payload(
         # Upgrade flat poster/sign cutaways into live animated 3D character_scene visuals; keep newspaper/doc/blueprint ONLY when reading documents
         if raw_shot in ("cutaway_tag", "cutaway_sign"):
             raw_shot = "character_scene"
-        elif raw_shot in ("cutaway_newspaper", "cutaway_document", "cutaway_blueprint") and not any(
-            k in beat_only_ctx for k in ("news", "headline", "paper", "article", "report", "document", "letter", "order", "petition", "contract", "decree", "blueprint", "diagram", "plan", "map", "record", "अखबार", "कागज", "रिपोर्ट")
+        elif raw_shot in ("cutaway_newspaper", "cutaway_document", "cutaway_blueprint", "cutaway_diagram") and not any(
+            k in beat_only_ctx for k in ("news", "headline", "paper", "article", "report", "document", "letter", "order", "petition", "contract", "decree", "blueprint", "diagram", "plan", "map", "record", "chart", "compare", "route", "अखबार", "कागज", "रिपोर्ट", "नक्शा")
         ):
             raw_shot = "character_scene"
         beat["shot_type"] = raw_shot

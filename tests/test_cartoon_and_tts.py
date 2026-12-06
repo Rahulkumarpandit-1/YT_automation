@@ -1997,6 +1997,38 @@ def test_phase_p3_dynamic_open_landscape_and_plaza_world_spec() -> None:
     assert errors == []
 
 
+def test_phase_p4_animated_25d_cutaways() -> None:
+    import base64
+    import json
+    from playwright.sync_api import sync_playwright
+    from creatoros.cartoon_visuals import CARTOON_STAGE_HTML
+
+    errors: list[str] = []
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True)
+        pg = b.new_page(viewport={"width": 1080, "height": 1920})
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.set_content(CARTOON_STAGE_HTML, wait_until="load")
+        for idx, st in enumerate(("cutaway_newspaper", "cutaway_document", "cutaway_blueprint", "cutaway_diagram")):
+            beat = {
+                "beat_id": f"p4_{idx}",
+                "setting": "city_avenue",
+                "scene_palette": "warm_day",
+                "weather": "clear",
+                "shot_type": st,
+                "prop_text": "CLASSIFIED ROUTE",
+                "headline": "BREAKING DISCOVERY",
+                "subtext": "Step by step trajectory",
+                "camera": "two_shot",
+                "transition": "cut",
+                "cast": [],
+            }
+            b64 = pg.evaluate(f"(() => {{ window.renderFrame({json.dumps(beat)}, 0.35, 2.0, 0.0, {idx * 0.7:.2f}); return window.captureFrameB64(); }})()")
+            assert len(base64.b64decode(b64)) > 14_000
+        b.close()
+    assert errors == []
+
+
 
 
 

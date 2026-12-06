@@ -3247,9 +3247,17 @@ function makeCutawayRig(shotType, propText, headline, subtext, localSec) {
       for (let ly = 735; ly < 940; ly += 28) {
         g.fillRect(80, ly, 270, 12); g.fillRect(410, ly, 270, 12);
       }
+      // Animated red marker highlight sweep under breaking headline
+      const hlProg = Math.min(1.0, Math.max(0.0, (localSec - 0.18) / 0.35));
+      g.fillStyle = 'rgba(239, 68, 68, 0.32)';
+      g.fillRect(76, 230, Math.round((w - 152) * hlProg), 22);
     });
+    const spinT = Math.min(1.0, localSec / 0.32);
+    const spinEase = easeOutBack(spinT);
     const paper = makeMesh(new THREE.BoxGeometry(2.6, 3.4, 0.08), toonMat(0xffffff, { map: tex }), 1.03);
-    paper.position.set(0, 2.25, 0.4); paper.rotation.x = -0.18;
+    paper.position.set(0, 2.25, 0.4);
+    paper.rotation.set(-0.18, 0, (1.0 - spinEase) * 1.9);
+    paper.scale.setScalar(0.28 + 0.72 * spinEase);
     rig.add(paper);
     return { rig, disposable: [tex] };
   }
@@ -3348,6 +3356,38 @@ function makeCutawayRig(shotType, propText, headline, subtext, localSec) {
     panel.position.set(0.05, 1.24, 0.22);
     panel.scale.x = 0.25 + 0.75 * easeOutBack(foldT);
     rig.add(panel);
+    return { rig, disposable: [tex] };
+  }
+
+  if (shotType === 'cutaway_diagram') {
+    const prog = Math.min(1.0, localSec / 0.65);
+    const tex = makeCanvasTex(null, 800, 1000, (g, w, h) => {
+      g.fillStyle = '#0f172a'; g.fillRect(0, 0, w, h);
+      g.strokeStyle = 'rgba(56, 189, 248, 0.18)'; g.lineWidth = 2;
+      for (let i = 0; i < w; i += 48) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, h); g.stroke(); }
+      for (let j = 0; j < h; j += 48) { g.beginPath(); g.moveTo(0, j); g.lineTo(w, j); g.stroke(); }
+      g.strokeStyle = '#38bdf8'; g.lineWidth = 10; g.strokeRect(24, 24, w - 48, h - 48);
+      g.fillStyle = '#facc15'; g.font = '900 54px "Arial Black", Impact, sans-serif'; g.textAlign = 'center';
+      g.fillText(titleText.slice(0, 18), w / 2, 120, w - 96);
+      // Animated glowing trajectory arc A -> B
+      g.strokeStyle = '#4ade80'; g.lineWidth = 10; g.setLineDash([22, 14]);
+      g.beginPath();
+      g.moveTo(130, 720);
+      g.quadraticCurveTo(w / 2, 260, 130 + (w - 260) * prog, 720 - Math.sin(prog * Math.PI) * 260);
+      g.stroke(); g.setLineDash([]);
+      g.fillStyle = '#ef4444'; g.beginPath(); g.arc(130, 720, 22, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#22c55e'; g.beginPath(); g.arc(w - 130, 720, 22 * prog + 4, 0, Math.PI * 2); g.fill();
+      if (sub) {
+        g.fillStyle = '#e2e8f0'; g.font = 'bold 34px Arial, sans-serif';
+        g.fillText(sub.slice(0, 30), w / 2, h - 88, w - 96);
+      }
+    });
+    const popS = 0.72 + 0.28 * easeOutBack(Math.min(1.0, localSec / 0.28));
+    const board = makeMesh(new THREE.BoxGeometry(2.8, 3.5, 0.10), toonMat(0xffffff, { map: tex }), 1.04);
+    board.position.set(0, 2.35, 0.45);
+    board.rotation.y = Math.sin(localSec * 1.4) * 0.08;
+    board.scale.setScalar(popS);
+    rig.add(board);
     return { rig, disposable: [tex] };
   }
 
