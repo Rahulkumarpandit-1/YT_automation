@@ -838,7 +838,7 @@ const SKIN_PALETTES = {
   noir_shadow: ['#090d16', 'rgba(56,189,248,0.26)'],
 };
 const faceTexCache = {};
-function makeFaceTexture(mood, mouthOpen, blink, accessory, lookDir, skinTone, mouthShapeMix, visemeOverride, browRaise) {
+function makeFaceTexture(mood, mouthOpen, blink, accessory, lookDir, skinTone, mouthShapeMix, visemeOverride, browRaise, sunBiasX) {
   const rawVis = (visemeOverride != null && visemeOverride >= 0)
     ? visemeOverride
     : (mouthOpen >= 0.72 ? 4 : (mouthOpen >= 0.46 ? (mouthShapeMix ? 3 : 2) : (mouthOpen >= 0.20 ? 2 : (mouthOpen >= 0.08 ? 1 : 0))));
@@ -847,7 +847,8 @@ function makeFaceTexture(mood, mouthOpen, blink, accessory, lookDir, skinTone, m
   const st = SKIN_PALETTES[skinTone] ? skinTone : 'stickman_white';
   const isVectorWhite = (st === 'stickman_white' || st === 'cartoon_white');
   const brB = browRaise ? 1 : 0;
-  const fKey = `v2_${mood}|${viseme}|${blink ? 1 : 0}|${accessory || 'none'}|${lookBucket}|${st}|${brB}`;
+  const sb = sunBiasX > 0.2 ? 1 : (sunBiasX < -0.2 ? -1 : 0);
+  const fKey = `v2_${mood}|${viseme}|${blink ? 1 : 0}|${accessory || 'none'}|${lookBucket}|${st}|${brB}|${sb}`;
   if (faceTexCache[fKey]) return faceTexCache[fKey];
   const c = document.createElement('canvas');
   c.width = 768; c.height = 768;
@@ -858,14 +859,15 @@ function makeFaceTexture(mood, mouthOpen, blink, accessory, lookDir, skinTone, m
   g.fillStyle = baseSkin;
   g.fillRect(0, 0, 512, 512);
   if (isVectorWhite) {
-    // Soft Ricks-Clips 2.5D directional shading: upper-left highlight + lower-right crescent shadow
-    const wHi = g.createRadialGradient(180, 170, 20, 200, 190, 210);
+    // Sun-following ball face shading (highlight + opposite crescent shadow)
+    const sx = sb * 42;
+    const wHi = g.createRadialGradient(210 + sx, 168, 20, 224 + sx, 190, 210);
     wHi.addColorStop(0.0, 'rgba(255,255,255,1)');
     wHi.addColorStop(1.0, 'rgba(255,255,255,0)');
     g.fillStyle = wHi; g.fillRect(0, 0, 512, 512);
-    const wRim = g.createRadialGradient(212, 198, 128, 284, 284, 278);
+    const wRim = g.createRadialGradient(246 - sx, 202, 126, 256 - sx * 1.1, 286, 276);
     wRim.addColorStop(0.0, 'rgba(255,255,255,0)');
-    wRim.addColorStop(0.66, 'rgba(255,255,255,0)');
+    wRim.addColorStop(0.65, 'rgba(255,255,255,0)');
     wRim.addColorStop(1.0, 'rgba(148,163,184,0.48)');
     g.fillStyle = wRim; g.fillRect(0, 0, 512, 512);
   } else {
@@ -4623,7 +4625,7 @@ function drawCueEffectsOverlay(cam, globalFx, globalFxAge, beat, localSec) {
   // Animated number counter overlay for stat_callout beats (or Beat-0 numeric hook oddity already shown at t=0)
   if (beat && (beat.scene_type === 'stat_callout' || beat.is_beat_zero || beat.beat_id === 'beat_1') && beat.stat_value) {
     const m = String(beat.stat_value).match(/^([^\d]*)(\d+(?:\.\d+)?)(.*)$/);
-    if (m && !(m[1] === '' && m[3] === '' && (m[2] === '0' || m[2] === '1'))) {
+    if (m && !(m[1] === '' && (m[3] === '' || m[3] === '%') && (m[2] === '0' || m[2] === '1'))) {
       const p = (beat.is_beat_zero || beat.beat_id === 'beat_1') ? 1.0 : Math.min(1.0, localSec / 0.65);
       const target = parseFloat(m[2]);
       const curVal = Number.isInteger(target) ? Math.round(target * p) : (target * p).toFixed(1);
@@ -4699,6 +4701,14 @@ function drawPostPolish(globalSec, cam, localSec) {
     ctx.fillRect(0, 0, 1080, 1920);
     ctx.restore();
   }
+  // Subtle cinematic edge vignette (animated-shorts-kit Video.tsx polish)
+  ctx.save();
+  const vig = ctx.createRadialGradient(540, 960, 420, 540, 960, 1180);
+  vig.addColorStop(0.0, 'rgba(0, 0, 0, 0)');
+  vig.addColorStop(1.0, 'rgba(6, 10, 20, 0.20)');
+  ctx.fillStyle = vig;
+  ctx.fillRect(0, 0, 1080, 1920);
+  ctx.restore();
 }
 
 // ---------- Data-Driven Parametric 3D Prop Builder (Zero Hardcoding!) ----------
@@ -5433,7 +5443,10 @@ function computeCameraPose(cam, opts) {
     pos = sampleSplineCam([[groupMidX + driftX * 0.3, 1.95, 6.8], [groupMidX + 1.1, 3.8, 10.2], [groupMidX + driftX * 0.5, 5.8, 13.0]], ePull);
     look = [groupMidX, 1.65 - ePull * 0.25, -3.2 * ePull - 0.4];
   } else if (cam === 'desk_closeup') {
-    fov = 37; pos = sampleSplineCam([[0.45, 3.65, 4.1], [0.15, 3.45, 3.7], [-0.25, 3.35, 3.45]], smoothT); look = [0, 1.25, -0.2];
+    const dcX = (primaryObjPos && Array.isArray(primaryObjPos)) ? primaryObjPos[0] : groupMidX;
+    const dcY = (primaryObjPos && Array.isArray(primaryObjPos)) ? primaryObjPos[1] : 1.25;
+    const dcZ = (primaryObjPos && Array.isArray(primaryObjPos)) ? primaryObjPos[2] : -0.2;
+    fov = 38; pos = sampleSplineCam([[dcX + 0.45, dcY + 2.1, dcZ + 4.1], [dcX + 0.15, dcY + 1.9, dcZ + 3.7], [dcX - 0.25, dcY + 1.8, dcZ + 3.45]], smoothT); look = [dcX, dcY, dcZ];
   } else if (cam === 'impact_shake') {
     const damp = Math.exp(-(camAge != null ? camAge : localSec) * 6.5);
     const sx = Math.sin(globalSec * 52.0) * 0.20 * damp;
