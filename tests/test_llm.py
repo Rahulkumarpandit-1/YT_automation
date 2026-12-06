@@ -374,6 +374,20 @@ def test_phase_s7_hook_candidates_validation_and_qa_retry(tmp_path) -> None:
     }
 
     asset_resp = {"objects": {"glowing_fridge_lock": [{"shape": "box", "color": "#f59e0b", "emissive": "#f59e0b"}]}}
+    premise_ok_resp = {
+        "judgements": [
+            {"idx": 1, "keeps_premise": True, "reason": "Direct 3 AM fridge horror"},
+            {"idx": 2, "keeps_premise": True, "reason": "Fridge lock mystery"},
+            {"idx": 3, "keeps_premise": True, "reason": "Fridge frost anomaly"},
+        ]
+    }
+    rank_3am_resp = {
+        "ranked": [
+            {"idx": 0, "rank": 1, "clarity_ok": True, "clarity_score": 9, "reason": "Immediate concrete dread"},
+            {"idx": 1, "rank": 2, "clarity_ok": True, "clarity_score": 8, "reason": "Clear question"},
+            {"idx": 2, "rank": 3, "clarity_ok": True, "clarity_score": 7, "reason": "Frost stat"},
+        ]
+    }
     retry_hooks = {
         "hook_candidates": scored_payload["hook_candidates"],
     }
@@ -381,8 +395,12 @@ def test_phase_s7_hook_candidates_validation_and_qa_retry(tmp_path) -> None:
         side_effect=[
             httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(scored_payload)}]}}]}),
             httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(scored_payload)}]}}]}),
+            httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(premise_ok_resp)}]}}]}),
+            httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(rank_3am_resp)}]}}]}),
             httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(asset_resp)}]}}]}),
             httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(retry_hooks)}]}}]}),
+            httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(premise_ok_resp)}]}}]}),
+            httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(rank_3am_resp)}]}}]}),
         ]
     )
     settings = Settings(GEMINI_API_KEY="fake-gemini", cache_dir=tmp_path)
@@ -406,30 +424,39 @@ def test_phase_s7_hook_candidates_validation_and_qa_retry(tmp_path) -> None:
 
 @respx.mock
 def test_s7_followup_tighten_premise_rank_script_and_factcheck(tmp_path) -> None:
-    from creatoros.llm import _score_hook_candidates_list, _verify_hook_claims_against_sources, validate_opening_hook
+    from creatoros.llm import (
+        _HOOK_NUMBER_RE,
+        _SCENE_SETUP_RE,
+        LLMRouter,
+        _force_rank_valid_candidates,
+        _score_hook_candidates_list,
+        _verify_hook_claims_against_sources,
+        validate_opening_hook,
+    )
 
     cfg = Settings(GEMINI_API_KEY="fake-gemini", cache_dir=tmp_path, hook_max_words_en=10, hook_max_words_hi=12)
     assert cfg.hook_word_limit("en") == 10
     assert cfg.hook_word_limit("hinglish") == 12
     assert cfg.hook_word_limit("hi") == 12
 
-    # 1. Word limit difference (11 words passes Hindi/Hinglish <=12, fails English <=10)
+    # 1. Word limit difference (11 words passes Hindi/Hinglish <=12, fails English <=10) & Devanagari boundary regexes
     hi_11 = "आज सुबह हमारे शहर में इंसान पाँच सेंटीमीटर छोटा होकर उठा कैसे!"
     assert validate_opening_hook(hi_11, genre="alt_world", language="hinglish", topic="इस शहर में लोग हर सुबह 5 सेंटीमीटर छोटे होकर उठते हैं", settings=cfg)[0] is True
     en_11 = "One two three four five six seven eight nine ten eleven!"
     assert validate_opening_hook(en_11, genre="mystery", language="en", settings=cfg)[0] is False
+    # Devanagari matra/anusvara word-boundary handling matches standalone words cleanly
+    assert _SCENE_SETUP_RE.search("1932 में ऑस्ट्रेलिया हार गया") is not None
+    assert _HOOK_NUMBER_RE.search("कमरे में दो सांसें!") is not None
+    assert _HOOK_NUMBER_RE.search("आधा शहर खाली था।") is not None
 
-    # 2. Standalone premise check rejects disconnected side-gags (drops "5 cm shrink" rule)
-    prem = "इस शहर में लोग हर सुबह 5 सेंटीमीटर छोटे होकर उठते हैं"
-    assert validate_opening_hook("मेरी शर्ट आज मुझे पैराशूट की तरह पहननी पड़ी!", genre="alt_world", language="hinglish", topic=prem, settings=cfg)[0] is False
-    assert validate_opening_hook("इस शहर में लोग हर सुबह 5 सेमी घटते क्यों हैं?", genre="alt_world", language="hinglish", topic=prem, settings=cfg)[0] is True
-
-    # 3. Studio script check rejects pure Roman Hinglish spoken narration in 'hinglish' mode
+    # 2. Studio script check rejects pure Roman Hinglish spoken narration in 'hinglish' mode
     ok_roman, reasons_roman = validate_opening_hook("Padosi har raat nakli paudhon ko paani kyun pilata hai?", genre="twist_story", language="hinglish", settings=cfg)
     assert ok_roman is False
     assert any("devanagari" in r.lower() for r in reasons_roman)
 
-    # 4. Length-only reject gets tightened once by LLM and wins via forced ranking (no identical 9/10 ties)
+    # 3. Standalone premise check via LLM rubric rejects disconnected side-gags, length-only reject tightens,
+    #    clarity beats vague melodrama, and descriptive + quantitative overclaims get toned down.
+    prem = "इस शहर में लोग हर सुबह 5 सेंटीमीटर छोटे होकर उठते हैं"
     overlong_cand = {
         "opener": "इस शहर में हर सुबह उठते ही इंसान पांच सेंटीमीटर छोटा होकर उठता क्यों है!",
         "caption": "Is shehar mein har subah 5 cm kam kyun hota hai?",
@@ -444,44 +471,76 @@ def test_s7_followup_tighten_premise_rank_script_and_factcheck(tmp_path) -> None
         "rank": 1,
         "rank_reason": "Tied initial rank",
     }
+    off_premise_cand = {
+        "opener": "मेरी शर्ट आज मुझे पैराशूट की तरह पहननी पड़ी!",
+        "caption": "Meri shirt parachute ban gayi!",
+        "visual_element": "giant shirt",
+        "rank": 1,
+        "rank_reason": "Funny visual",
+    }
+
+    prem_single_fail = {"judgements": [{"idx": 0, "keeps_premise": False, "reason": "Mentions big shirt without daily 5cm shrink rule"}]}
     tighten_resp = {"tightened": [{"idx": 0, "opener": "इस शहर में लोग रोज़ सुबह 5 सेमी छोटे क्यों होते हैं?", "caption": "Har subah 5 cm chote kyun?"}]}
-    rank_resp = {"ranked": [{"idx": 0, "rank": 1, "reason": "Clearer direct question & premise hook"}, {"idx": 1, "rank": 2, "reason": "Good urgency but less direct"}]}
+    prem_batch_resp = {
+        "judgements": [
+            {"idx": 0, "keeps_premise": True, "reason": "Preserves daily 5cm shrink premise"},
+            {"idx": 1, "keeps_premise": True, "reason": "Mentions 5cm daily shrink"},
+            {"idx": 2, "keeps_premise": False, "reason": "Drops 5cm daily shrink premise"},
+        ]
+    }
+    rank_resp = {
+        "ranked": [
+            {"idx": 0, "rank": 1, "clarity_ok": True, "clarity_score": 9, "reason": "Clearer direct question & premise hook"},
+            {"idx": 1, "rank": 2, "clarity_ok": True, "clarity_score": 7, "reason": "Good urgency but less direct"},
+        ]
+    }
+    clarity_override_rank = {
+        "ranked": [
+            {"idx": 0, "rank": 1, "clarity_ok": False, "clarity_score": 3, "reason": "Dramatic buzzwords blur what happens"},
+            {"idx": 1, "rank": 2, "clarity_ok": True, "clarity_score": 9, "reason": "Concrete clear visual premise"},
+        ]
+    }
+    quant_fact_resp = {
+        "supported": False,
+        "issue": "Source never confirms half the internet failed",
+        "verified_opener": "Eleven lines of deleted code crashed thousands of apps.",
+        "verified_caption": "11 lines crashed thousands of apps",
+    }
+    desc_fact_resp = {
+        "supported": False,
+        "issue": "Sources describe normal wild emus, not giant emus",
+        "verified_opener": "Why did 20,000 wild emus outsmart machine guns?",
+        "verified_caption": "20,000 wild emus beat machine guns",
+    }
 
     respx.post(url__startswith="https://generativelanguage.googleapis.com/").mock(
         side_effect=[
+            httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(prem_single_fail)}]}}]}),
             httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(tighten_resp)}]}}]}),
+            httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(prem_batch_resp)}]}}]}),
             httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(rank_resp)}]}}]}),
-            httpx.Response(
-                200,
-                json={
-                    "candidates": [
-                        {
-                            "content": {
-                                "parts": [
-                                    {
-                                        "text": json.dumps(
-                                            {
-                                                "supported": False,
-                                                "issue": "Source never confirms half the internet failed",
-                                                "verified_opener": "Eleven lines of deleted code crashed thousands of apps.",
-                                                "verified_caption": "11 lines crashed thousands of apps",
-                                            }
-                                        )
-                                    }
-                                ]
-                            }
-                        }
-                    ]
-                },
-            ),
+            httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(clarity_override_rank)}]}}]}),
+            httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(quant_fact_resp)}]}}]}),
+            httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(desc_fact_resp)}]}}]}),
         ]
     )
-    from creatoros.llm import LLMRouter
 
     router = LLMRouter(cfg)
     try:
+        # Standalone premise rubric rejection on validate_opening_hook(..., router=router)
+        ok_prem, prem_reasons = validate_opening_hook(
+            off_premise_cand["opener"],
+            genre="alt_world",
+            language="hinglish",
+            topic=prem,
+            settings=cfg,
+            router=router,
+        )
+        assert ok_prem is False
+        assert any("core premise" in r.lower() for r in prem_reasons)
+
         cands, best = _score_hook_candidates_list(
-            [overlong_cand, short_cand],
+            [overlong_cand, short_cand, off_premise_cand],
             genre="alt_world",
             language="hinglish",
             topic=prem,
@@ -490,10 +549,25 @@ def test_s7_followup_tighten_premise_rank_script_and_factcheck(tmp_path) -> None
         )
         assert best is not None
         assert best["opener"] == "इस शहर में लोग रोज़ सुबह 5 सेमी छोटे क्यों होते हैं?"
+        assert cands[2]["valid"] is False
         assert {c["rank"] for c in cands if c["valid"]} == {1, 2}
 
-        # 5. Factual verification rewrites unsupported overclaims in mystery / true_story
-        verified = _verify_hook_claims_against_sources(
+        # Clarity/concreteness beats dramatic ambiguity in forced ranking
+        ranked_clear = _force_rank_valid_candidates(
+            router,
+            [
+                {"opener": "A cursed emerald tempest devoured every greedy soul overnight!", "visual_element": "storm"},
+                {"opener": "My backyard tree grew crisp hundred-dollar bills instead of leaves.", "visual_element": "dollar tree"},
+            ],
+            topic="What if every family grew a real money tree",
+            genre="whatif",
+            language="en",
+        )
+        assert "hundred-dollar bills" in ranked_clear[0]["opener"]
+        assert ranked_clear[0]["clarity_ok"] is True
+
+        # Quantitative AND descriptive overclaim fact-checking
+        verified_quant = _verify_hook_claims_against_sources(
             router,
             chosen_hook={"opener": "Eleven lines of text paralyzed half the internet.", "caption": "Half internet", "rank": 1, "rank_reason": "Punchy"},
             topic="Left-pad npm incident",
@@ -504,8 +578,22 @@ def test_s7_followup_tighten_premise_rank_script_and_factcheck(tmp_path) -> None
             lang_block="",
             settings=cfg,
         )
-        assert "half the internet" not in verified["opener"].lower()
-        assert "thousands of apps" in verified["opener"].lower()
+        assert "half the internet" not in verified_quant["opener"].lower()
+        assert "thousands of apps" in verified_quant["opener"].lower()
+
+        verified_desc = _verify_hook_claims_against_sources(
+            router,
+            chosen_hook={"opener": "How did 20,000 giant emus defeat the army?", "caption": "Giant emus", "rank": 1, "rank_reason": "Dramatic"},
+            topic="1932 Great Emu War",
+            context="Fact f1: Australian soldiers with machine guns failed to cull ~20,000 wild emus.",
+            genre="true_story",
+            language="en",
+            word_limit=10,
+            lang_block="",
+            settings=cfg,
+        )
+        assert "giant emus" not in verified_desc["opener"].lower()
+        assert "wild emus" in verified_desc["opener"].lower()
     finally:
         router.close()
 

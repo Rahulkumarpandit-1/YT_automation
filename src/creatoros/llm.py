@@ -499,77 +499,49 @@ _CREATIVE_STORY_MODES = {"whatif", "alt_world", "twist_story", "comedy_skit", "h
 _HORROR_MODE_PAT = re.compile(r"\b(horror|ghost|haunt|scary|coffin|creepy|stalker|shadow|cursed|demon|nightmare|whisper|3\s*am|3:14\s*am)\b")
 _COMEDY_MODE_PAT = re.compile(r"\b(comedy|funny|skit|intern|coffee\s+machine|awkward|prank|meme|npc|boss|fired|vendor|chai|vibecod)\b")
 _MOVIE_MODE_PAT = re.compile(r"\b(snowpiercer|severance|parasite|squid\s+game|inception|interstellar|movie|series|episode|tail\s+section)\b")
+# Devanagari matras/anusvara (U+0900..U+097F) count as \W under Python \b, so use explicit Unicode boundaries.
+_WB_L = r"(?<![\w\u0900-\u097f])"
+_WB_R = r"(?![\w\u0900-\u097f])"
+
 _SCENE_SETUP_RE = re.compile(
     r"^\s*(?:"
-    r"in\s+(?:the\s+)?\d{3,4}s?\b|\d{3,4}\s*में\b|सन\s*\d{3,4}\b|"
+    rf"{_WB_L}in\s+(?:the\s+)?\d{{3,4}}s?{_WB_R}|"
+    rf"\d{{3,4}}\s*में{_WB_R}|{_WB_L}सन\s*\d{{3,4}}{_WB_R}|"
     r"(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d+|"
-    r"ek\s+(?:din|baar|samay|ladka|ladki|aadmi|aurat|gaon|shehar|raat)\b|"
-    r"ek\b(?!\s*(?:inch|minute|second|baje|percent|crore|lakh|rupaya|dollar|haath|saas|लाश|खून|चीख|बम))|"
-    r"एक\s+(?:दिन|बार|समय|लड़का|लड़की|आदमी|औरत|गाँव|शहर)\b|"
-    r"a\s+(?:woman|man|boy|girl|guy|person|kid|king|queen|village|town)\b|"
-    r"there\s+(?:was|were|once)|once\s+upon|long\s+ago|बहुत\s+समय\s+पहले|"
-    r"today\s+we|in\s+this\s+video|let's\s+talk|this\s+story|इस\s+कहानी\s+में"
+    rf"{_WB_L}ek\s+(?:din|baar|samay|ladka|ladki|aadmi|aurat|gaon|shehar|raat){_WB_R}|"
+    rf"{_WB_L}ek{_WB_R}(?!\s*(?:inch|minute|second|baje|percent|crore|lakh|rupaya|dollar|haath|saas|लाश|खून|चीख|बम))|"
+    rf"{_WB_L}एक\s+(?:दिन|बार|समय|लड़का|लड़की|आदमी|औरत|गाँव|शहर){_WB_R}|"
+    rf"{_WB_L}a\s+(?:woman|man|boy|girl|guy|person|kid|king|queen|village|town){_WB_R}|"
+    rf"{_WB_L}(?:there\s+(?:was|were|once)|once\s+upon|long\s+ago|बहुत\s+समय\s+पहले|today\s+we|in\s+this\s+video|let's\s+talk|this\s+story|इस\s+कहानी\s+में){_WB_R}"
     r")",
     re.IGNORECASE,
 )
 
 _HOOK_NUMBER_RE = re.compile(
-    r"(?:\d+|"
-    r"\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+    rf"(?:\d+|{_WB_L}(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
     r"hundred|thousand|million|billion|twice|double|half|"
-    r"एक|दो|तीन|चार|पाँच|पांच|छह|सात|आठ|नौ|दस|सौ|हजार|हज़ार|लाख|करोड़|आधा)\b)",
+    rf"एक|दो|तीन|चार|पाँच|पांच|छह|सात|आठ|नौ|दस|सौ|हजार|हज़ार|लाख|करोड़|आधा){_WB_R})",
     re.IGNORECASE,
 )
 
 _HOOK_CONTRADICTION_RE = re.compile(
-    r"(?:"
-    r"\b(?:never|but|yet|except|instead|impossible|without|until|despite|backward|backwards|"
-    r"plastic|fake|lying|liar|invisible|empty|nobody|nothing|alive|dead|par|lekin|magar|sirf|bina|ulta|nakli|jhoot)\b|"
+    rf"{_WB_L}(?:"
+    r"never|but|yet|except|instead|impossible|without|until|despite|backward|backwards|"
+    r"plastic|fake|lying|liar|invisible|empty|nobody|nothing|alive|dead|par|lekin|magar|sirf|bina|ulta|nakli|jhoot|"
     r"लेकिन|पर|मगर|सिवाय|नहीं|बिना|कभी\s+नहीं|उल्टा|नकली|झूठ|जिंदा|ज़िंदा|अदृश्य|प्लास्टिक|खाली"
-    r")",
+    rf"){_WB_R}",
     re.IGNORECASE,
 )
 
 _HOOK_THREAT_ODDITY_RE = re.compile(
-    r"(?:"
-    r"[?!—]|"
-    r"\b(?:warning|alert|threat|kill|killed|dead|die|died|dying|broke|broken|crash|trap|trapped|"
+    rf"(?:[?!—]|{_WB_L}(?:"
+    r"warning|alert|threat|kill|killed|dead|die|died|dying|broke|broken|crash|trap|trapped|"
     r"scream|screamed|blood|ghost|haunted|missing|stolen|fired|arrested|shrink|shrunk|secret|"
     r"poison|burn|burned|explode|breathe|breathing|glowing|flashed|stopped|vanished|weird|strange|"
-    r"chot|khoon|maut|cheekh|gayab|khatra|dhamki|zeher|saans|chamka|toot|tod|jhoota|shink)\b|"
+    r"chot|khoon|maut|cheekh|gayab|khatra|dhamki|zeher|saans|chamka|toot|tod|jhoota|shink|"
     r"खून|मौत|चीख|गायब|अलर्ट|खतरा|धमकी|ज़हर|सांस|चमका|टूट|तोड़|भूतिया|अजीब|अचानक|हिला|गिर|बच|फंस|चोरी|गुप्त|दहाड़|कंपन"
-    r")",
+    rf"){_WB_R})",
     re.IGNORECASE,
-)
-
-
-_PREMISE_STOPWORDS = {
-    "what", "if", "when", "why", "how", "who", "where", "this", "that", "these", "those",
-    "with", "from", "into", "their", "there", "every", "someone", "everyone", "people",
-    "story", "about", "real", "grew", "half", "just", "only", "make", "takes", "each",
-    "shehar", "mein", "log", "roz", "subah", "raat", "baje", "jab", "ne", "ko", "ki", "ka", "ke",
-    "se", "hai", "hain", "tha", "the", "thi", "aur", "par", "kya", "kyun", "kaise", "sabse",
-    "इस", "शहर", "में", "लोग", "हर", "सुबह", "रात", "बजे", "जब", "ने", "को", "की", "का", "के",
-    "से", "है", "हैं", "था", "थे", "थी", "और", "पर", "क्या", "क्यों", "कैसे", "होकर", "उठते", "करते",
-}
-
-_BILINGUAL_CONCEPT_GROUPS: tuple[set[str], ...] = (
-    {"5", "five", "पांच", "पाँच"},
-    {"11", "eleven", "ग्यारह"},
-    {"1932"},
-    {"3", "three", "तीन"},
-    {"2", "two", "दो"},
-    {"cm", "centimeter", "centimeters", "सेमी", "सेंटीमीटर", "इंच", "inch", "छोट", "छोटे", "छोटा", "छोटी", "shrink", "shrunk", "tiny", "small", "smaller", "height", "size", "लंबाई"},
-    {"money", "cash", "dollar", "dollars", "rupee", "rupees", "पैस", "पैसे", "पैसा", "रुप", "नोट", "नकदी", "पेड़", "tree", "paudha"},
-    {"emu", "emus", "bird", "birds", "पक्षी", "चिड़िया", "एमू", "परिंद"},
-    {"fridge", "refrigerator", "फ्रिज"},
-    {"boss", "office", "late", "बॉस", "ऑफिस", "दफ्तर", "लेट", "देर"},
-    {"plant", "plants", "plastic", "paudhon", "paudhe", "पौध", "पौधे", "पौधों", "प्लास्टिक", "नकली", "nakli"},
-    {"internet", "code", "web", "server", "इंटरनेट", "कोड", "सर्वर", "वेबसाइट"},
-    {"train", "cars", "luxury", "tail", "ट्रेन", "डिब्ब", "अमीर", "गरीब"},
-    {"loan", "bank", "hansi", "khushi", "बैंक", "लोन", "हंसी", "खुशी", "ब्याज"},
-    {"smartwatch", "watch", "breath", "saans", "घड़ी", "स्मार्टवॉच", "सांस", "साँस"},
-    {"sun", "light", "stars", "moon", "सूरज", "सूर्य", "रोशनी", "तारे", "चांद"},
 )
 
 
@@ -602,48 +574,43 @@ def _has_required_script_style(text: str, language: str = "en") -> tuple[bool, s
     return True, ""
 
 
-def _extract_premise_tokens(topic: str) -> tuple[set[str], set[str], list[set[str]]]:
-    clean_toks = [
-        re.sub(r"[^\w\u0900-\u097f]", "", tok.lower())
-        for tok in (topic or "").split()
-    ]
-    nums = {t for t in clean_toks if re.search(r"\d", t)}
-    words = {t for t in clean_toks if len(t) >= 3 and t not in _PREMISE_STOPWORDS}
-    groups = [
-        grp for grp in _BILINGUAL_CONCEPT_GROUPS
-        if any((t in grp or any(len(g) >= 3 and (t.startswith(g) or g.startswith(t)) for g in grp)) for t in (nums | words))
-    ]
-    return nums, words, groups
-
-
-def _opener_keeps_premise(text: str, *, topic: str, genre: str) -> bool:
-    """Verify opener preserves the core premise so it stands on its own without the title."""
-    if not (topic or "").strip():
-        return True
-    nums, words, groups = _extract_premise_tokens(topic)
-    if not nums and not words and not groups:
-        return True
-
-    op_toks = {
-        re.sub(r"[^\w\u0900-\u097f]", "", tok.lower())
-        for tok in (text or "").split()
-    }
-    op_content = {ot for ot in op_toks if ot and ot not in _PREMISE_STOPWORDS and (re.search(r"\d", ot) or len(ot) >= 3)}
-    op_low = (text or "").lower()
-    for w in nums:
-        if w in op_toks:
-            return True
-    for w in words:
-        root = w[:4] if len(w) >= 4 else w
-        if any((root in ot or (len(ot) >= 4 and ot in w)) for ot in op_content):
-            return True
-    if groups:
-        matched_groups = sum(1 for grp in groups if any(g in op_low for g in grp))
-        if matched_groups >= 1:
-            return True
-        if len(groups) >= 2 or nums or (genre or "").lower() in ("alt_world", "whatif", "true_story", "mystery"):
-            return False
-    return True
+def _judge_opener_premise_llm(
+    router: LLMRouter,
+    items: list[tuple[int, str]],
+    *,
+    topic: str,
+    genre: str,
+    language: str,
+) -> dict[int, tuple[bool, str]]:
+    """Judge via LLM rubric whether each opener preserves the topic premise and stands cleanly on its own."""
+    if not items or not (topic or "").strip():
+        return {}
+    sys_msg = (
+        f"You are a strict Narrative Consistency Judge for [{genre.upper()}] Shorts.\n"
+        "Evaluate each opening line against this 3-point PREMISE RUBRIC:\n"
+        "1. STANDALONE SENSE: Does the opener make clear sense to a viewer who has NOT seen the video title?\n"
+        "2. CORE PREMISE PRESERVED: Does it preserve or directly trigger the premise's central rule/situation/subject "
+        "(reject disconnected side-gags, downstream consequences without the cause, or vague generic teasers)?\n"
+        "3. PLAIN CLARITY: Is the listener immediately grounded in what happens, rather than guessing?"
+    )
+    req_items = [{"idx": idx, "opener": op} for idx, op in items]
+    usr_msg = (
+        f"TOPIC / PREMISE: {topic}\nGENRE: {genre} | LANGUAGE: {language}\nOPENERS:\n"
+        f"{json.dumps(req_items, ensure_ascii=False)}\n"
+        'Return strict JSON: {"judgements": [{"idx": 0, "keeps_premise": true|false, "reason": "1 concise line"}]}'
+    )
+    verdicts: dict[int, tuple[bool, str]] = {}
+    try:
+        res, _ = router.complete_json(sys_msg, usr_msg)
+        for row in (res.get("judgements") or []) if isinstance(res, dict) else []:
+            if isinstance(row, dict) and "idx" in row and "keeps_premise" in row:
+                idx = int(row["idx"])
+                keep = bool(row["keeps_premise"])
+                reason = str(row.get("reason") or "").strip()[:140]
+                verdicts[idx] = (keep, reason)
+    except Exception:
+        pass
+    return verdicts
 
 
 def validate_opening_hook(
@@ -654,8 +621,9 @@ def validate_opening_hook(
     topic: str = "",
     max_words: int | None = None,
     settings: Settings | None = None,
+    router: LLMRouter | None = None,
 ) -> tuple[bool, list[str]]:
-    """Verify Beat-1 spoken opening line obeys Phase S7 rules (script, word cap, standalone premise, anchor)."""
+    """Verify Beat-1 spoken opening line obeys Phase S7 rules (script, word cap, anchor, and optional LLM premise rubric)."""
     clean = re.sub(r"\s+", " ", (text or "").strip())
     if not clean:
         return False, ["Opening hook is empty."]
@@ -684,8 +652,11 @@ def validate_opening_hook(
     if not script_ok:
         reasons.append(script_reason)
 
-    if topic and not _opener_keeps_premise(clean, topic=topic, genre=genre):
-        reasons.append("Drops the core premise; opener must make sense on its own without knowing the topic.")
+    if router is not None and (topic or "").strip():
+        verdict = _judge_opener_premise_llm(router, [(0, clean)], topic=topic, genre=genre, language=language).get(0)
+        if verdict is not None and not verdict[0]:
+            why = f" ({verdict[1]})" if verdict[1] else ""
+            reasons.append(f"Drops the core premise; opener must make sense on its own without knowing the topic{why}.")
 
     has_anchor = bool(
         _HOOK_NUMBER_RE.search(clean)
@@ -777,7 +748,7 @@ def _force_rank_valid_candidates(
     genre: str,
     language: str,
 ) -> list[dict[str, Any]]:
-    """Forced comparative ranking among valid candidates (unique rank 1..N, zero ties)."""
+    """Forced comparative ranking among valid candidates, prioritizing clarity and concreteness over empty drama."""
     if len(valid_cands) <= 1:
         for i, c in enumerate(valid_cands, start=1):
             c["rank"] = i
@@ -787,12 +758,16 @@ def _force_rank_valid_candidates(
     indexed = [{"idx": i, "opener": c["opener"], "visual_element": c.get("visual_element", "")} for i, c in enumerate(valid_cands)]
     sys_msg = (
         f"You are a ruthless Viral Shorts Editor for [{genre.upper()}]. "
-        "Force-rank ALL valid opening lines strictly from 1 (best scroll-stopper standing on its own) to "
-        f"{len(valid_cands)} (weakest). NO TIES ALLOWED. Every candidate gets a distinct rank."
+        "Judge and force-rank ALL valid opening lines strictly from 1 (best) to "
+        f"{len(valid_cands)} (weakest) with NO TIES.\n"
+        "CLARITY & CONCRETENESS FIRST (ANTI-MELODRAMA RULE):\n"
+        "- A viewer scrolling at full speed must understand the exact concrete situation on the FIRST listen.\n"
+        "- Reject theatrical buzzwords, abstract exaggeration, vague dread, or overwrought drama that blurs the premise (`clarity_ok: false`).\n"
+        "- A plain, specific, visually concrete hook with clear premise stakes MUST ALWAYS outrank dramatic fluff (`clarity_ok: true` beats `clarity_ok: false`)."
     )
     usr_msg = (
         f"PREMISE: {topic}\nLANGUAGE: {language}\nVALID CANDIDATES:\n{json.dumps(indexed, ensure_ascii=False)}\n"
-        'Return strict JSON: {"ranked": [{"idx": 0, "rank": 1, "reason": "Strongest curiosity gap & clearest premise"}]}'
+        'Return strict JSON: {"ranked": [{"idx": 0, "rank": 1, "clarity_ok": true, "clarity_score": 9, "reason": "Clear, concrete premise & strong curiosity gap"}]}'
     )
     try:
         res, _ = router.complete_json(sys_msg, usr_msg)
@@ -801,12 +776,22 @@ def _force_rank_valid_candidates(
         if by_idx:
             order = sorted(
                 range(len(valid_cands)),
-                key=lambda i: (int(by_idx.get(i, {}).get("rank", 99)), i),
+                key=lambda i: (
+                    0 if by_idx.get(i, {}).get("clarity_ok", True) is not False else 1,
+                    int(by_idx.get(i, {}).get("rank", 99)),
+                    -int(by_idx.get(i, {}).get("clarity_score", 7) or 7),
+                    i,
+                ),
             )
             for new_r, i in enumerate(order, start=1):
                 c = valid_cands[i]
+                row = by_idx.get(i, {})
                 c["rank"] = new_r
-                r_txt = str(by_idx.get(i, {}).get("reason") or "").strip()[:140]
+                if "clarity_ok" in row:
+                    c["clarity_ok"] = bool(row["clarity_ok"])
+                if "clarity_score" in row:
+                    c["clarity"] = max(0, min(10, int(row["clarity_score"] or 0)))
+                r_txt = str(row.get("reason") or "").strip()[:140]
                 if r_txt:
                     c["rank_reason"] = r_txt
                 c["total_score"] = float(max(10, 100 - (new_r - 1) * 15))
@@ -840,7 +825,7 @@ def _verify_hook_claims_against_sources(
     lang_block: str,
     settings: Settings | None = None,
 ) -> dict[str, Any]:
-    """Verify quantitative/factual claims in chosen opener for true_story & mystery modes against pipeline sources."""
+    """Verify quantitative AND descriptive/qualitative factual claims in chosen opener for true_story & mystery modes."""
     if (genre or "").lower() not in ("true_story", "mystery"):
         return chosen_hook
     opener = str(chosen_hook.get("opener") or "").strip()
@@ -848,10 +833,12 @@ def _verify_hook_claims_against_sources(
         return chosen_hook
     sys_msg = (
         "You are a strict Fact-Check Editor for documentary Shorts. "
-        "Inspect the chosen opening hook against VERIFIED SOURCES/CONTEXT.\n"
-        "- If EVERY number, scope/scale claim (e.g. 'half the internet', '20,000', '90%'), and causal statement is explicitly supported, keep supported=true.\n"
-        "- If the hook overclaims or invents a number/percentage not supported by sources (e.g. claiming 'half the internet' when sources don't prove that fraction), "
-        f"set supported=false and rewrite `verified_opener` (<= {word_limit} spoken words!) keeping the curiosity punch while staying strictly truthful.\n"
+        "Inspect BOTH numbers/scale AND descriptive adjectives/modifiers in the chosen opening hook against VERIFIED SOURCES/CONTEXT.\n"
+        "- QUANTITATIVE CHECK: Every number, percentage, fraction, and scope claim (e.g. 'half the internet', '20,000', '90%') must be explicitly supported.\n"
+        "- DESCRIPTIVE OVERCLAIM CHECK: Catch unsupported descriptive exaggerations, sensational adjectives, or invented traits/causes "
+        "(e.g. calling normal ~6-foot emus 'giant emus', saying 'mutant', 'bloodthirsty', 'deadliest ever', 'unstoppable', or 'destroyed all servers' when sources do not state that).\n"
+        "- If ANY quantitative OR descriptive claim goes beyond the sources, set `supported: false` and rewrite `verified_opener` "
+        f"(<= {word_limit} spoken words!) so it is strictly accurate, clear, and still curiosity-driven.\n"
         f"{lang_block}"
     )
     usr_msg = (
@@ -952,10 +939,27 @@ def _score_hook_candidates_list(
                     if ok2:
                         tightened_any = True
 
+    if router is not None and allow_llm_refinements and (topic or "").strip():
+        prem_check_items = [(idx, c["opener"]) for idx, c in enumerate(scored) if c["valid"]]
+        if prem_check_items:
+            verdicts = _judge_opener_premise_llm(
+                router,
+                prem_check_items,
+                topic=topic,
+                genre=genre,
+                language=language,
+            )
+            for idx, (keeps_premise, p_reason) in verdicts.items():
+                if not keeps_premise and 0 <= idx < len(scored):
+                    why = f" ({p_reason})" if p_reason else ""
+                    scored[idx]["valid"] = False
+                    scored[idx]["rejection_reasons"].append(
+                        f"Drops the core premise; opener must make sense on its own without knowing the topic{why}."
+                    )
+                    scored[idx]["total_score"] = round(scored[idx]["total_score"] * 0.25, 2)
+
     valid_pool = [c for c in scored if c["valid"]]
-    if len(valid_pool) >= 2 and router is not None and allow_llm_refinements and (
-        tightened_any or len({c["rank"] for c in valid_pool if c["rank"] > 0}) < len(valid_pool)
-    ):
+    if len(valid_pool) >= 2 and router is not None and allow_llm_refinements:
         valid_pool = _force_rank_valid_candidates(
             router,
             valid_pool,
@@ -1002,8 +1006,9 @@ def generate_and_score_hook_candidates(
         "2. STANDALONE PREMISE + ANCHOR: Must make 100% sense ON ITS OWN without reading the title, keeping the premise's core rule/fact + a concrete oddity, contradiction, number, threat, or question.\n"
         "3. BANNED OPENERS: NEVER set the scene calmly, NEVER start with a year/date ('In 1932...', '1932 में...'), "
         "NEVER start with 'Ek...', 'Ek din...', 'एक लड़का...', 'A woman...', 'A man...', 'Once upon...', or repeat the title flatly.\n"
-        "4. T=0 VISUAL PAIRING: Specify `visual_element` — the SINGLE strangest visual element (1-4 word object, creature, number, or reaction) already visible at frame 0 (t=0).\n"
-        "5. FORCED COMPARATIVE RANKING: Rank all 5 strictly from `rank: 1` (strongest) to `rank: 5` (weakest) with NO TIES and a 1-line comparative `rank_reason`.\n"
+        "4. CLARITY OVER EMPTY DRAMA: Every opener must be instantly clear and concrete on first listen. Plain visual stakes beat dramatic fluff or vague hype.\n"
+        "5. T=0 VISUAL PAIRING: Specify `visual_element` — the SINGLE strangest visual element (1-4 word object, creature, number, or reaction) already visible at frame 0 (t=0).\n"
+        "6. FORCED COMPARATIVE RANKING: Rank all 5 strictly from `rank: 1` (strongest & clearest) to `rank: 5` (weakest) with NO TIES and a 1-line comparative `rank_reason`.\n"
         f"{lang_block}"
     )
     usr_msg = (
