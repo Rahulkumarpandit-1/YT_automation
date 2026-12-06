@@ -620,3 +620,50 @@ def test_phase_s4_multi_location_and_distinct_secondary_cast() -> None:
         assert (c1["outfit_color"], c1["shirt_style"], c1["hat"]) != (c0["outfit_color"], c0["shirt_style"], c0["hat"])
 
 
+def test_phase_s6b_clause_only_beat_split_and_neighbor_camera_check() -> None:
+    from creatoros.llm import _sanitize_storyboard_payload
+
+    # 1) Long beat with comma at word index 4 (outside old mid +- 3) must split cleanly at comma AND
+    #    second split beat camera must avoid BOTH beat_1 camera ("two_shot") AND next beat camera ("close_up").
+    payload_comma = {
+        "topic": "Plastic plants",
+        "beats": [
+            {"beat_id": "beat_1", "narration": "Quick hook line.", "setting": "apartment_room", "camera": "dramatic_zoom"},
+            {
+                "beat_id": "beat_2",
+                "narration": "Right at midnight sharp, my bizarre upstairs neighbor silently poured cold espresso into thirty bright plastic backyard flower pots!",
+                "caption": "Midnight neighbor watered plastic backyard pots",
+                "setting": "village_square",
+                "camera": "two_shot",
+            },
+            {"beat_id": "beat_3", "narration": "Then I peeked closer.", "setting": "cafe_street", "camera": "close_up"},
+            {"beat_id": "beat_4", "narration": "It hid gold bricks.", "setting": "city_avenue", "camera": "dutch_tilt"},
+        ],
+    }
+    _sanitize_storyboard_payload(payload_comma, valid_facts=set(), valid_media=[], visual_style="cartoon", is_creative=True)
+    beats = payload_comma["beats"]
+    assert len(beats) == 5
+    assert beats[1]["narration"] == "Right at midnight sharp,"
+    assert beats[2]["narration"].startswith("my bizarre upstairs neighbor")
+    for idx in range(1, len(beats)):
+        assert beats[idx]["camera"] != beats[idx - 1]["camera"]
+
+    # 2) Long beat with zero punctuation and zero conjunction must NOT split mid-noun-phrase
+    payload_no_boundary = {
+        "topic": "No boundary",
+        "beats": [
+            {"beat_id": "beat_1", "narration": "Quick hook line.", "setting": "apartment_room", "camera": "dramatic_zoom"},
+            {
+                "beat_id": "beat_2",
+                "narration": "Seven angry giant birds chased terrified sleepy farmers across muddy golden wheat fields all afternoon",
+                "setting": "outback_plains",
+                "camera": "wide_shot",
+            },
+            {"beat_id": "beat_3", "narration": "Nobody escaped safely!", "setting": "village_square", "camera": "close_up"},
+        ],
+    }
+    _sanitize_storyboard_payload(payload_no_boundary, valid_facts=set(), valid_media=[], visual_style="cartoon", is_creative=True)
+    assert len(payload_no_boundary["beats"]) == 3
+    assert payload_no_boundary["beats"][1]["narration"].startswith("Seven angry giant birds")
+
+
