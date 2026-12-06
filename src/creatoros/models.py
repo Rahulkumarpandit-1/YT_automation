@@ -123,6 +123,7 @@ class PropPrimitive(BaseModel):
     motion: Literal[
         "static", "spin", "bob", "pour", "drip", "glide", "sway", "pulse",
         "paint_stroke", "tick", "grow", "travel_x", "orbit", "flicker_fade", "trail",
+        "hover", "rise", "fall", "shake_impact", "fly_across",
     ] = "static"
 
 
@@ -188,7 +189,7 @@ class ActionCue(BaseModel):
     mood: str = ""
     camera: str = ""
     prop: str = ""
-    prop_fx: Literal["", "none", "sparkle", "flash", "shake", "web", "nest", "sweat", "dust", "glow"] = ""
+    prop_fx: Literal["", "none", "sparkle", "flash", "shake", "speed_lines", "web", "nest", "sweat", "dust", "glow"] = ""
     sfx: SFXType = SFXType.NONE
     speak_mode: Literal["", "narrator", "dialogue"] = ""
 

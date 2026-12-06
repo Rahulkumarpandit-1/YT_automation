@@ -667,3 +667,20 @@ def test_phase_s6b_clause_only_beat_split_and_neighbor_camera_check() -> None:
     assert payload_no_boundary["beats"][1]["narration"].startswith("Seven angry giant birds")
 
 
+def test_phase_p1_narrator_beats_upgrade_passive_dialogue_pair_to_action_staging() -> None:
+    from creatoros.llm import _sanitize_storyboard_payload
+
+    payload = {
+        "topic": "Sky chase story",
+        "beats": [
+            {"beat_id": "beat_1", "narration": "A bright rocket flew across the sky!", "speak_mode": "narrator", "staging": "dialogue_pair", "camera": "low_angle", "setting": "city_avenue"},
+            {"beat_id": "beat_2", "narration": "Everyone ran down the street fast!", "speak_mode": "narrator", "staging": "dialogue_pair", "action": "run", "camera": "tracking_shot", "setting": "cafe_street"},
+            {"beat_id": "beat_3", "narration": "\"Stop right there!\" he shouted loudly.", "speak_mode": "dialogue", "staging": "dialogue_pair", "camera": "close_up", "setting": "village_square"},
+        ],
+    }
+    _sanitize_storyboard_payload(payload, valid_facts=set(), valid_media=[], visual_style="cartoon", is_creative=True)
+    assert payload["beats"][0]["staging"] == "sky_flyover"
+    assert payload["beats"][1]["staging"] == "chase"
+    assert payload["beats"][2]["staging"] == "dialogue_pair"
+
+

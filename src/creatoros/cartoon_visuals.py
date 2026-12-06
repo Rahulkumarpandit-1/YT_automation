@@ -2002,7 +2002,7 @@ function solveArmTargets(action, opts, gt, isWalking, stepRate, isRight) {
   if (isChibi) headPivot.scale.setScalar(1.16);
   headPivot.rotation.z = opts.isSpeaking ? Math.sin(gt * 2.0) * 0.024 * Math.min(1.0, 0.3 + mouth) : 0.012 * Math.sin(gt * 1.1);
   headPivot.rotation.y = (opts.lookDir || 0) * 0.24 + (opts.isSpeaking ? Math.sin(gt * 1.4) * 0.024 : 0.0);
-  headPivot.rotation.x = actionNod + (mouth > 0.35 ? -0.05 * mouth : listenNod) + ((opts.mood === 'worried' || opts.mood === 'embarrassed') ? 0.07 : 0);
+  headPivot.rotation.x = actionNod + (opts.lookUp ? -0.24 : 0) + (mouth > 0.35 ? -0.05 * mouth : listenNod) + ((opts.mood === 'worried' || opts.mood === 'embarrassed') ? 0.07 : 0);
 
   // Seeded deterministic blinks + micro eye-dart saccades + continuous idle head sway
   const rngBlink = mulberry32(hashSeed((opts.seedKey || spec.name || 'hero') + '_' + Math.floor(gt / 2.7)));
@@ -3862,8 +3862,10 @@ function drawTransitionOverlay(transType, localSec) {
 }
 
 function drawCueEffectsOverlay(cam, globalFx, globalFxAge, beat, localSec) {
-  // Radial speed lines during dramatic zoom / speed_lines cue
-  if (cam === 'dramatic_zoom' || globalFx === 'speed_lines') {
+  const stg = (beat && beat.staging) ? beat.staging : '';
+  const act = (beat && beat.action) ? beat.action : '';
+  // Radial speed lines during dramatic zoom, chases, fast vehicles, or speed_lines cue
+  if (cam === 'dramatic_zoom' || globalFx === 'speed_lines' || stg === 'chase' || stg === 'vehicle_move' || act === 'run') {
     ctx.save();
     ctx.strokeStyle = 'rgba(255,255,255,0.16)';
     ctx.lineWidth = 4;
@@ -3873,6 +3875,32 @@ function drawCueEffectsOverlay(cam, globalFx, globalFxAge, beat, localSec) {
       ctx.moveTo(540 + Math.cos(ang) * 360, 960 + Math.sin(ang) * 520);
       ctx.lineTo(540 + Math.cos(ang) * 980, 960 + Math.sin(ang) * 1220);
       ctx.stroke();
+    }
+    ctx.restore();
+  }
+  // Expanding impact shockwave ring on impact_shake / shake cues
+  if ((cam === 'impact_shake' || globalFx === 'shake') && (globalFxAge != null ? globalFxAge : localSec) < 0.36) {
+    const age = globalFxAge != null ? globalFxAge : localSec;
+    const prog = Math.min(1.0, age / 0.36);
+    ctx.save();
+    ctx.strokeStyle = `rgba(254, 240, 138, ${0.72 * (1.0 - prog)})`;
+    ctx.lineWidth = 10 * (1.0 - prog * 0.6);
+    ctx.beginPath();
+    ctx.arc(540, 900, 90 + prog * 360, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+  // Comic dust puffs near floor during running / chases / marching crowds
+  if (stg === 'chase' || stg === 'crowd_march' || act === 'run' || globalFx === 'dust') {
+    ctx.save();
+    for (let di = 0; di < 5; di++) {
+      const p = ((localSec * 1.8 + di * 0.22) % 1.0);
+      const dx = 340 + di * 95 - p * 110;
+      const dy = 1360 - p * 48 + Math.sin(di * 2.1) * 18;
+      ctx.fillStyle = `rgba(226, 232, 240, ${0.38 * (1.0 - p)})`;
+      ctx.beginPath();
+      ctx.arc(dx, dy, 16 + p * 26, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.restore();
   }
@@ -4190,6 +4218,23 @@ function buildCustomProp(spec, globalSec) {
     g.rotation.y = globalSec * 0.9;
     dz = (globalSec * 0.6) % 1.8;
   } else if (motion === 'pulse' || motion === 'grow') { const p = 1.0 + Math.sin(globalSec * 5.0) * 0.08; g.scale.set(p, p, p); }
+  else if (motion === 'hover') {
+    dy = Math.sin(globalSec * 3.6) * 0.22;
+    g.rotation.z = Math.sin(globalSec * 2.1) * 0.06;
+  } else if (motion === 'rise') {
+    dy = Math.min(2.6, (globalSec % 4.0) * 0.65);
+  } else if (motion === 'fall') {
+    const fT = (globalSec % 3.0) / 3.0;
+    dy = 2.2 * (1.0 - fT * fT);
+  } else if (motion === 'shake_impact') {
+    dx = Math.sin(globalSec * 42.0) * 0.07;
+    dy = Math.cos(globalSec * 36.0) * 0.05;
+  } else if (motion === 'fly_across') {
+    const sweep = ((globalSec * 1.45) % 3.2) / 3.2;
+    dx = -4.2 + sweep * 8.4;
+    dy = Math.sin(sweep * Math.PI) * 0.75;
+    g.rotation.z = -0.14 + Math.sin(globalSec * 3.0) * 0.05;
+  }
   else if (motion === 'pour' || motion === 'drip') {
     if (motion === 'pour' && shape !== 'liquid_pour') g.rotation.z = -0.55 - Math.sin(globalSec * 2.0) * 0.1;
     for (let di = 0; di < 4; di++) {
@@ -4778,6 +4823,13 @@ function inferStoryObjectsFromBeat(beat) {
   else if (staging === 'desk_work') { coords = cast.length >= 2 ? [[-0.7, -0.35], [1.45, 0.2]] : [[-0.25, -0.45]]; objCoords = [[0.72, 0.38], [-1.55, -0.55], [0, -1.45]]; }
   else if (staging === 'money_harvest') { coords = cast.length >= 2 ? [[-1.15, 0.35], [1.45, 0.35]] : [[-1.05, 0.35]]; objCoords = [[0.45, -0.4], [-0.3, 0.6]]; }
   else if (staging === 'center_object') { coords = cast.length >= 2 ? [[-1.15, 0.1], [1.15, 0.1]] : [[-0.85, 0.25]]; objCoords = [[0.55, 0.15], [0, -0.8]]; }
+  else if (staging === 'dramatic_reveal') { coords = cast.length >= 2 ? [[-1.35, 0.25], [1.35, 0.25]] : [[-1.05, 0.35]]; objCoords = [[0.0, -0.35], [-1.3, -1.5], [1.3, -1.5]]; }
+  else if (staging === 'sky_flyover') { coords = cast.length >= 2 ? [[-0.95, 0.55], [0.95, 0.55]] : [[0.0, 0.55]]; objCoords = [[0.0, -3.2], [-1.6, -4.4], [1.6, -4.4]]; }
+  else if (staging === 'vehicle_move') { coords = cast.length >= 2 ? [[-1.45, 0.65], [1.45, 0.65]] : [[-1.35, 0.65]]; objCoords = [[0.0, -1.45], [-1.8, -2.4], [1.8, -2.4]]; }
+  else if (staging === 'crowd_march') { coords = cast.length >= 2 ? [[-1.25, 0.15], [0.45, -0.35]] : [[-0.6, 0.15]]; objCoords = [[1.5, -1.6], [-1.6, -1.8], [0, -2.2]]; }
+  else if (staging === 'chase') { coords = cast.length >= 2 ? [[-1.35, 0.2], [0.25, -0.1]] : [[-0.8, 0.2]]; objCoords = [[1.6, -1.5], [-1.6, -1.5], [0, -2.1]]; }
+
+  const normT = Math.min(1.0, localSec / Math.max(0.5, beatDur));
 
   if (!forceWide) {
     const customList = (Array.isArray(beat.custom_props) ? beat.custom_props : []).slice(0, 12);
@@ -4789,20 +4841,36 @@ function inferStoryObjectsFromBeat(beat) {
     meshObjs.slice(0, 3).forEach((objName, oi) => {
       const m = buildStoryObject(objName, globalSec, localSec, beatObjMeta);
       const pos = objCoords[oi % objCoords.length];
-      m.position.set(pos[0], 0, pos[1]); group.add(m);
+      let oy = 0, ox = pos[0], oz = pos[1];
+      if (staging === 'sky_flyover') {
+        oy = 3.1 + oi * 0.65 + Math.sin(globalSec * 3.0 + oi) * 0.18;
+        ox = -3.4 + normT * 6.8 + (oi - 1) * 1.1;
+        m.rotation.z = -0.10;
+      } else if (staging === 'vehicle_move') {
+        ox = -2.4 + normT * 4.8 + oi * 1.4;
+        oy = Math.abs(Math.sin(globalSec * 9.0 + oi)) * 0.04;
+      } else if (staging === 'dramatic_reveal' && oi === 0) {
+        const popS = Math.min(1.0, localSec / 0.28);
+        const s = 0.72 + 0.28 * easeOutBack(popS);
+        m.scale.multiplyScalar(s);
+      }
+      m.position.set(ox, oy, oz);
+      group.add(m);
     });
   }
 
   const cueState = resolveCueState(beat, localSec, cast.length);
   const isDialogue = (cueState.speakMode || 'narrator') === 'dialogue';
   const speakerIdx = cueState.speakerIdx;
-  const normT = Math.min(1.0, localSec / Math.max(0.5, beatDur));
 
   const actorXs = [];
   cast.slice(0, 3).forEach((ch, idx) => {
     const ast = cueState.actorStates[idx] || { action: 'talk', prevAction: null, mood: 'deadpan', prop: 'none', propFx: '', cueAge: localSec, cueBlend: 1.0 };
     const spk = isDialogue && idx === speakerIdx;
-    const act = (staging === 'spy_balcony' && idx === 1 && !ast.prevAction) ? 'water_plant' : ast.action;
+    const act = (staging === 'spy_balcony' && idx === 1 && !ast.prevAction)
+      ? 'water_plant'
+      : ((staging === 'chase' && ast.action === 'talk') ? 'run'
+      : ((staging === 'crowd_march' && ast.action === 'talk') ? 'walk' : ast.action));
     const otherX = cast.length > 1 ? (coords[idx][0] < 0 ? 1 : -1) : 0;
     const moveX = (act === 'walk' || act === 'run' || act === 'sneak') ? ((normT - 0.5) * (act === 'run' ? 1.6 : 0.9)) : 0;
     const lungeX = act === 'thrust' ? (coords[idx][0] < 0 ? 0.35 : -0.35) * Math.sin(Math.min(Math.PI, ast.cueAge * 7.5)) : 0;
@@ -4813,6 +4881,8 @@ function inferStoryObjectsFromBeat(beat) {
       partnerSpeaking: isDialogue && !spk,
       mouthOpen: spk ? mouthOpen : 0.0,
       mood: ast.mood,
+      action: act,
+      lookUp: staging === 'sky_flyover',
       action: act,
       prevAction: ast.prevAction,
       cueAge: ast.cueAge,

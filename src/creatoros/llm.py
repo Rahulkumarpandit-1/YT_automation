@@ -1345,7 +1345,7 @@ def build_custom_script_storyboard(
                 f"SCRIPT LINES ({len(lines)} beats):\n"
                 + scene_lines_desc
                 + "\n\nValid `setting`: medieval_bridge, blacksmith_shop, royal_tent, village_square, city_avenue, cafe_street, apartment_room, office_desk, grand_hall, courtroom, workshop_lab, outback_plains, ocean_ship, vault_bank, space_cosmos (ONLY pick settings matching the real story location!).\n"
-                "Valid `staging`: dialogue_pair, hero_solo, spy_balcony, desk_work, bed_danger, money_harvest, center_object.\n"
+                "Valid `staging`: dialogue_pair, hero_solo, spy_balcony, desk_work, bed_danger, money_harvest, center_object, sky_flyover, crowd_march, vehicle_move, chase, dramatic_reveal.\n"
                 "For `story_objects` (0-3 items per beat): use any built-in object OR invent any needed object name (e.g. `sun`, `earth`, `moon`, `photon_particle`, `galaxy_stars`, `countdown_timer`) — missing 3D objects are automatically synthesized and saved to the asset library!\n"
                 "Valid `camera`: establishing_crane, crane_pullback, desk_closeup, impact_shake, two_shot, over_shoulder, close_up, reaction_cut, dramatic_zoom, dutch_tilt, orbit_pan, low_angle, wide_shot.\n"
                 "Valid `transition`: whip_left, whip_right, zoom_punch, iris_pop, fade_black, cut.\n"
@@ -1480,7 +1480,11 @@ def _sanitize_storyboard_payload(
     valid_shirts = {"suit", "vest", "stripes", "lab_coat", "overalls", "hoodie", "casual", "uniform", "tank_top", "apron"}
     valid_builds = {"slim", "average", "heavy", "muscular"}
     valid_acc = {"none", "mustache", "glasses", "monocle", "beard"}
-    valid_staging = {"dialogue_pair", "hero_solo", "spy_balcony", "desk_work", "bed_danger", "money_harvest", "center_object"}
+    valid_staging = {
+        "dialogue_pair", "hero_solo", "spy_balcony", "desk_work", "bed_danger",
+        "money_harvest", "center_object", "sky_flyover", "crowd_march",
+        "vehicle_move", "chase", "dramatic_reveal",
+    }
     valid_shots = {
         "character_scene",
         "cutaway_newspaper",
@@ -1499,7 +1503,7 @@ def _sanitize_storyboard_payload(
     }
     valid_prop_motions = {
         "static", "spin", "bob", "pour", "drip", "glide", "sway", "pulse", "paint_stroke", "tick", "grow",
-        "travel_x", "orbit", "flicker_fade", "trail",
+        "travel_x", "orbit", "flicker_fade", "trail", "hover", "rise", "fall", "shake_impact", "fly_across",
     }
     valid_sfx = {s.value for s in SFXType}
     valid_scenes = {s.value for s in SceneType}
@@ -1820,6 +1824,21 @@ def _sanitize_storyboard_payload(
                 continue
             clean_props.append(sanitize_prop_part(cp))
         beat["custom_props"] = clean_props
+        # Upgrade passive dialogue_pair staging on narrator beats into live action choreography ("Show, Don't Tell")
+        if beat.get("speak_mode") == "narrator" and beat.get("staging") == "dialogue_pair":
+            act_l = str(beat.get("action") or "").lower()
+            cam_l = str(beat.get("camera") or "").lower()
+            objs_low = " ".join(str(x).lower() for x in beat["story_objects"])
+            if act_l == "run" or any(k in beat_only_ctx for k in ("chase", "sprint", "fled", "escaped", "bhaag", "दौड़")):
+                beat["staging"] = "chase"
+            elif cam_l == "low_angle" or any(k in beat_only_ctx for k in ("sky", "fly", "plane", "jet", "helicopter", "bird", "rocket", "meteor", "cloud", "आसमान", "उड़")):
+                beat["staging"] = "sky_flyover"
+            elif any(k in objs_low for k in ("truck", "car", "ship", "train", "emu")) or any(k in beat_only_ctx for k in ("drove", "drive", "convoy", "bus", "car", "train", "ship", "गाड़ी", "ट्रक")):
+                beat["staging"] = "vehicle_move"
+            elif int(beat.get("bg_crowd") or 0) >= 3 and act_l in ("walk", "march"):
+                beat["staging"] = "crowd_march"
+            elif beat["story_objects"] or beat["custom_props"]:
+                beat["staging"] = "dramatic_reveal" if cam_l in ("dramatic_zoom", "establishing_crane") else "center_object"
         if beat.get("scene_palette") not in valid_palettes:
             beat["scene_palette"] = "warm_day"
         if beat.get("transition") not in valid_trans or i == 0:
@@ -2307,7 +2326,7 @@ def generate_grounded_script(
             "  `{\"trigger_phrase\": \"sparkled\", \"actor\": 1, \"action\": \"block\", \"mood\": \"smug|smirk|laughing|shocked\", \"camera\": \"dramatic_zoom\", \"prop\": \"shield\", \"prop_fx\": \"sparkle\", \"sfx\": \"ding\"}`.\n"
             "  Use `prop_fx` (`sparkle|flash|shake|speed_lines|web|nest|sweat|dust|glow`) for visual comedy/impact moments!\n"
             "- Pick `weather` matching scenario: `snow` (blizzard/winter), `rain` (storm), `night_stars` (outdoor night), `embers` (danger/fire), `clouds` (daytime outdoor sky only — NEVER clouds inside rooms!), `clear`, or `none`.\n"
-            "- Pick `staging`: `spy_balcony`, `bed_danger`, `desk_work`, `money_harvest`, `center_object`, `dialogue_pair`, or `hero_solo`.\n"
+            "- Pick `staging` matching what actually happens (SHOW, DON'T TELL): use `sky_flyover` (aerial flyovers/birds/sky objects), `vehicle_move` (moving cars/trucks/trains/ships), `crowd_march` (groups walking/marching), `chase` (running/fleeing), `dramatic_reveal` (center reveal), `center_object`, `spy_balcony`, `bed_danger`, `desk_work`, `money_harvest`, `hero_solo`, or `dialogue_pair` (ONLY when two characters converse!).\n"
             "- Vary `setting` across **3–4 matching story locations** (`medieval_bridge|blacksmith_shop|royal_tent|train_car|snowy_rails|apartment_room|city_avenue|cafe_street|village_square|office_desk|grand_hall|courtroom|workshop_lab|outback_plains|ocean_ship|vault_bank|space_cosmos`) cleanly aligned to story progression!\n"
             "- NEVER repeat the exact same `camera` on two consecutive beats!\n"
             "- Vary `scene_palette` (warm_day|sunset_gold|noir_night|tension_red|royal_interior|ocean_breeze), `transition` (iris_pop|whip_left|whip_right|zoom_punch|fade_black|cut), `bg_crowd` (0 to 6), and `mood` (deadpan|smug|shocked|wide_eyed|sweating|worried|excited|scheming|embarrassed).\n"

@@ -1816,6 +1816,48 @@ def test_only_active_speaker_animates_mouth_and_pear_bean_rig() -> None:
     assert not any(k.startswith("v2_deadpan|4|") for k in keys)
 
 
+def test_phase_p1_action_stagings_and_motion_verbs_render_cleanly() -> None:
+    import base64
+    import json
+    from playwright.sync_api import sync_playwright
+    from creatoros.cartoon_visuals import CARTOON_STAGE_HTML
+
+    errors: list[str] = []
+    cases = [
+        ("sky_flyover", "low_angle", "fly_across"),
+        ("vehicle_move", "tracking_shot", "hover"),
+        ("chase", "impact_shake", "shake_impact"),
+        ("dramatic_reveal", "dramatic_zoom", "rise"),
+    ]
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True)
+        pg = b.new_page(viewport={"width": 1080, "height": 1920})
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.set_content(CARTOON_STAGE_HTML, wait_until="load")
+        for idx, (stg, cam, mot) in enumerate(cases):
+            beat = {
+                "beat_id": f"p1_{idx}",
+                "setting": "city_avenue",
+                "scene_palette": "warm_day",
+                "weather": "clear",
+                "shot_type": "character_scene",
+                "staging": stg,
+                "camera": cam,
+                "transition": "cut",
+                "speak_mode": "narrator",
+                "story_objects": ["planet_ringed" if stg == "sky_flyover" else "delivery_bag"],
+                "custom_props": [{"shape": "sphere", "color": "#38bdf8", "x": 0.0, "y": 2.4, "z": -2.0, "motion": mot}],
+                "cast": [
+                    {"name": "Hero", "character_style": "pill_stickman", "hat": "cap", "outfit_color": "#facc15", "shirt_style": "overalls"},
+                    {"name": "Friend", "character_style": "pill_stickman", "hat": "none", "outfit_color": "#2563eb", "shirt_style": "hoodie"},
+                ],
+            }
+            b64 = pg.evaluate(f"(() => {{ window.renderFrame({json.dumps(beat)}, 0.55, 2.0, 0.0, {idx * 0.9:.2f}); return window.captureFrameB64(); }})()")
+            assert len(base64.b64decode(b64)) > 14_000
+        b.close()
+    assert errors == []
+
+
 
 
 

@@ -68,6 +68,7 @@ def sanitize_prop_part(part: dict[str, Any]) -> dict[str, Any]:
     valid_motions = {
         "static", "spin", "bob", "pour", "drip", "glide", "sway", "pulse",
         "paint_stroke", "tick", "grow", "travel_x", "orbit", "flicker_fade", "trail",
+        "hover", "rise", "fall", "shake_impact", "fly_across",
     }
     sh = str(part.get("shape") or "sphere").strip().lower()
     mo = str(part.get("motion") or "static").strip().lower()
