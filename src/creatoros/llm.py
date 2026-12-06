@@ -1597,6 +1597,7 @@ def _sanitize_storyboard_payload(
             "film", "water_plant", "type", "facepalm", "stamp", "drop", "nod",
             "paint_wall", "pour", "hold_card", "drag", "land_heavy",
             "sit", "drive", "open_door", "throw",
+            "headache_grip", "kneel_work", "hold_coffee", "hold_phone",
         )
         for valid_a in valid_actions:
             if valid_a == a:
@@ -1871,6 +1872,9 @@ def _sanitize_storyboard_payload(
                 (("tree", "forest", "पेड़", "जंगल"), "tree_broadleaf"),
                 (("router", "wifi", "वाई-फाई", "राउटर", "इंटरनेट"), "router"),
                 (("stair", "सीढ़ि", "सीढ़ी"), "staircase"),
+                (("teleport", "chamber", "pod", "capsule", "portal"), "glass_pod"),
+                (("counter", "billions", "millions", "count", "score"), "led_counter"),
+                (("rating", "review", "stars", "feedback"), "rating_card"),
             )
             for kws, obj_name in auto_map:
                 if any(k in beat_only_ctx for k in kws) and obj_name not in clean_objs:

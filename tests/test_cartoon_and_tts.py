@@ -2160,6 +2160,48 @@ def test_step3_skeletal_rig_and_animation_mixer() -> None:
     assert errors == []
 
 
+def test_ricks_clips_visual_upgrades() -> None:
+    import base64
+    import json
+    from playwright.sync_api import sync_playwright
+    from creatoros.cartoon_visuals import CARTOON_STAGE_HTML
+
+    errors: list[str] = []
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True)
+        pg = b.new_page(viewport={"width": 1080, "height": 1920})
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.set_content(CARTOON_STAGE_HTML, wait_until="load")
+        cases = [
+            ("pain_throb", "apartment_room", "warm_day", "clear", "headache_grip", "pain", "none", []),
+            ("night_coffee", "city_avenue", "noir_night", "rain", "hold_coffee", "worried", "coffee_cup", ["led_counter"]),
+            ("pod_electric", "workshop_lab", "noir_night", "clear", "kneel_work", "shocked", "none", ["glass_pod", "rating_card"]),
+        ]
+        for idx, (bid, setting, pal, weather, act, mood, prop, objs) in enumerate(cases):
+            beat = {
+                "beat_id": bid,
+                "setting": setting,
+                "scene_palette": pal,
+                "weather": weather,
+                "shot_type": "character_scene",
+                "staging": "center_object",
+                "story_objects": objs,
+                "action": act,
+                "mood": mood,
+                "prop": prop,
+                "prop_text": "TELEPORTS TODAY",
+                "camera": "two_shot",
+                "transition": "cut",
+                "cues": [{"trigger_phrase": "now", "actor": 0, "action": act, "mood": mood, "prop_fx": "electric" if bid == "pod_electric" else ""}],
+                "cast": [{"name": "Rick", "character_style": "pill_stickman", "hair_style": "spiky", "outfit_color": "#7c3aed"}],
+            }
+            b64 = pg.evaluate(f"(() => {{ window.renderFrame({json.dumps(beat)}, 0.15, 2.0, 0.0, {idx * 0.6:.2f}); return window.captureFrameB64(); }})()")
+            assert len(base64.b64decode(b64)) > 14_000
+        b.close()
+    assert errors == []
+
+
+
 
 
 

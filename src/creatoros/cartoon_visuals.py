@@ -858,11 +858,15 @@ function makeFaceTexture(mood, mouthOpen, blink, accessory, lookDir, skinTone, m
   g.fillStyle = baseSkin;
   g.fillRect(0, 0, 512, 512);
   if (isVectorWhite) {
-    // Soft cool-white spherical crescent rim matching approved 2D-on-3D character sheet
-    const wRim = g.createRadialGradient(212, 206, 125, 258, 258, 268);
+    // Soft Ricks-Clips 2.5D directional shading: upper-left highlight + lower-right crescent shadow
+    const wHi = g.createRadialGradient(180, 170, 20, 200, 190, 210);
+    wHi.addColorStop(0.0, 'rgba(255,255,255,1)');
+    wHi.addColorStop(1.0, 'rgba(255,255,255,0)');
+    g.fillStyle = wHi; g.fillRect(0, 0, 512, 512);
+    const wRim = g.createRadialGradient(212, 198, 128, 284, 284, 278);
     wRim.addColorStop(0.0, 'rgba(255,255,255,0)');
-    wRim.addColorStop(0.68, 'rgba(255,255,255,0)');
-    wRim.addColorStop(1.0, 'rgba(203,213,225,0.58)');
+    wRim.addColorStop(0.66, 'rgba(255,255,255,0)');
+    wRim.addColorStop(1.0, 'rgba(148,163,184,0.48)');
     g.fillStyle = wRim; g.fillRect(0, 0, 512, 512);
   } else {
     const rim = g.createRadialGradient(225, 220, 70, 256, 256, 260);
@@ -1041,7 +1045,17 @@ function makeFaceTexture(mood, mouthOpen, blink, accessory, lookDir, skinTone, m
   // Crisp 5-state Articulated Viseme Mouth
   const my = cy + 56;
   if (viseme === 0) {
-    if (mood === 'embarrassed' || mood === 'worried' || mood === 'strain') {
+    if (mood === 'strain' || mood === 'pain') {
+      // Ricks-Clips clenched-teeth grimace grid
+      g.fillStyle = '#ffffff'; g.strokeStyle = INK; g.lineWidth = 7.5;
+      g.beginPath(); g.roundRect(cx - 34, my - 10, 68, 26, 10); g.fill(); g.stroke();
+      g.lineWidth = 4.5;
+      g.beginPath();
+      g.moveTo(cx - 32, my + 3); g.lineTo(cx + 32, my + 3);
+      g.moveTo(cx - 14, my - 9); g.lineTo(cx - 14, my + 15);
+      g.moveTo(cx + 14, my - 9); g.lineTo(cx + 14, my + 15);
+      g.stroke();
+    } else if (mood === 'embarrassed' || mood === 'worried') {
       g.strokeStyle = INK; g.lineWidth = 9; g.lineCap = 'round';
       g.beginPath();
       g.moveTo(cx - 26, my + 8);
@@ -1117,7 +1131,14 @@ function makeFaceTexture(mood, mouthOpen, blink, accessory, lookDir, skinTone, m
 function makePropMesh(propName, propLabel) {
   const g = new THREE.Group();
   const lbl = String(propLabel || '').trim();
-  if (propName === 'money_bag') {
+  if (propName === 'coffee_cup' || propName === 'cup') {
+    const cup = makeMesh(new THREE.CylinderGeometry(0.11, 0.085, 0.28, 12), toonMat(0xf8fafc), 1.07);
+    g.add(cup);
+    const sleeve = makeMesh(new THREE.CylinderGeometry(0.105, 0.095, 0.12, 12), toonMat(0xb45309), 1.03);
+    sleeve.position.y = -0.02; g.add(sleeve);
+    const lid = makeMesh(new THREE.CylinderGeometry(0.118, 0.118, 0.04, 12), toonMat(0x1e293b), 1.06);
+    lid.position.y = 0.15; g.add(lid);
+  } else if (propName === 'money_bag') {
     const bag = makeMesh(new THREE.SphereGeometry(0.32, 18, 16), toonMat(0xf59e0b), 1.08);
     bag.scale.set(1, 1.15, 0.9); g.add(bag);
     const neck = makeMesh(new THREE.CylinderGeometry(0.16, 0.12, 0.16, 12), toonMat(0xd97706), 1.1);
@@ -1738,6 +1759,30 @@ function getHumanoidAnimClips() {
     spine: { times: [0, 0.25, 0.55, 0.8], eulers: [[-0.06, 0.18, 0], [0.24, -0.26, 0], [0.14, -0.14, 0], [-0.06, 0.18, 0]] },
     rUpperArm: { times: [0, 0.25, 0.55, 0.8], eulers: [[-0.4, 0, 0.4], [-1.52, 0, 0.55], [-1.25, 0, 0.45], [-0.4, 0, 0.4]] },
   });
+  ANIM_CLIP_CACHE.headache_grip = _makeLoopClip('headache_grip', 0.8, {
+    spine: { times: [0, 0.2, 0.4, 0.6, 0.8], eulers: [[0.14, 0, -0.05], [0.18, 0, 0.05], [0.14, 0, -0.05], [0.18, 0, 0.05], [0.14, 0, -0.05]] },
+    head: { times: [0, 0.2, 0.4, 0.6, 0.8], eulers: [[0.18, -0.08, 0], [0.22, 0.08, 0], [0.18, -0.08, 0], [0.22, 0.08, 0], [0.18, -0.08, 0]] },
+    lUpperArm: { times: [0, 0.4, 0.8], eulers: [[-0.85, 0, -1.25], [-0.90, 0, -1.32], [-0.85, 0, -1.25]] },
+    rUpperArm: { times: [0, 0.4, 0.8], eulers: [[-0.85, 0, 1.25], [-0.90, 0, 1.32], [-0.85, 0, 1.25]] },
+  });
+  ANIM_CLIP_CACHE.kneel_work = _makeLoopClip('kneel_work', 1.2, {
+    spine: { times: t3, eulers: [[0.32, 0, 0], [0.38, 0.04, 0], [0.32, 0, 0]] },
+    lThigh: { times: t3, eulers: [[-1.35, 0, 0], [-1.35, 0, 0], [-1.35, 0, 0]] },
+    rThigh: { times: t3, eulers: [[-0.85, 0, 0], [-0.85, 0, 0], [-0.85, 0, 0]] },
+    lShin: { times: t3, eulers: [[1.65, 0, 0], [1.65, 0, 0], [1.65, 0, 0]] },
+    rShin: { times: t3, eulers: [[1.45, 0, 0], [1.45, 0, 0], [1.45, 0, 0]] },
+    rUpperArm: { times: t3, eulers: [[-0.85, 0, 0.2], [-1.05, 0, 0.25], [-0.85, 0, 0.2]] },
+  }, { times: t3, vals: [0, -0.28, 0, 0, -0.28, 0, 0, -0.28, 0] });
+  ANIM_CLIP_CACHE.hold_coffee = _makeLoopClip('hold_coffee', 1.2, {
+    spine: { times: t3, eulers: [[0.03, 0, 0], [0.05, 0.02, 0], [0.03, 0, 0]] },
+    rUpperArm: { times: t3, eulers: [[-0.45, 0, 0.35], [-0.52, 0, 0.38], [-0.45, 0, 0.35]] },
+  });
+  ANIM_CLIP_CACHE.hold_phone = _makeLoopClip('hold_phone', 1.2, {
+    spine: { times: t3, eulers: [[0.10, 0, 0], [0.12, 0.02, 0], [0.10, 0, 0]] },
+    head: { times: t3, eulers: [[0.18, 0, 0], [0.20, 0, 0], [0.18, 0, 0]] },
+    lUpperArm: { times: t3, eulers: [[-0.65, 0, -0.20], [-0.68, 0, -0.22], [-0.65, 0, -0.20]] },
+    rUpperArm: { times: t3, eulers: [[-0.65, 0, 0.20], [-0.68, 0, 0.22], [-0.65, 0, 0.20]] },
+  });
   return ANIM_CLIP_CACHE;
 }
 
@@ -1830,6 +1875,10 @@ function mapActionToClipName(action, isSpeaking, mood) {
     dance: 'dance_groove',
     raise_weapon: 'raise_weapon',
     thrust: 'thrust_lunge',
+    headache_grip: 'headache_grip',
+    kneel_work: 'kneel_work',
+    hold_coffee: 'hold_coffee',
+    hold_phone: 'hold_phone',
   };
   if (m[action]) return m[action];
   if (mood === 'shocked' || mood === 'panic') return 'shock_recoil';
@@ -2246,6 +2295,14 @@ function solveArmTargets(action, opts, gt, isWalking, stepRate, isRight) {
     upZ = 0.28; upX = -0.92; elbZ = 0.16; elbX = -0.32;
   } else if (action === 'throw') {
     upZ = 0.42; upX = -1.35 * eSettle; elbZ = 0.20; elbX = -0.18;
+  } else if (action === 'headache_grip') {
+    upZ = 1.25; upX = -0.68; elbZ = 1.35; elbX = -1.05;
+  } else if (action === 'kneel_work') {
+    upZ = 0.22; upX = -0.88; elbZ = 0.16; elbX = -0.42;
+  } else if (action === 'hold_coffee') {
+    upZ = 0.28; upX = -0.52; elbZ = 0.35; elbX = -0.82;
+  } else if (action === 'hold_phone') {
+    upZ = 0.22; upX = -0.66; elbZ = 0.32; elbX = -0.85;
   } else if (heldProp && heldProp !== 'none') {
     const propBob = Math.sin(gt * 4.2) * 0.09;
     upZ = 0.42 + propBob * 0.5; upX = -0.66 - propBob; elbZ = 0.50; elbX = -0.64 + propBob;
@@ -3849,6 +3906,50 @@ function buildStoryObject(objName, globalSec, localSec, beatMeta) {
       drop.position.set(0.28 + (d % 2) * 0.06, Math.max(0.25, dropY), 0.1);
       g.add(drop);
     }
+  } else if (o === 'glass_pod' || o === 'teleport_pod' || o === 'capsule_pod') {
+    const baseRing = makeMesh(new THREE.CylinderGeometry(0.75, 0.85, 0.24, 20), toonMat(0x334155), 1.04, true, true);
+    baseRing.position.y = 0.12; g.add(baseRing);
+    const topCap = makeMesh(new THREE.CylinderGeometry(0.82, 0.72, 0.28, 20), toonMat(0x334155), 1.04);
+    topCap.position.y = 2.48; g.add(topCap);
+    const glowRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.70, 0.045, 8, 24),
+      toonMat(0x38bdf8, { emissive: 0x0ea5e9, emissiveIntensity: 1.2 })
+    );
+    glowRing.rotation.x = Math.PI / 2; glowRing.position.y = 0.26; g.add(glowRing);
+    const glass = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.68, 0.68, 2.15, 20, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false })
+    );
+    glass.position.y = 1.32; g.add(glass);
+  } else if (o === 'led_counter' || o === 'scoreboard') {
+    const body = makeMesh(new THREE.BoxGeometry(2.3, 0.95, 0.24), toonMat(0x0f172a), 1.04);
+    body.position.y = 1.65; g.add(body);
+    const c = document.createElement('canvas'); c.width = 512; c.height = 192;
+    const x = c.getContext('2d');
+    x.fillStyle = '#090d16'; x.fillRect(0, 0, 512, 192);
+    x.fillStyle = '#94a3b8'; x.font = 'bold 26px sans-serif'; x.textAlign = 'center';
+    x.fillText((beatMeta && beatMeta.propText ? beatMeta.propText : 'LIVE COUNTER').slice(0, 22), 256, 48);
+    x.fillStyle = '#ef4444'; x.font = '900 68px monospace';
+    const num = Math.floor(1204500 + (globalSec || 0) * 180).toLocaleString('en-US');
+    x.fillText(num, 256, 138);
+    const tex = new THREE.CanvasTexture(c); tex.encoding = THREE.sRGBEncoding;
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 0.78), new THREE.MeshBasicMaterial({ map: tex }));
+    face.position.set(0, 1.65, 0.13); g.add(face);
+  } else if (o === 'rating_card' || o === 'ui_card') {
+    const c = document.createElement('canvas'); c.width = 512; c.height = 280;
+    const x = c.getContext('2d');
+    x.fillStyle = '#0f172a'; x.beginPath(); x.roundRect(12, 12, 488, 256, 28); x.fill();
+    x.strokeStyle = '#38bdf8'; x.lineWidth = 6; x.stroke();
+    x.fillStyle = '#f8fafc'; x.font = 'bold 34px sans-serif'; x.textAlign = 'center';
+    x.fillText((beatMeta && beatMeta.propText ? beatMeta.propText : 'HOW WAS IT?').slice(0, 20), 256, 95);
+    for (let si = 0; si < 5; si++) {
+      x.fillStyle = si < 3 ? '#facc15' : '#475569';
+      x.font = 'bold 64px sans-serif';
+      x.fillText('★', 96 + si * 80, 196);
+    }
+    const tex = new THREE.CanvasTexture(c); tex.encoding = THREE.sRGBEncoding;
+    const card = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 1.05), new THREE.MeshBasicMaterial({ map: tex, transparent: true }));
+    card.position.set(0, 1.85 + Math.sin((globalSec || 0) * 2.4) * 0.06, 0); g.add(card);
   } else if (o === 'balcony_railing') {
     const ledge = makeMesh(new THREE.BoxGeometry(4.4, 0.25, 1.2), toonMat(0x475569), 1.03);
     ledge.position.set(0, 0.12, 0.5); g.add(ledge);
@@ -4438,6 +4539,47 @@ function drawTransitionOverlay(transType, localSec) {
 function drawCueEffectsOverlay(cam, globalFx, globalFxAge, beat, localSec) {
   const stg = (beat && beat.staging) ? beat.staging : '';
   const act = (beat && beat.action) ? beat.action : '';
+  const mood = (beat && beat.mood) ? beat.mood : '';
+  // Ricks-Clips red pain/stress throb arcs around head
+  if (mood === 'strain' || mood === 'pain' || act === 'headache_grip') {
+    const pulse = 0.65 + 0.35 * Math.sin((localSec || 0) * 16.0);
+    ctx.save();
+    ctx.strokeStyle = `rgba(239, 68, 68, ${0.82 * pulse})`;
+    ctx.lineWidth = 7;
+    ctx.lineCap = 'round';
+    for (let ti = 0; ti < 6; ti++) {
+      const ang = -Math.PI * 0.85 + ti * (Math.PI * 0.7 / 5);
+      const r1 = 230 + (ti % 2) * 18;
+      const r2 = r1 + 36;
+      ctx.beginPath();
+      ctx.moveTo(540 + Math.cos(ang) * r1, 680 + Math.sin(ang) * r1);
+      ctx.lineTo(540 + Math.cos(ang) * r2, 680 + Math.sin(ang) * r2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  // Ricks-Clips cyan electrical teleport/energy flash
+  if (globalFx === 'electric' && (globalFxAge != null ? globalFxAge : localSec) < 0.32) {
+    const age = globalFxAge != null ? globalFxAge : localSec;
+    const prog = Math.min(1.0, age / 0.32);
+    ctx.save();
+    ctx.fillStyle = `rgba(103, 232, 249, ${0.42 * (1.0 - prog)})`;
+    ctx.fillRect(0, 0, 1080, 1920);
+    ctx.strokeStyle = `rgba(224, 242, 254, ${0.9 * (1.0 - prog)})`;
+    ctx.lineWidth = 6;
+    for (let bi = 0; bi < 4; bi++) {
+      ctx.beginPath();
+      let bx = 380 + bi * 100, by = 460;
+      ctx.moveTo(bx, by);
+      for (let s = 1; s <= 5; s++) {
+        bx += Math.sin(s * 3.1 + bi * 2.0 + age * 40) * 55;
+        by += 180;
+        ctx.lineTo(bx, by);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
   // Radial speed lines during dramatic zoom, chases, fast vehicles, or speed_lines cue
   if (cam === 'dramatic_zoom' || globalFx === 'speed_lines' || stg === 'chase' || stg === 'vehicle_move' || act === 'run') {
     ctx.save();
@@ -5387,6 +5529,36 @@ function populateStageGroup(group, settingName, themeName, paletteName, weather,
     else if (it.type === 'wave') it.mesh.position.y = -0.4 + Math.sin(globalSec * 3) * 0.18;
   });
   group.add(world);
+
+  // Ricks-Clips Atmospheric Depth: volumetric spotlight cones + warm-vs-cool wet floor sheen + skyline silhouettes
+  const isMoodyOrNight = (paletteName === 'noir_night' || paletteName === 'tension_red' || effWeather === 'rain');
+  if (!isOutdoor || isMoodyOrNight) {
+    const beamCol = isMoodyOrNight ? 0x7dd3fc : 0xfef3c7;
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: beamCol, transparent: true, opacity: isMoodyOrNight ? 0.105 : 0.075,
+      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+    });
+    const beamCone = new THREE.Mesh(new THREE.ConeGeometry(2.9, 6.4, 16, 1, true), beamMat);
+    beamCone.position.set(0, 3.25, -0.35);
+    group.add(beamCone);
+  }
+  if (isMoodyOrNight && isOutdoor) {
+    const wetSheen = new THREE.Mesh(
+      new THREE.PlaneGeometry(14, 9),
+      new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.09, blending: THREE.AdditiveBlending, depthWrite: false })
+    );
+    wetSheen.rotation.x = -Math.PI / 2;
+    wetSheen.position.set(-1.6, 0.025, -2.5);
+    group.add(wetSheen);
+  }
+  if (isOutdoor && resolvedSetting !== 'space_cosmos' && !ws) {
+    const skySilMat = new THREE.MeshBasicMaterial({ color: isMoodyOrNight ? 0x0f172a : 0x64748b, transparent: true, opacity: 0.42 });
+    [[-10, 5.2, -32, 2.8, 10.4], [-4.5, 6.8, -34, 2.2, 13.6], [3.8, 5.8, -33, 2.6, 11.6], [9.5, 4.6, -31, 2.9, 9.2]].forEach(([sx, sy, sz, sw, sh]) => {
+      const sil = new THREE.Mesh(new THREE.BoxGeometry(sw, sh, 1.2), skySilMat);
+      sil.position.set(sx, sy, sz);
+      group.add(sil);
+    });
+  }
 
   // Subtle floating dust/spark motes for cinematic 3D depth (obeys fast/balanced/rich quality budget)
   const rqMotes = (sProf && sProf.render_quality === 'fast') ? 10 : ((sProf && sProf.render_quality === 'rich') ? 24 : 18);
