@@ -2233,7 +2233,7 @@ def generate_grounded_script(
 
     if is_creative and visual_style == "cartoon" and aspect_ratio == AspectRatio.SHORTS:
         target_words = "65 to 85 words total STRICTLY (20-28 seconds spoken — peak Shorts 100%+ loop retention window!)"
-        beat_count = "8 to 10 fast punchy scenes (6-11 words per beat, 1.8-2.8 seconds per cut — NEVER hold one static scene for 5+ seconds!)"
+        beat_count = "9 to 11 crisp punchy scenes (5-10 words per beat, 1.4-2.1s per shot — NEVER hold one static camera > 2.2s!)"
         genre_guide = _STORY_STYLE_GUIDES.get(resolved_genre, _STORY_STYLE_GUIDES["twist_story"])
         draft_system = (
             "You are a master viral YouTube Shorts 3D animation storyteller whose videos stop viewers in 1 second and hold >100% retention.\n"

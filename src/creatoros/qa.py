@@ -256,6 +256,10 @@ def evaluate_script_and_animation(
     else:
         fixes.append("Add a short story-specific question at the ending & pinned comment to spark viewer replies.")
 
+    loop_br = (getattr(script, "loop_bridge", "") or "").strip()
+    if loop_br and beats and re.sub(r"\W+", "", loop_br.lower()) != re.sub(r"\W+", "", (beats[0].narration or "").lower()):
+        story_score += 3
+
     hook_score = max(0, min(100, int(round(hook_score))))
     story_score = max(0, min(100, int(round(story_score))))
     anim_score = max(0, min(100, int(round(anim_score))))
@@ -995,18 +999,38 @@ class QualityAssurance:
                 )
             )
 
-        # Longest held shot check (<= 2.5s between camera changes)
+        # Longest held shot check (Phase S5: <= 2.2s shot cap across continuous camera boundaries)
         if aligned_beats:
-            max_hold = 0.0
-            for ab in aligned_beats:
-                pts = [0.0] + sorted(c.t_offset_sec for c in (getattr(ab, "cues", None) or []) if c.camera) + [ab.duration_sec]
-                for k in range(len(pts) - 1):
-                    max_hold = max(max_hold, pts[k + 1] - pts[k])
+            from creatoros.aligner import measure_max_held_shot_sec
+
+            max_hold = measure_max_held_shot_sec(script, aligned_beats)
             checks.append(
                 QACheck(
                     name="max_held_shot_cadence",
-                    passed=max_hold <= 2.55,
-                    detail=f"longest_held_shot={max_hold:.2f}s (<=2.5s target)",
+                    passed=max_hold <= 2.25,
+                    detail=f"longest_held_shot={max_hold:.2f}s (<=2.2s target)",
+                )
+            )
+
+        # Payoff + loop-back check on multi-beat scripts
+        if script.beats:
+            last_b = script.beats[-1]
+            last_txt = (last_b.narration or "").strip()
+            loop_txt = (getattr(script, "loop_bridge", "") or "").strip()
+            first_txt = (script.beats[0].narration or "").strip()
+            distinct_end = len(script.beats) == 1 or (last_txt.lower() != first_txt.lower())
+            has_payoff_cue = (
+                len(script.beats) < 5
+                or bool(loop_txt)
+                or bool((getattr(script, "pinned_comment", "") or "").strip())
+                or any(ch in last_txt for ch in ("?", "!", "—"))
+            )
+            payoff_ok = distinct_end and len(last_txt.split()) >= 2 and has_payoff_cue
+            checks.append(
+                QACheck(
+                    name="payoff_and_loop_ready",
+                    passed=payoff_ok,
+                    detail="distinct ending payoff & loop/comment hook verified" if payoff_ok else "missing distinct payoff twist or loop_bridge",
                 )
             )
 

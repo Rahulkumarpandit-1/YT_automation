@@ -22,6 +22,7 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageDraw
 
+from creatoros.aligner import measure_max_held_shot_sec
 from creatoros.config import Settings
 from creatoros.db import JobStore
 from creatoros.llm import classify_story_mode
@@ -86,9 +87,8 @@ def _measure_camera_cadence(script: VideoScript | None, aligned: list[AlignedBea
             change_times.append(t)
 
     total_end = aligned[-1].end_sec if aligned else 0.0
-    boundaries = change_times + [total_end]
-    longest = max((boundaries[i + 1] - boundaries[i] for i in range(len(boundaries) - 1)), default=0.0)
-    return changes, round(longest, 2)
+    _ = total_end
+    return changes, measure_max_held_shot_sec(script, aligned)
 
 
 def _count_blank_held_props(script: VideoScript | None) -> int:
@@ -279,6 +279,21 @@ def audit_single_video(
             aligned = []
 
     raw_mode = str(meta.get("story_mode") or "auto").strip().lower()
+    if raw_mode in ("", "auto") and script and (getattr(script, "style_profile", "") or "").strip():
+        _prof_genre = {
+            "history": "true_story",
+            "money_economy": "whatif",
+            "tech": "mystery",
+            "horror": "horror",
+            "comedy_skit": "comedy_skit",
+            "alt_world": "alt_world",
+            "movie_series": "movie_series",
+            "twist_story": "twist_story",
+            "true_story": "true_story",
+            "whatif": "whatif",
+            "mystery": "mystery",
+        }
+        raw_mode = _prof_genre.get(script.style_profile.strip().lower(), raw_mode)
     genre = classify_story_mode(topic or (script.topic if script else ""), raw_mode)
     language = str(meta.get("language") or "").strip().lower()
     if not language and script and script.beats:

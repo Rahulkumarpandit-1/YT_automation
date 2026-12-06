@@ -66,6 +66,7 @@ def resolve_beat_cues(
     beat_dur: float,
     *,
     insert_camera_cues: bool = False,
+    prev_end_cam: str | None = None,
 ) -> list[ResolvedCue]:
     """Map word-anchored `ActionCue` triggers onto real `t_offset_sec` audio timings."""
     cues = list(getattr(beat, "cues", None) or [])
@@ -121,29 +122,38 @@ def resolve_beat_cues(
 
     resolved.sort(key=lambda c: c.t_offset_sec)
 
-    # Phase 3: Ensure a camera/shot change at least every 2.0s (target ~1.6s) for beats > 2.2s lacking camera cues
-    if beat_dur > 2.2 and (not cues or insert_camera_cues):
-        cam_cycle = ["close_up", "over_shoulder", "reaction_cut", "dramatic_zoom", "two_shot"]
-        cam_times = [0.0] + [c.t_offset_sec for c in resolved if c.camera] + [beat_dur]
-        cur_cam = beat.camera or "two_shot"
-        # Build sorted list of needed cut points whenever any gap > 2.0s
-        inserted: list[ResolvedCue] = []
-        last_t = 0.0
+    # Deduplicate adjacent identical camera cues across beat boundaries so shots actually cut
+    cam_cycle = ["close_up", "over_shoulder", "reaction_cut", "dramatic_zoom", "two_shot"]
+    entry_cam = beat.camera or "two_shot"
+    if prev_end_cam and prev_end_cam == entry_cam:
+        entry_cam = next((c for c in cam_cycle if c != prev_end_cam), "close_up")
+        resolved = [c for c in resolved if c.t_offset_sec > 0.05]
+        resolved.insert(0, ResolvedCue(t_offset_sec=0.0, actor=0, camera=entry_cam))
+
+    # Phase S5: Tighter pacing cap — guarantee a distinct camera change at least every <= 2.1s (~1.45s step)
+    if beat_dur > 1.85 and (not cues or insert_camera_cues):
         existing_cam_cues = sorted([c for c in resolved if c.camera], key=lambda c: c.t_offset_sec)
-        checkpoints = existing_cam_cues + [None]
+        cur_cam = entry_cam
+        last_t = 0.0
+        inserted: list[ResolvedCue] = []
+        checkpoints = [c for c in existing_cam_cues if c.t_offset_sec > 0.05] + [None]
         for nxt in checkpoints:
             end_t = nxt.t_offset_sec if nxt is not None else beat_dur
-            while (end_t - last_t) > 2.0:
-                target_t = round(last_t + 1.6, 3)
-                if (end_t - target_t) < 0.45:
-                    break
-                # Snap cleanly to nearest word start if within 0.35s
+            nxt_cam = nxt.camera if nxt is not None else ""
+            while (end_t - last_t) > 1.85:
+                target_t = round(last_t + 1.45, 3)
+                if (end_t - target_t) < 0.35:
+                    target_t = round(last_t + (end_t - last_t) * 0.5, 3)
+                    if target_t - last_t < 0.35:
+                        break
                 if beat_words:
                     best_w = min(beat_words, key=lambda w: abs((w.start - beat_start) - target_t))
                     w_off = best_w.start - beat_start
-                    if abs(w_off - target_t) <= 0.35 and w_off > last_t + 0.5 and w_off < end_t - 0.35:
+                    if abs(w_off - target_t) <= 0.30 and w_off > last_t + 0.45 and w_off < end_t - 0.35:
                         target_t = round(w_off, 3)
-                next_cam = next((c for c in cam_cycle if c != cur_cam), "close_up")
+                # Avoid matching either previous cam OR upcoming checkpoint cam
+                avoid_next = nxt_cam if (end_t - target_t) <= 1.85 else ""
+                next_cam = next((c for c in cam_cycle if c != cur_cam and c != avoid_next), None) or next((c for c in cam_cycle if c != cur_cam), "close_up")
                 cam_cycle = cam_cycle[1:] + cam_cycle[:1]
                 cur_cam = next_cam
                 inserted.append(
@@ -155,13 +165,53 @@ def resolve_beat_cues(
                 )
                 last_t = target_t
             if nxt is not None:
-                cur_cam = nxt.camera or cur_cam
+                if nxt.camera == cur_cam:
+                    nxt.camera = next((alt for alt in cam_cycle if alt != cur_cam), "reaction_cut")
+                cur_cam = nxt.camera
                 last_t = nxt.t_offset_sec
         if inserted:
             resolved.extend(inserted)
             resolved.sort(key=lambda c: c.t_offset_sec)
 
+        # Single final sequential pass: ensure zero two adjacent camera cues share the exact same camera
+        run_cam = entry_cam
+        for c in resolved:
+            if not c.camera or c.t_offset_sec <= 0.05:
+                if c.camera:
+                    run_cam = c.camera
+                continue
+            if c.camera == run_cam:
+                c.camera = next((alt for alt in cam_cycle if alt != run_cam), "reaction_cut")
+                cam_cycle = cam_cycle[1:] + cam_cycle[:1]
+            run_cam = c.camera
+
     return resolved
+
+
+def measure_max_held_shot_sec(script: VideoScript | None, aligned_beats: list[AlignedBeat]) -> float:
+    """Measure longest contiguous camera hold across consecutive aligned beats + sub-beat cues."""
+    if not aligned_beats:
+        return 0.0
+    beat_map = {b.beat_id: b for b in script.beats} if script else {}
+    events: list[tuple[float, str]] = []
+    for ab in aligned_beats:
+        sb = beat_map.get(ab.beat_id)
+        base_cam = sb.camera if sb else "two_shot"
+        events.append((ab.start_sec, base_cam))
+        for cue in getattr(ab, "cues", None) or []:
+            if cue.camera:
+                events.append((round(ab.start_sec + cue.t_offset_sec, 3), cue.camera))
+    events.sort(key=lambda x: x[0])
+
+    prev_cam: str | None = None
+    change_times: list[float] = []
+    for t, cam in events:
+        if prev_cam is None or cam != prev_cam:
+            prev_cam = cam
+            change_times.append(t)
+    total_end = aligned_beats[-1].end_sec
+    boundaries = change_times + [total_end]
+    return round(max((boundaries[i + 1] - boundaries[i] for i in range(len(boundaries) - 1)), default=0.0), 2)
 
 
 class AudioAligner:
@@ -403,6 +453,7 @@ class AudioAligner:
         word_cursor = 0
         time_cursor = 0.0
         total_spoken_words = len(all_words)
+        prev_end_cam: str | None = None
 
         for idx, b in enumerate(beats):
             b_wc = max(1, len(b.narration.split()))
@@ -433,6 +484,16 @@ class AudioAligner:
                 if cap_text
                 else beat_words
             )
+            resolved_cues = resolve_beat_cues(
+                b,
+                beat_words,
+                b_start,
+                b_dur,
+                insert_camera_cues=True,
+                prev_end_cam=prev_end_cam,
+            )
+            beat_cams = [c.camera for c in resolved_cues if c.camera]
+            prev_end_cam = beat_cams[-1] if beat_cams else (b.camera or "two_shot")
             aligned_beats.append(
                 AlignedBeat(
                     beat_id=b.beat_id,
@@ -442,7 +503,7 @@ class AudioAligner:
                     audio_path=str(narration_wav),
                     sfx=b.sfx,
                     words=display_words,
-                    cues=resolve_beat_cues(b, beat_words, b_start, b_dur, insert_camera_cues=True),
+                    cues=resolved_cues,
                 )
             )
             time_cursor = b_end

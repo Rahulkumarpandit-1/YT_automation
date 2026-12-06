@@ -88,9 +88,14 @@ class VideoComposer:
 
         if has_music:
             inputs.extend(["-stream_loop", "-1", "-i", str(music_path)])
+            drop_filter = ""
+            if len(aligned_beats) >= 4 and aligned_beats[-1].start_sec >= 5.0:
+                drop_end = round(max(0.25, aligned_beats[-1].start_sec - 0.02), 3)
+                drop_start = round(max(0.0, drop_end - 0.40), 3)
+                drop_filter = f",volume='if(between(t,{drop_start:.3f},{drop_end:.3f}),0,1)':eval=frame"
             filter_parts.append(
                 f"[{input_idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
-                f"volume={self.settings.ambient_volume_db}dB[amb_raw]"
+                f"volume={self.settings.ambient_volume_db}dB{drop_filter}[amb_raw]"
             )
             filter_parts.append(
                 "[amb_raw][v_sc]sidechaincompress=threshold=0.04:ratio=6:attack=25:release=250[amb]"

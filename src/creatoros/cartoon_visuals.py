@@ -1947,7 +1947,7 @@ function solveArmTargets(action, opts, gt, isWalking, stepRate, isRight) {
       if (!(isPillStick && hStyle === 'hoodie')) {
         const hair = buildHairMesh(hStyle, colorInt);
         hair.position.set(0, isPillStick ? 0.32 : 0.36, 0);
-        if (isPillStick) hair.scale.set(0.97, 0.90, 0.90);
+        if (isPillStick) hair.scale.set(1.01, 0.94, 0.98);
         hair.rotation.z = Math.sin((gt - 0.08) * 3.2) * 0.016;
         headPivot.add(hair);
       }

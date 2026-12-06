@@ -736,6 +736,69 @@ def test_phase_s3_vector_white_head_crop_vs_cloud_safety() -> None:
     assert detect_top_edge_head_crop(np.asarray(white_crop.convert("RGB"), dtype=np.float32))[0] is True
 
 
+def test_phase_s5_pacing_2200ms_cap_and_payoff_qa(monkeypatch, tmp_path: Path) -> None:
+    from creatoros.aligner import measure_max_held_shot_sec, resolve_beat_cues
+    from creatoros.models import ActionCue, AlignedBeat, ResolvedCue, StoryboardBeat
+
+    b1 = StoryboardBeat(beat_id="b1", narration="One two three four five.", scene_type=SceneType.HOOK_CARD, camera="dramatic_zoom")
+    b2 = StoryboardBeat(
+        beat_id="b2",
+        narration="Six seven eight nine ten eleven twelve.",
+        scene_type=SceneType.TIMELINE_CARD,
+        camera="close_up",
+        cues=[ActionCue(trigger_phrase="eleven", actor=0, camera="close_up")],
+    )
+    cues1 = resolve_beat_cues(b1, [], 0.0, 4.2, insert_camera_cues=True)
+    end1 = [c.camera for c in cues1 if c.camera][-1] if any(c.camera for c in cues1) else b1.camera
+    cues2 = resolve_beat_cues(b2, [], 4.2, 4.8, insert_camera_cues=True, prev_end_cam=end1)
+    ab1 = AlignedBeat(beat_id="b1", start_sec=0.0, end_sec=4.2, duration_sec=4.2, audio_path="a.wav", cues=cues1)
+    ab2 = AlignedBeat(beat_id="b2", start_sec=4.2, end_sec=9.0, duration_sec=4.8, audio_path="a.wav", cues=cues2)
+    sc = _sample_script()
+    sc.beats = [b1, b2]
+    max_hold = measure_max_held_shot_sec(sc, [ab1, ab2])
+    assert max_hold <= 2.25
+
+    ffmpeg = tmp_path / "ffmpeg.exe"
+    ffprobe = tmp_path / "ffprobe.exe"
+    ffmpeg.write_bytes(b"")
+    ffprobe.write_bytes(b"")
+    cfg = Settings(CREATOROS_FFMPEG_BIN=str(ffmpeg), CREATOROS_FFPROBE_BIN=str(ffprobe))
+    out_mp4 = tmp_path / "s5.mp4"
+    out_mp4.write_bytes(b"123")
+    ass = tmp_path / "subs.ass"
+    ass.write_text("Style: Default,Montserrat,96,&H00FFFFFF,&H003CE6FF,&H000B0F19,&H96000000,-1,0,0,0,100,100,0,0,1,10,4,2,60,60,500,1\nDialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,Hi\n", encoding="utf-8")
+
+    def fake_run(cmd, **kwargs):
+        s = " ".join(cmd)
+        if str(ffprobe) in cmd[0]:
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps({"streams": [{"codec_type": "video", "width": 1080, "height": 1920}, {"codec_type": "audio"}], "format": {"duration": "24.0"}}), stderr="")
+        if "loudnorm=" in s:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr='{"input_i": "-14.0", "input_tp": "-1.2"}')
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    sc_full = _sample_script()
+    sc_full.beats = [
+        StoryboardBeat(beat_id="b1", narration="Shocking thing happened right away!", scene_type=SceneType.HOOK_CARD, camera="dramatic_zoom", source_fact_ids=["f1"]),
+        StoryboardBeat(beat_id="b2", narration="Next step escalated quickly.", scene_type=SceneType.TIMELINE_CARD, camera="close_up", source_fact_ids=["f1"]),
+        StoryboardBeat(beat_id="b3", narration="Third step deepened the mystery.", scene_type=SceneType.TIMELINE_CARD, camera="over_shoulder", source_fact_ids=["f1"]),
+        StoryboardBeat(beat_id="b4", narration="Fourth step showed the clue.", scene_type=SceneType.TIMELINE_CARD, camera="reaction_cut", source_fact_ids=["f1"]),
+        StoryboardBeat(beat_id="b5", narration="Wait—what would you do next?", scene_type=SceneType.OUTRO_LOOP, camera="dramatic_zoom", source_fact_ids=["f1"]),
+    ]
+    sc_full.loop_bridge = "Back to square one!"
+    rep = QualityAssurance(cfg).evaluate(
+        video_path=out_mp4,
+        ass_path=ass,
+        script=sc_full,
+        dossier=_sample_dossier(),
+        aspect_ratio=AspectRatio.SHORTS,
+        aligned_beats=[AlignedBeat(beat_id="b1", start_sec=0.0, end_sec=2.45, duration_sec=2.45, audio_path="a.wav", cues=[ResolvedCue(t_offset_sec=0.0)])],
+    )
+    chk = {c.name: c.passed for c in rep.checks}
+    assert chk["max_held_shot_cadence"] is False
+    assert chk["payoff_and_loop_ready"] is True
+
+
 
 
 
