@@ -2059,6 +2059,59 @@ def test_step1_post_polish_renders_cleanly() -> None:
     assert errors == []
 
 
+def test_step2_cc0_glb_pack_and_interaction_sockets() -> None:
+    import base64
+    import json
+    from playwright.sync_api import sync_playwright
+    from creatoros.asset_library import find_cached_glb, get_model_sockets, load_models_manifest
+    from creatoros.cartoon_visuals import CARTOON_STAGE_HTML
+
+    mf = load_models_manifest()
+    assert len(mf.get("models") or {}) >= 25
+    chair_path = find_cached_glb("armchair")
+    car_path = find_cached_glb("sedan")
+    assert chair_path is not None and chair_path.name == "chair.glb"
+    assert car_path is not None and car_path.name == "car_sedan.glb"
+    chair_sk = get_model_sockets("chair")
+    car_sk = get_model_sockets("car_sedan")
+    assert "seat" in chair_sk
+    assert "driver_seat" in car_sk
+
+    glb_map = {
+        "chair": base64.b64encode(chair_path.read_bytes()).decode("ascii"),
+        "car_sedan": base64.b64encode(car_path.read_bytes()).decode("ascii"),
+    }
+    sock_map = {"chair": chair_sk, "car_sedan": car_sk}
+
+    errors: list[str] = []
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True)
+        pg = b.new_page(viewport={"width": 1080, "height": 1920})
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.set_content(CARTOON_STAGE_HTML, wait_until="load")
+        loaded = pg.evaluate(f"window.preloadGlbAssets({json.dumps(glb_map)}, {json.dumps(sock_map)})")
+        assert loaded == 2
+        for idx, (obj_name, act) in enumerate([("chair", "sit"), ("car_sedan", "drive")]):
+            beat = {
+                "beat_id": f"sock_{idx}",
+                "setting": "apartment_room" if act == "sit" else "city_avenue",
+                "scene_palette": "warm_day",
+                "weather": "clear",
+                "shot_type": "character_scene",
+                "staging": "center_object",
+                "story_objects": [obj_name],
+                "action": act,
+                "camera": "two_shot",
+                "transition": "cut",
+                "cast": [{"name": "Hero", "character_style": "pill_stickman", "hat": "cap", "outfit_color": "#2563eb"}],
+            }
+            b64 = pg.evaluate(f"(() => {{ window.renderFrame({json.dumps(beat)}, 0.4, 2.0, 0.0, {idx * 0.6:.2f}); return window.captureFrameB64(); }})()")
+            assert len(base64.b64decode(b64)) > 14_000
+        b.close()
+    assert errors == []
+
+
+
 
 
 

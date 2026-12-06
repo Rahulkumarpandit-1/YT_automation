@@ -3410,7 +3410,7 @@ function makeCutawayRig(shotType, propText, headline, subtext, localSec) {
 // ---------- 16 Story-Specific Animated 3D Setpieces & Preloaded Cel-Shaded GLBs ----------
 const glbCache = {};
 
-window.preloadGlbAssets = async function(glbMap) {
+window.preloadGlbAssets = async function(glbMap, socketMap) {
   if (!glbMap || typeof glbMap !== 'object' || typeof THREE.GLTFLoader !== 'function') return 0;
   const loader = new THREE.GLTFLoader();
   let loaded = 0;
@@ -3441,6 +3441,21 @@ window.preloadGlbAssets = async function(glbMap) {
 
       const container = new THREE.Group();
       container.add(rawScene);
+      const rawSockets = (socketMap && (socketMap[key] || socketMap[rawKey])) || null;
+      if (rawSockets && typeof rawSockets === 'object') {
+        const normSockets = {};
+        for (const [sname, arr] of Object.entries(rawSockets)) {
+          if (Array.isArray(arr) && arr.length >= 3) {
+            normSockets[sname] = [
+              arr[0] * normScale - center.x,
+              arr[1] * normScale - box2.min.y,
+              arr[2] * normScale - center.z,
+              arr.length >= 4 ? Number(arr[3]) || 0 : 0,
+            ];
+          }
+        }
+        container.userData.sockets = normSockets;
+      }
       rawScene.traverse((node) => {
         if (!node.isMesh || (node.userData && node.userData.isOutline)) return;
         node.castShadow = true;
@@ -3474,7 +3489,10 @@ function buildStoryObject(objName, globalSec, localSec, beatMeta) {
   const canonKey = String(objName || '').toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
   if (canonKey && glbCache[canonKey]) {
     const inst = glbCache[canonKey].clone();
-    inst.userData = { isGlbClone: true };
+    inst.userData = {
+      isGlbClone: true,
+      sockets: (glbCache[canonKey].userData && glbCache[canonKey].userData.sockets) ? glbCache[canonKey].userData.sockets : null,
+    };
     return inst;
   }
   const g = new THREE.Group();
@@ -5139,6 +5157,7 @@ function inferStoryObjectsFromBeat(beat) {
 
   const normT = Math.min(1.0, localSec / Math.max(0.5, beatDur));
 
+  const placedObjects = [];
   if (!forceWide) {
     const customList = (Array.isArray(beat.custom_props) ? beat.custom_props : []).slice(0, 12);
     customList.forEach((cp) => group.add(buildCustomProp(cp, globalSec)));
@@ -5164,6 +5183,7 @@ function inferStoryObjectsFromBeat(beat) {
       }
       m.position.set(ox, oy, oz);
       group.add(m);
+      placedObjects.push({ name: objName, mesh: m, sockets: (m.userData && m.userData.sockets) || null });
     });
   }
 
@@ -5211,14 +5231,29 @@ function inferStoryObjectsFromBeat(beat) {
     toDispose.push(...actor.disposableTextures);
     const floatY = Math.max(0, Math.min(2.5, Number(ch.float_y) || 0));
     const hoverOffset = floatY > 0 ? floatY + Math.sin(globalSec * 3.2 + idx * 1.3) * 0.12 : 0;
-    actor.root.position.set(actorX, hoverOffset, coords[idx][1]);
+    let finalX = actorX;
+    let finalY = hoverOffset;
+    let finalZ = coords[idx][1];
+    const desiredSocket = act === 'drive' ? 'driver_seat' : ((act === 'sit' || act === 'type') ? 'seat' : (act === 'open_door' ? 'door_handle' : null));
+    if (desiredSocket && idx === 0 && placedObjects.length) {
+      const targetObj = placedObjects.find((po) => po.sockets && Array.isArray(po.sockets[desiredSocket]));
+      if (targetObj) {
+        const sk = targetObj.sockets[desiredSocket];
+        finalX = targetObj.mesh.position.x + sk[0] * targetObj.mesh.scale.x;
+        finalY = Math.max(0, targetObj.mesh.position.y + sk[1] * targetObj.mesh.scale.y - 0.55);
+        finalZ = targetObj.mesh.position.z + sk[2] * targetObj.mesh.scale.z;
+        if (sk[3]) actor.root.rotation.y = sk[3];
+      }
+    }
+    actor.root.position.set(finalX, finalY, finalZ);
+    actorXs[idx] = finalX;
     group.add(actor.root);
     const contactShadow = new THREE.Mesh(
       new THREE.CircleGeometry(0.46, 16),
       new THREE.MeshBasicMaterial({ color: 0x090d16, transparent: true, opacity: 0.26, depthWrite: false })
     );
     contactShadow.rotation.x = -Math.PI / 2;
-    contactShadow.position.set(actorX, 0.015, coords[idx][1]);
+    contactShadow.position.set(finalX, 0.015, finalZ);
     group.add(contactShadow);
   });
 
@@ -5449,9 +5484,10 @@ class CartoonRenderer:
         total_frames = sum(max(2, int(round(ab.duration_sec * fps))) for ab in aligned_beats)
         done_frames = 0
 
-        from creatoros.asset_library import find_cached_glb
+        from creatoros.asset_library import find_cached_glb, get_model_sockets
 
         glb_payload: dict[str, str] = {}
+        socket_payload: dict[str, dict[str, list[float]]] = {}
         for sb in script.beats:
             for obj_name in getattr(sb, "story_objects", []) or []:
                 k = str(obj_name).strip().lower().replace(" ", "_")
@@ -5460,6 +5496,9 @@ class CartoonRenderer:
                     if gpath is not None:
                         try:
                             glb_payload[k] = base64.b64encode(gpath.read_bytes()).decode("ascii")
+                            sk = get_model_sockets(obj_name)
+                            if sk:
+                                socket_payload[k] = sk
                         except Exception:
                             pass
 
@@ -5471,7 +5510,7 @@ class CartoonRenderer:
                 pg = context.new_page()
                 pg.set_content(CARTOON_STAGE_HTML, wait_until="load")
                 if glb_payload:
-                    pg.evaluate(f"window.preloadGlbAssets({json.dumps(glb_payload)})")
+                    pg.evaluate(f"window.preloadGlbAssets({json.dumps(glb_payload)}, {json.dumps(socket_payload)})")
                 warm_beat = json.dumps({
                     "beat_id": "warmup",
                     "setting": "apartment_room",
@@ -5664,9 +5703,10 @@ class CartoonRenderer:
             "active_speaker": 0,
             "cast": [c.model_dump() for c in lead.cast],
         }
-        from creatoros.asset_library import find_cached_glb
+        from creatoros.asset_library import find_cached_glb, get_model_sockets
 
         glb_payload: dict[str, str] = {}
+        socket_payload: dict[str, dict[str, list[float]]] = {}
         for sb in script.beats:
             for obj_name in getattr(sb, "story_objects", []) or []:
                 k = str(obj_name).strip().lower().replace(" ", "_")
@@ -5675,6 +5715,9 @@ class CartoonRenderer:
                     if gpath is not None:
                         try:
                             glb_payload[k] = base64.b64encode(gpath.read_bytes()).decode("ascii")
+                            sk = get_model_sockets(obj_name)
+                            if sk:
+                                socket_payload[k] = sk
                         except Exception:
                             pass
 

@@ -261,15 +261,53 @@ def _heuristic_object_blueprint(name: str) -> list[dict[str, Any]]:
     ]
 
 
+def load_models_manifest(models_dir: Path | None = None) -> dict[str, Any]:
+    """Load curated CC0 asset manifest (`assets/models/manifest.json`) if present."""
+    root = models_dir or ASSETS_MODELS_DIR
+    mf_path = root / "manifest.json"
+    if not mf_path.is_file():
+        return {}
+    try:
+        data = json.loads(mf_path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def resolve_manifest_model_key(name: str, models_dir: Path | None = None) -> str:
+    """Resolve an object name or alias to its canonical manifest model key."""
+    k = _canon_key(name)
+    if not k:
+        return ""
+    mf = load_models_manifest(models_dir)
+    aliases = mf.get("aliases") or {}
+    if k in aliases:
+        return str(aliases[k])
+    return k
+
+
+def get_model_sockets(name: str, models_dir: Path | None = None) -> dict[str, list[float]]:
+    """Return interaction socket offsets (`seat`, `driver_seat`, `table_top`, `door_handle`, `hand_grip`) for a model."""
+    mf = load_models_manifest(models_dir)
+    canon = resolve_manifest_model_key(name, models_dir)
+    entry = (mf.get("models") or {}).get(canon) or {}
+    sockets = entry.get("sockets") or {}
+    return dict(sockets) if isinstance(sockets, dict) else {}
+
+
 def find_cached_glb(name: str, models_dir: Path | None = None) -> Path | None:
-    """Return local cached `.glb` path if present for a canonical object key."""
+    """Return local cached `.glb` path if present for a canonical object key or manifest alias."""
     k = _canon_key(name)
     if not k:
         return None
     root = models_dir or ASSETS_MODELS_DIR
-    candidate = root / f"{k}.glb"
-    if candidate.is_file() and candidate.stat().st_size > 64:
-        return candidate
+    resolved = resolve_manifest_model_key(k, models_dir=root)
+    for cand_key in (k, resolved):
+        if not cand_key:
+            continue
+        candidate = root / f"{cand_key}.glb"
+        if candidate.is_file() and candidate.stat().st_size > 64:
+            return candidate
     return None
 
 

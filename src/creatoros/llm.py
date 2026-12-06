@@ -1596,6 +1596,7 @@ def _sanitize_storyboard_payload(
             "whisper", "lean_in", "peek", "point", "celebrate", "panic", "shiver", "sneak",
             "film", "water_plant", "type", "facepalm", "stamp", "drop", "nod",
             "paint_wall", "pour", "hold_card", "drag", "land_heavy",
+            "sit", "drive", "open_door", "throw",
         )
         for valid_a in valid_actions:
             if valid_a == a:
@@ -2357,7 +2358,7 @@ def generate_grounded_script(
             "- NEVER leave held `document`, `blueprint`, `book`, `newspaper`, or `clipboard` props unlabelled: whenever a beat sets `prop` to one of those, ALWAYS populate `prop_text` with a crisp 1-3 word title grounded in the scene (e.g. 'CLASSIFIED', 'RETREAT ORDER', 'CASE #1932', 'BLUEPRINT')!\n"
             "- Match `prop` (`none|paint_roller|stopwatch|swatch_card|paint_can|spear|shield|sword|candle|crown|camera|laptop|phone|flashlight|key|book|knife|plate|box|bottle|flower|coffee|microphone|money_bag|cash_stack|blueprint|document|trophy|wrench|magnifying_glass|megaphone|briefcase`) whenever a character holds something!\n"
             "- Give characters distinct silhouettes & costumes (`body_build`: slim|average|heavy|muscular, `hat`: none|cap|top_hat|bowler|beret|hard_hat|captain|detective|crown, `shirt_style`: hoodie|casual|suit|vest|lab_coat|overalls|uniform|tank_top|apron, `hair_style`: short|spiky|parted|curly|bun|hoodie|bald, `skin_tone`: warm|tan|fair|deep). Optionally for alternate/fantasy worlds set `scale` (0.2-2.2, default 1.0), `power_aura` (''|fire|electric|psychic|shadow|ice|gold|shield), `float_y` (0.0-2.5), and `badge_text` (overhead tag <=16 chars).\n"
-            "- Use expressive choreographed `action` (`paint_wall|pour|hold_card|drag|land_heavy|talk|walk|run|dance|raise_weapon|thrust|block|sweat|lean_in|peek|drop|nod|shiver|sneak|film|water_plant|type|recoil|whisper|shush|point|celebrate|panic|facepalm|stamp`) & `camera` (`top_down|prop_zoom|establishing_crane|crane_pullback|desk_closeup|impact_shake|over_shoulder|two_shot|close_up|dramatic_zoom|reaction_cut|dutch_tilt|orbit_pan|tracking_shot|handheld_shake|low_angle|wide_shot`)!\n"
+            "- Use expressive choreographed `action` (`sit|drive|open_door|throw|paint_wall|pour|hold_card|drag|land_heavy|talk|walk|run|dance|raise_weapon|thrust|block|sweat|lean_in|peek|drop|nod|shiver|sneak|film|water_plant|type|recoil|whisper|shush|point|celebrate|panic|facepalm|stamp`) & `camera` (`top_down|prop_zoom|establishing_crane|crane_pullback|desk_closeup|impact_shake|over_shoulder|two_shot|close_up|dramatic_zoom|reaction_cut|dutch_tilt|orbit_pan|tracking_shot|handheld_shake|low_angle|wide_shot`)!\n"
             "- ACTION FIDELITY RULE (CRITICAL): Match `action` strictly to what happens in that beat's `narration`—use calm grounded poses (`talk|nod|lean_in|point|hold_card|type|film|whisper`) unless the line literally says someone is dancing (`dance`), cheering (`celebrate`), screaming (`panic`), running (`run`), or shivering (`shiver`)!\n"
             "- WORD-ANCHORED ACTION SYNC (`cues` — CRITICAL SO ACTIONS HAPPEN EXACTLY WHEN SPOKEN!):\n"
             "  Include 2 to 3 `cues` per beat every 1.5-2.0s tied to exact 1-3 word phrases inside `narration`, alternating `close_up`, `two_shot`, `over_shoulder`, `reaction_cut`, `dramatic_zoom` (NEVER repeat the same camera twice in a row!):\n"

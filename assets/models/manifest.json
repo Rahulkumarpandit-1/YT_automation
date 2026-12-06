@@ -1,0 +1,657 @@
+{
+  "version": 1,
+  "license": "CC0-1.0",
+  "models": {
+    "chair": {
+      "file": "chair.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "armchair",
+        "stool",
+        "seat"
+      ],
+      "tags": [
+        "furniture",
+        "indoor",
+        "sit"
+      ],
+      "sockets": {
+        "seat": [
+          0.0,
+          0.56,
+          0.04,
+          0.0
+        ]
+      }
+    },
+    "sofa": {
+      "file": "sofa.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "couch",
+        "loveseat"
+      ],
+      "tags": [
+        "furniture",
+        "indoor",
+        "sit"
+      ],
+      "sockets": {
+        "seat": [
+          0.0,
+          0.5,
+          0.08,
+          0.0
+        ]
+      }
+    },
+    "desk": {
+      "file": "desk.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "office_desk",
+        "workstation",
+        "computer_desk"
+      ],
+      "tags": [
+        "furniture",
+        "office",
+        "indoor",
+        "sit"
+      ],
+      "sockets": {
+        "seat": [
+          0.0,
+          0.52,
+          -0.78,
+          0.0
+        ],
+        "table_top": [
+          0.0,
+          0.88,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    "table": {
+      "file": "table.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "dining_table",
+        "coffee_table"
+      ],
+      "tags": [
+        "furniture",
+        "indoor"
+      ],
+      "sockets": {
+        "table_top": [
+          0.0,
+          0.86,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    "bed": {
+      "file": "bed.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "mattress",
+        "bunk"
+      ],
+      "tags": [
+        "furniture",
+        "bedroom",
+        "sit"
+      ],
+      "sockets": {
+        "seat": [
+          0.0,
+          0.52,
+          0.15,
+          0.0
+        ]
+      }
+    },
+    "door": {
+      "file": "door.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "doorway",
+        "entrance",
+        "portal_door"
+      ],
+      "tags": [
+        "building",
+        "indoor",
+        "open_door"
+      ],
+      "sockets": {
+        "door_handle": [
+          0.38,
+          0.95,
+          0.14,
+          0.0
+        ]
+      }
+    },
+    "bench": {
+      "file": "bench.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "park_bench"
+      ],
+      "tags": [
+        "outdoor",
+        "furniture",
+        "sit"
+      ],
+      "sockets": {
+        "seat": [
+          0.0,
+          0.5,
+          0.05,
+          0.0
+        ]
+      }
+    },
+    "vault_safe": {
+      "file": "vault_safe.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "safe",
+        "bank_vault"
+      ],
+      "tags": [
+        "finance",
+        "crime",
+        "open_door"
+      ],
+      "sockets": {
+        "door_handle": [
+          0.25,
+          0.85,
+          0.62,
+          0.0
+        ]
+      }
+    },
+    "car_sedan": {
+      "file": "car_sedan.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "car",
+        "auto",
+        "taxi",
+        "vehicle",
+        "sedan"
+      ],
+      "tags": [
+        "vehicle",
+        "transport",
+        "drive"
+      ],
+      "sockets": {
+        "driver_seat": [
+          -0.25,
+          0.55,
+          0.05,
+          1.57
+        ]
+      }
+    },
+    "truck": {
+      "file": "truck.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "army_truck",
+        "lorry",
+        "delivery_truck",
+        "van"
+      ],
+      "tags": [
+        "vehicle",
+        "transport",
+        "military",
+        "drive"
+      ],
+      "sockets": {
+        "driver_seat": [
+          0.7,
+          0.72,
+          0.0,
+          1.57
+        ]
+      }
+    },
+    "helicopter": {
+      "file": "helicopter.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "chopper",
+        "heli"
+      ],
+      "tags": [
+        "vehicle",
+        "aircraft",
+        "military",
+        "sky"
+      ],
+      "sockets": {
+        "driver_seat": [
+          0.25,
+          0.62,
+          0.0,
+          1.57
+        ]
+      }
+    },
+    "airplane": {
+      "file": "airplane.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "plane",
+        "jet",
+        "flight",
+        "aircraft"
+      ],
+      "tags": [
+        "vehicle",
+        "aircraft",
+        "sky"
+      ],
+      "sockets": {
+        "driver_seat": [
+          0.35,
+          0.58,
+          0.0,
+          1.57
+        ]
+      }
+    },
+    "rocket": {
+      "file": "rocket.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "spaceship",
+        "missile",
+        "spacecraft"
+      ],
+      "tags": [
+        "space",
+        "sci-fi",
+        "sky"
+      ],
+      "sockets": {}
+    },
+    "boat": {
+      "file": "boat.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "ship",
+        "yacht",
+        "canoe"
+      ],
+      "tags": [
+        "vehicle",
+        "ocean",
+        "water",
+        "sit"
+      ],
+      "sockets": {
+        "seat": [
+          0.0,
+          0.42,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    "tree_broadleaf": {
+      "file": "tree_broadleaf.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "tree",
+        "oak",
+        "pine",
+        "forest_tree"
+      ],
+      "tags": [
+        "nature",
+        "outdoor"
+      ],
+      "sockets": {}
+    },
+    "lamp_post": {
+      "file": "lamp_post.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "streetlight",
+        "street_lamp"
+      ],
+      "tags": [
+        "street",
+        "outdoor",
+        "night"
+      ],
+      "sockets": {}
+    },
+    "fountain": {
+      "file": "fountain.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "water_fountain",
+        "plaza_fountain"
+      ],
+      "tags": [
+        "outdoor",
+        "plaza",
+        "water"
+      ],
+      "sockets": {}
+    },
+    "frog": {
+      "file": "frog.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "toad"
+      ],
+      "tags": [
+        "animal",
+        "creature",
+        "nature"
+      ],
+      "sockets": {}
+    },
+    "bird": {
+      "file": "bird.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "emu",
+        "ostrich",
+        "eagle",
+        "crow",
+        "pigeon"
+      ],
+      "tags": [
+        "animal",
+        "creature",
+        "nature"
+      ],
+      "sockets": {}
+    },
+    "cat": {
+      "file": "cat.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "kitty",
+        "dog",
+        "pet"
+      ],
+      "tags": [
+        "animal",
+        "pet",
+        "indoor"
+      ],
+      "sockets": {}
+    },
+    "robot_drone": {
+      "file": "robot_drone.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "drone",
+        "robot",
+        "ai_bot"
+      ],
+      "tags": [
+        "tech",
+        "sci-fi",
+        "sky"
+      ],
+      "sockets": {}
+    },
+    "microphone": {
+      "file": "microphone.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "mic",
+        "podcast_mic"
+      ],
+      "tags": [
+        "media",
+        "studio"
+      ],
+      "sockets": {
+        "hand_grip": [
+          0.0,
+          0.85,
+          0.1,
+          0.0
+        ]
+      }
+    },
+    "camera_rig": {
+      "file": "camera_rig.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "film_camera",
+        "cinema_camera"
+      ],
+      "tags": [
+        "media",
+        "studio"
+      ],
+      "sockets": {
+        "hand_grip": [
+          0.0,
+          0.95,
+          -0.35,
+          0.0
+        ]
+      }
+    },
+    "chest": {
+      "file": "chest.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "treasure_chest",
+        "loot_box"
+      ],
+      "tags": [
+        "history",
+        "adventure",
+        "money"
+      ],
+      "sockets": {}
+    },
+    "crown": {
+      "file": "crown.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "crown_gold",
+        "royal_crown"
+      ],
+      "tags": [
+        "history",
+        "royalty"
+      ],
+      "sockets": {}
+    },
+    "sword": {
+      "file": "sword.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "blade",
+        "katana"
+      ],
+      "tags": [
+        "history",
+        "action"
+      ],
+      "sockets": {
+        "hand_grip": [
+          0.0,
+          0.2,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    "laptop": {
+      "file": "laptop.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "computer",
+        "macbook",
+        "notebook_pc"
+      ],
+      "tags": [
+        "tech",
+        "office"
+      ],
+      "sockets": {}
+    },
+    "tv_screen": {
+      "file": "tv_screen.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "television",
+        "monitor",
+        "tv"
+      ],
+      "tags": [
+        "tech",
+        "media",
+        "indoor"
+      ],
+      "sockets": {}
+    },
+    "box_crate": {
+      "file": "box_crate.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "crate",
+        "parcel",
+        "delivery_box",
+        "package"
+      ],
+      "tags": [
+        "prop",
+        "shipping"
+      ],
+      "sockets": {}
+    }
+  },
+  "aliases": {
+    "chair": "chair",
+    "armchair": "chair",
+    "stool": "chair",
+    "seat": "chair",
+    "sofa": "sofa",
+    "couch": "sofa",
+    "loveseat": "sofa",
+    "desk": "desk",
+    "office_desk": "desk",
+    "workstation": "desk",
+    "computer_desk": "desk",
+    "table": "table",
+    "dining_table": "table",
+    "coffee_table": "table",
+    "bed": "bed",
+    "mattress": "bed",
+    "bunk": "bed",
+    "door": "door",
+    "doorway": "door",
+    "entrance": "door",
+    "portal_door": "door",
+    "bench": "bench",
+    "park_bench": "bench",
+    "vault_safe": "vault_safe",
+    "safe": "vault_safe",
+    "bank_vault": "vault_safe",
+    "car_sedan": "car_sedan",
+    "car": "car_sedan",
+    "auto": "car_sedan",
+    "taxi": "car_sedan",
+    "vehicle": "car_sedan",
+    "sedan": "car_sedan",
+    "truck": "truck",
+    "army_truck": "truck",
+    "lorry": "truck",
+    "delivery_truck": "truck",
+    "van": "truck",
+    "helicopter": "helicopter",
+    "chopper": "helicopter",
+    "heli": "helicopter",
+    "airplane": "airplane",
+    "plane": "airplane",
+    "jet": "airplane",
+    "flight": "airplane",
+    "aircraft": "airplane",
+    "rocket": "rocket",
+    "spaceship": "rocket",
+    "missile": "rocket",
+    "spacecraft": "rocket",
+    "boat": "boat",
+    "ship": "boat",
+    "yacht": "boat",
+    "canoe": "boat",
+    "tree_broadleaf": "tree_broadleaf",
+    "tree": "tree_broadleaf",
+    "oak": "tree_broadleaf",
+    "pine": "tree_broadleaf",
+    "forest_tree": "tree_broadleaf",
+    "lamp_post": "lamp_post",
+    "streetlight": "lamp_post",
+    "street_lamp": "lamp_post",
+    "fountain": "fountain",
+    "water_fountain": "fountain",
+    "plaza_fountain": "fountain",
+    "frog": "frog",
+    "toad": "frog",
+    "bird": "bird",
+    "emu": "bird",
+    "ostrich": "bird",
+    "eagle": "bird",
+    "crow": "bird",
+    "pigeon": "bird",
+    "cat": "cat",
+    "kitty": "cat",
+    "dog": "cat",
+    "pet": "cat",
+    "robot_drone": "robot_drone",
+    "drone": "robot_drone",
+    "robot": "robot_drone",
+    "ai_bot": "robot_drone",
+    "microphone": "microphone",
+    "mic": "microphone",
+    "podcast_mic": "microphone",
+    "camera_rig": "camera_rig",
+    "film_camera": "camera_rig",
+    "cinema_camera": "camera_rig",
+    "chest": "chest",
+    "treasure_chest": "chest",
+    "loot_box": "chest",
+    "crown": "crown",
+    "crown_gold": "crown",
+    "royal_crown": "crown",
+    "sword": "sword",
+    "blade": "sword",
+    "katana": "sword",
+    "laptop": "laptop",
+    "computer": "laptop",
+    "macbook": "laptop",
+    "notebook_pc": "laptop",
+    "tv_screen": "tv_screen",
+    "television": "tv_screen",
+    "monitor": "tv_screen",
+    "tv": "tv_screen",
+    "box_crate": "box_crate",
+    "crate": "box_crate",
+    "parcel": "box_crate",
+    "delivery_box": "box_crate",
+    "package": "box_crate"
+  }
+}
