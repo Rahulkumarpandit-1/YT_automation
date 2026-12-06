@@ -137,12 +137,20 @@ charToonGrad.needsUpdate = true;
 const outlineMat = new THREE.MeshBasicMaterial({ color: 0x090b10, side: THREE.BackSide });
 const inkLimbMat = new THREE.MeshBasicMaterial({ color: 0x0b0f17 });
 
+const maxAniso = Math.min(8, (renderer.capabilities && renderer.capabilities.getMaxAnisotropy ? renderer.capabilities.getMaxAnisotropy() : 4) || 4);
+
+function _toLinearColor(colorHex) {
+  const c = new THREE.Color(colorHex != null ? colorHex : 0xffffff);
+  if (typeof c.convertSRGBToLinear === 'function') c.convertSRGBToLinear();
+  return c;
+}
+
 function toonMat(colorHex, extra) {
-  return new THREE.MeshToonMaterial(Object.assign({ color: colorHex, gradientMap: toonGrad }, extra || {}));
+  return new THREE.MeshToonMaterial(Object.assign({ color: _toLinearColor(colorHex), gradientMap: toonGrad }, extra || {}));
 }
 
 function charToonMat(colorHex, extra) {
-  return new THREE.MeshToonMaterial(Object.assign({ color: colorHex, gradientMap: charToonGrad }, extra || {}));
+  return new THREE.MeshToonMaterial(Object.assign({ color: _toLinearColor(colorHex), gradientMap: charToonGrad }, extra || {}));
 }
 
 function addOutline(mesh, pad) {
@@ -217,6 +225,7 @@ function makeCanvasTex(key, w, h, drawFn, repeatX, repeatY) {
   drawFn(c.getContext('2d'), w, h);
   const t = new THREE.CanvasTexture(c);
   t.encoding = THREE.sRGBEncoding;
+  t.anisotropy = maxAniso;
   if (repeatX || repeatY) {
     t.wrapS = THREE.RepeatWrapping;
     t.wrapT = THREE.RepeatWrapping;
@@ -227,16 +236,16 @@ function makeCanvasTex(key, w, h, drawFn, repeatX, repeatY) {
 }
 
 function getCobbleTex() {
-  return makeCanvasTex('cobble', 512, 512, (g, w, h) => {
-    g.fillStyle = '#475569'; g.fillRect(0, 0, w, h);
-    const cols = ['#64748b', '#475569', '#334155', '#52525b'];
+  return makeCanvasTex('cobble_v2', 512, 512, (g, w, h) => {
+    g.fillStyle = '#526071'; g.fillRect(0, 0, w, h);
+    const cols = ['#64748b', '#566578', '#475569', '#5c6b7e'];
     for (let r = 0; r < 8; r++) {
       const off = (r % 2) * 32;
       for (let col = -1; col < 8; col++) {
         g.fillStyle = cols[(r * 5 + col + 8) % cols.length];
-        g.strokeStyle = '#1e293b'; g.lineWidth = 4;
+        g.strokeStyle = 'rgba(30,41,59,0.55)'; g.lineWidth = 3;
         g.beginPath();
-        g.roundRect(col * 64 + off + 4, r * 64 + 4, 56, 56, 10);
+        g.roundRect(col * 64 + off + 4, r * 64 + 4, 56, 56, 12);
         g.fill(); g.stroke();
       }
     }
@@ -244,14 +253,16 @@ function getCobbleTex() {
 }
 
 function getAsphaltTex() {
-  return makeCanvasTex('asphalt_v1', 512, 512, (g, w, h) => {
-    g.fillStyle = '#334155'; g.fillRect(0, 0, w, h);
-    for (let i = 0; i < 950; i++) {
-      g.fillStyle = i % 3 === 0 ? '#475569' : (i % 3 === 1 ? '#1e293b' : '#3b495e');
-      g.fillRect((i * 89) % w, (i * 149) % h, 10, 6);
+  return makeCanvasTex('asphalt_v2', 512, 512, (g, w, h) => {
+    g.fillStyle = '#3b4758'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 450; i++) {
+      g.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(15,23,42,0.08)';
+      g.beginPath();
+      g.arc((i * 89) % w, (i * 149) % h, 2.5, 0, Math.PI * 2);
+      g.fill();
     }
-    // Subtle shoulder curb wear lines
-    g.fillStyle = 'rgba(255,255,255,0.08)';
+    // Crisp roadside edge lines
+    g.fillStyle = 'rgba(255,255,255,0.14)';
     g.fillRect(14, 0, 8, h);
     g.fillRect(w - 22, 0, 8, h);
   }, 1, 8);
@@ -754,22 +765,22 @@ function setSkyAndLight(paletteName, sunRig, ambRig, rimRig, spotRig, prof) {
     g.fillStyle = gr; g.fillRect(0, 0, w, h);
   });
   scene.fog = new THREE.Fog(p.fog, 48, 128);
-  sunRig.color.set(p.sun);
-  sunRig.intensity = (p.sunInt != null ? p.sunInt : 1.05) * 0.65;
-  ambRig.color.set(p.amb);
-  ambRig.intensity = (p.ambInt != null ? p.ambInt : 0.78) * 0.62;
+  sunRig.color.set(_toLinearColor(p.sun));
+  sunRig.intensity = (p.sunInt != null ? p.sunInt : 1.05) * 0.85;
+  ambRig.color.set(_toLinearColor(p.amb));
+  ambRig.intensity = (p.ambInt != null ? p.ambInt : 0.78) * 0.72;
   if (rimRig) {
     const rimCol = p.rim || ((paletteName === 'noir_night' || paletteName === 'tension_red') ? 0x60a5fa : (p.lowMid || p.sun));
-    rimRig.color.set(rimCol);
+    rimRig.color.set(_toLinearColor(rimCol));
     const baseRim = p.rimInt != null ? p.rimInt : ((paletteName === 'noir_night' || paletteName === 'tension_red') ? 1.15 : 0.90);
-    rimRig.intensity = baseRim * 0.55;
+    rimRig.intensity = baseRim * 0.65;
   }
   if (spotRig && prof && prof.lighting) {
-    if (prof.lighting.spotColor) spotRig.color.set(prof.lighting.spotColor);
-    if (prof.lighting.spotInt != null) spotRig.intensity = prof.lighting.spotInt * 0.34;
+    if (prof.lighting.spotColor) spotRig.color.set(_toLinearColor(prof.lighting.spotColor));
+    if (prof.lighting.spotInt != null) spotRig.intensity = prof.lighting.spotInt * 0.44;
   } else if (spotRig) {
-    spotRig.color.set(0xfff3c4);
-    spotRig.intensity = 0.62;
+    spotRig.color.set(_toLinearColor(0xfff3c4));
+    spotRig.intensity = 0.82;
   }
   const rq = (prof && prof.render_quality) ? prof.render_quality : 'balanced';
   const targetRes = rq === 'fast' ? 768 : (rq === 'rich' ? 1536 : 1024);
@@ -836,8 +847,9 @@ function makeFaceTexture(mood, mouthOpen, blink, accessory, lookDir, skinTone, m
   const fKey = `v2_${mood}|${viseme}|${blink ? 1 : 0}|${accessory || 'none'}|${lookBucket}|${st}|${brB}`;
   if (faceTexCache[fKey]) return faceTexCache[fKey];
   const c = document.createElement('canvas');
-  c.width = 512; c.height = 512;
+  c.width = 768; c.height = 768;
   const g = c.getContext('2d');
+  g.scale(1.5, 1.5);
 
   const [baseSkin, rimSkin] = SKIN_PALETTES[st];
   g.fillStyle = baseSkin;
@@ -1094,6 +1106,7 @@ function makeFaceTexture(mood, mouthOpen, blink, accessory, lookDir, skinTone, m
 
   const tex = new THREE.CanvasTexture(c);
   tex.encoding = THREE.sRGBEncoding;
+  tex.anisotropy = maxAniso;
   faceTexCache[fKey] = tex;
   return tex;
 }
@@ -1407,36 +1420,38 @@ function buildHatMesh(hatType) {
     pad.scale.set(1.15, 0.36, 1.05); pad.position.set(0.08, 0.08, 0);
     g.add(pad);
   } else if (hatType === 'hard_hat') {
-    const cap = makeMesh(new THREE.SphereGeometry(0.58, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.52), charToonMat(0xfacc15), 1.08);
+    const cap = makeMesh(new THREE.SphereGeometry(0.57, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.52), charToonMat(0xfacc15), 1.075);
     g.add(cap);
-    const visor = makeMesh(new THREE.CylinderGeometry(0.46, 0.48, 0.06, 18), charToonMat(0xeab308), 1.08);
-    visor.scale.set(1.05, 1.0, 0.72);
-    visor.position.set(0, 0.02, 0.36); g.add(visor);
+    const visor = makeMesh(new THREE.CylinderGeometry(0.46, 0.48, 0.055, 24), charToonMat(0xeab308), 1.075);
+    visor.scale.set(1.04, 1.0, 0.78);
+    visor.rotation.x = 0.10;
+    visor.position.set(0, 0.01, 0.39); g.add(visor);
   } else if (hatType === 'captain') {
-    const top = makeMesh(new THREE.CylinderGeometry(0.68, 0.50, 0.26, 20), charToonMat(0xf8fafc), 1.08);
+    const top = makeMesh(new THREE.CylinderGeometry(0.68, 0.50, 0.26, 26), charToonMat(0xf8fafc), 1.075);
     top.position.y = 0.16; g.add(top);
-    const band = makeMesh(new THREE.CylinderGeometry(0.52, 0.52, 0.11, 20), charToonMat(0x1e3a8a), 1.05);
+    const band = makeMesh(new THREE.CylinderGeometry(0.52, 0.52, 0.11, 26), charToonMat(0x1e3a8a), 1.05);
     band.position.y = 0.04; g.add(band);
   } else if (hatType === 'crown') {
-    const base = makeMesh(new THREE.CylinderGeometry(0.54, 0.48, 0.22, 12), charToonMat(0xfacc15), 1.08);
+    const base = makeMesh(new THREE.CylinderGeometry(0.54, 0.48, 0.22, 16), charToonMat(0xfacc15), 1.075);
     base.position.y = 0.10; g.add(base);
     for (let ci = 0; ci < 5; ci++) {
       const ang = -0.9 + ci * 0.45;
-      const pt = makeMesh(new THREE.ConeGeometry(0.10, 0.28, 4), charToonMat(0xfacc15), 1.08);
+      const pt = makeMesh(new THREE.ConeGeometry(0.10, 0.28, 6), charToonMat(0xfacc15), 1.075);
       pt.position.set(Math.sin(ang) * 0.45, 0.32, Math.cos(ang) * 0.45);
       g.add(pt);
-      const gem = makeMesh(new THREE.SphereGeometry(0.055, 8, 8), charToonMat(ci % 2 === 0 ? 0xdc2626 : 0x0ea5e9), 1.05);
+      const gem = makeMesh(new THREE.SphereGeometry(0.055, 10, 8), charToonMat(ci % 2 === 0 ? 0xdc2626 : 0x0ea5e9), 1.05);
       gem.position.set(Math.sin(ang) * 0.50, 0.10, Math.cos(ang) * 0.50);
       g.add(gem);
     }
   } else if (hatType === 'cap') {
-    const dome = makeMesh(new THREE.SphereGeometry(0.56, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.52), charToonMat(0x1d4ed8), 1.08);
+    const dome = makeMesh(new THREE.SphereGeometry(0.56, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.52), charToonMat(0x1d4ed8), 1.075);
     g.add(dome);
-    const btn = makeMesh(new THREE.SphereGeometry(0.06, 8, 8), charToonMat(0xdc2626), 1.06);
+    const btn = makeMesh(new THREE.SphereGeometry(0.06, 12, 10), charToonMat(0xdc2626), 1.06);
     btn.position.set(0, 0.56, 0); g.add(btn);
-    const brim = makeMesh(new THREE.CylinderGeometry(0.45, 0.47, 0.055, 18), charToonMat(0xdc2626), 1.08);
-    brim.scale.set(1.02, 1.0, 0.78);
-    brim.position.set(0, 0.02, 0.36); g.add(brim);
+    const brim = makeMesh(new THREE.CylinderGeometry(0.44, 0.47, 0.05, 24), charToonMat(0xdc2626), 1.075);
+    brim.scale.set(1.02, 1.0, 0.84);
+    brim.rotation.x = 0.12;
+    brim.position.set(0, 0.01, 0.40); g.add(brim);
   }
   return g;
 }
@@ -1530,14 +1545,19 @@ function buildHairMesh(hairStyle, outfitColorInt) {
     hood.rotation.x = -0.64; hood.position.set(0, -0.35, -0.22);
     g.add(hood);
   } else {
-    // Sleek sculpted brown swept crop matching BOSS character sheet
-    const cap = makeMesh(new THREE.SphereGeometry(0.595, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.48), hairMat, 1.06);
-    cap.rotation.x = -0.20; cap.position.y = -0.35; g.add(cap);
-    const wave = makeMesh(new THREE.SphereGeometry(0.21, 14, 10), hairMat, 1.06);
-    wave.scale.set(1.42, 0.58, 1.05);
-    wave.position.set(-0.08, 0.17, 0.16);
-    wave.rotation.z = 0.14;
+    // Sleek sculpted brown swept hair matching BOSS character sheet (high above brows, layered side swoop)
+    const cap = makeMesh(new THREE.SphereGeometry(0.57, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.40), hairMat, 1.065);
+    cap.rotation.x = -0.22; cap.position.y = -0.27; g.add(cap);
+    const wave = makeMesh(new THREE.SphereGeometry(0.24, 18, 14), hairMat, 1.065);
+    wave.scale.set(1.55, 0.54, 1.02);
+    wave.position.set(-0.08, 0.21, 0.15);
+    wave.rotation.z = 0.18;
     g.add(wave);
+    const sideLock = makeMesh(new THREE.SphereGeometry(0.15, 14, 10), hairMat, 1.06);
+    sideLock.scale.set(1.15, 0.55, 0.88);
+    sideLock.position.set(0.22, 0.14, 0.18);
+    sideLock.rotation.z = -0.24;
+    g.add(sideLock);
   }
   return g;
 }
@@ -1713,23 +1733,21 @@ function buildCharacter(spec, opts) {
     armRadiusScale = 0.44;
     sleeveTint = 0x111827;
   } else if (isPillStick) {
-    // Seamless rounded pear/bean torso matching approved 2D-on-3D cel sheet (no cap seams or grey washout)
+    // Ultra-smooth 18-point 36-segment LatheGeometry pear-bean torso matching approved 2D-on-3D cel sheet
     const pillW = 0.305 * buildX;
-    const beanPts = [
-      new THREE.Vector2(0.001, 0.08),
-      new THREE.Vector2(pillW * 0.62, 0.11),
-      new THREE.Vector2(pillW * 0.94, 0.22),
-      new THREE.Vector2(pillW * 1.04, 0.38),
-      new THREE.Vector2(pillW * 0.95, 0.56),
-      new THREE.Vector2(pillW * 0.80, 0.74),
-      new THREE.Vector2(pillW * 0.56, 0.89),
-      new THREE.Vector2(0.001, 0.96),
-    ];
-    const beanGeo = new THREE.LatheGeometry(beanPts, 24, -Math.PI, Math.PI * 2);
+    const beanPts = [];
+    for (let pi = 0; pi <= 18; pi++) {
+      const t = pi / 18;
+      const y = 0.08 + t * 0.88;
+      // Smooth pear-bean envelope: wide rounded belly at t=0.32, tapering smoothly to rounded shoulders
+      const profile = Math.sin(Math.pow(t, 0.48) * Math.PI) * (1.06 - 0.16 * t);
+      beanPts.push(new THREE.Vector2(Math.max(0.001, pillW * profile), y));
+    }
+    const beanGeo = new THREE.LatheGeometry(beanPts, 36, -Math.PI, Math.PI * 2);
     const pillBean = makeMesh(
       beanGeo,
       charToonMat(0xffffff, { map: outfitTex }),
-      1.09
+      1.085
     );
     pillBean.scale.set(1.0, 1.0 + breath * 0.35, 0.78);
     upperPivot.add(pillBean);
@@ -2022,7 +2040,7 @@ function solveArmTargets(action, opts, gt, isWalking, stepRate, isRight) {
   } else {
     const faceTex = makeFaceTexture(effMood, mouth, blink, spec.accessory || 'none', (opts.lookDir || 0) + eyeDart, effSkinTone, mouthShapeMix, opts.visemeOverride, browLiftFlag);
     const headMat = new THREE.MeshBasicMaterial({ map: faceTex });
-    const headMesh = makeMesh(new THREE.SphereGeometry(isBeanOrStick ? 0.49 : 0.56, 28, 22), headMat, isBeanOrStick ? 1.09 : 1.07);
+    const headMesh = makeMesh(new THREE.SphereGeometry(isBeanOrStick ? 0.49 : 0.56, 36, 28), headMat, isBeanOrStick ? 1.085 : 1.07);
     headMesh.rotation.y = -Math.PI / 2;
     if (isBeanOrStick) headMesh.scale.set(0.94, 0.98, 1.04);
     headPivot.add(headMesh);
@@ -2346,8 +2364,8 @@ function addScenicHorizon(world, hillCol, pineCol, rq) {
     pineEntries.push({ x: px, y: 0.9 * scY, z: -27 - (i % 3) * 1.6, sx: 0.9, sy: scY, sz: 0.9 });
     crownEntries.push({ x: px, y: 2.3 * scY, z: -27 - (i % 3) * 1.6, sx: 1.25 * scY, sy: 1.15 * scY, sz: 1.15 * scY });
   }
-  addInstancedBatch(world, new THREE.CylinderGeometry(0.16, 0.22, 1.8, 8), toonMat(0x78350f), pineEntries, false, false);
-  addInstancedBatch(world, new THREE.IcosahedronGeometry(1.15, 1), toonMat(pineCol || 0x22c55e), crownEntries, false, false);
+  addInstancedBatch(world, new THREE.CylinderGeometry(0.16, 0.22, 1.8, 12), toonMat(0x78350f), pineEntries, false, false);
+  addInstancedBatch(world, new THREE.SphereGeometry(1.12, 18, 14), toonMat(pineCol || 0x22c55e), crownEntries, false, false);
 }
 
 function buildWorld(settingRaw, themeRaw, rqRaw) {
@@ -2456,9 +2474,9 @@ function buildWorld(settingRaw, themeRaw, rqRaw) {
         treePuffs.push({ x: tx + (si === 0 ? 0.55 : -0.55), y: 2.85, z: tz + 0.35, sx: 0.78, sy: 0.78, sz: 0.78 });
       });
     }
-    addInstancedBatch(world, new THREE.CylinderGeometry(0.14, 0.21, 2.1, 8), toonMat(0x78350f), treeTrunks, true, false);
-    addInstancedBatch(world, new THREE.DodecahedronGeometry(1.02), toonMat(0x16a34a), treeCrowns, false, false);
-    addInstancedBatch(world, new THREE.DodecahedronGeometry(0.85), toonMat(0x22c55e), treePuffs, false, false);
+    addInstancedBatch(world, new THREE.CylinderGeometry(0.14, 0.21, 2.1, 12), toonMat(0x78350f), treeTrunks, true, false);
+    addInstancedBatch(world, new THREE.SphereGeometry(1.06, 18, 14), toonMat(0x16a34a), treeCrowns, false, false);
+    addInstancedBatch(world, new THREE.SphereGeometry(0.86, 16, 12), toonMat(0x22c55e), treePuffs, false, false);
 
     if (setting === 'cafe_street') {
       const awning = makeMesh(new THREE.BoxGeometry(5.5, 0.3, 2.4), toonMat(0xdc2626), 1.03);
