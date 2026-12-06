@@ -799,6 +799,64 @@ def test_phase_s5_pacing_2200ms_cap_and_payoff_qa(monkeypatch, tmp_path: Path) -
     assert chk["payoff_and_loop_ready"] is True
 
 
+def test_step1_semantic_vision_qa_propagates_recommendations(monkeypatch, tmp_path: Path) -> None:
+    from PIL import Image
+    import httpx
+    from creatoros.qa import evaluate_rendered_keyframes
+
+    kf_dir = tmp_path / "keyframes"
+    kf_dir.mkdir(parents=True, exist_ok=True)
+    kf_path = kf_dir / "beat_1_keyframe.jpg"
+    img = Image.new("RGB", (64, 64), color=(120, 140, 160))
+    for x in range(16, 48):
+        for y in range(16, 48):
+            img.putpixel((x, y), (220, 200, 60))
+    img.save(kf_path, format="JPEG")
+
+    b1 = StoryboardBeat(
+        beat_id="beat_1",
+        narration="Ek helicopter pahadon ke upar ud raha tha",
+        scene_type=SceneType.HOOK_CARD,
+        camera="close_up",
+        setting="city_avenue",
+        staging="talk_center",
+        story_objects=[],
+        source_fact_ids=["f1"],
+    )
+    sc = _sample_script()
+    sc.beats = [b1]
+
+    class FakeResp:
+        status_code = 200
+        def json(self) -> dict:
+            payload = {
+                "visual_score": 48,
+                "critique": "Narration mentions a helicopter over mountains, but scene shows city avenue.",
+                "flagged_beats": [{
+                    "beat_id": "beat_1",
+                    "issue": "Setting and staging do not match helicopter flyover narration",
+                    "recommended_camera": "low_angle",
+                    "recommended_setting": "mountain_pass",
+                    "recommended_staging": "sky_flyover",
+                    "recommended_objects": ["helicopter"],
+                }],
+            }
+            return {"candidates": [{"content": {"parts": [{"text": json.dumps(payload)}]}}]}
+
+    monkeypatch.setattr(httpx.Client, "post", lambda self, *a, **kw: FakeResp())
+    cfg = Settings(GEMINI_API_KEY="fake-key")
+    res = evaluate_rendered_keyframes(sc, kf_dir, settings=cfg, use_vision=True)
+    assert res["vision_used"] is True
+    assert res["overall_visual_score"] < 76
+    assert len(res["flagged_beats"]) == 1
+    fb = res["flagged_beats"][0]
+    assert fb["recommended_setting"] == "mountain_pass"
+    assert fb["recommended_staging"] == "sky_flyover"
+    assert fb["recommended_objects"] == ["helicopter"]
+    assert fb["recommended_camera"] == "low_angle"
+
+
+
 
 
 

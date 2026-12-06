@@ -367,20 +367,37 @@ class VideoFactoryPipeline:
                         settings=self.settings,
                         use_vision=bool(self.settings.gemini_api_key),
                     )
-                    valid_rec_cams = {"wide_shot", "close_up", "dramatic_zoom", "prop_zoom", "orbit_pan"}
+                    valid_rec_cams = {"wide_shot", "close_up", "dramatic_zoom", "prop_zoom", "orbit_pan", "low_angle"}
+                    valid_rec_stg = {"dialogue_pair", "hero_solo", "center_object", "dramatic_reveal", "sky_flyover", "vehicle_move", "crowd_march", "chase"}
                     repair_targets: list[AlignedBeat] = []
-                    if vis_crit["flagged_beats"] and (vis_crit["overall_visual_score"] < 72 or not vis_crit["passed"]):
+                    if vis_crit["flagged_beats"] and (vis_crit["overall_visual_score"] < 76 or not vis_crit["passed"]):
                         ab_by_id = {ab.beat_id: ab for ab in aligned_beats}
                         sb_by_id = {sb.beat_id: sb for sb in script.beats}
                         first_beat_id = script.beats[0].beat_id if script.beats else None
                         for fb in vis_crit["flagged_beats"][:2]:
                             bid = fb.get("beat_id")
                             rec_cam = fb.get("recommended_camera")
+                            rec_set = str(fb.get("recommended_setting") or "").strip()
+                            rec_stg = str(fb.get("recommended_staging") or "").strip()
+                            rec_objs = [str(x).strip() for x in (fb.get("recommended_objects") or []) if str(x).strip()]
                             if bid == first_beat_id and rec_cam == "wide_shot":
                                 rec_cam = "dramatic_zoom"
-                            if bid in sb_by_id and bid in ab_by_id and rec_cam in valid_rec_cams and sb_by_id[bid].camera != rec_cam:
-                                sb_by_id[bid].camera = rec_cam
-                                repair_targets.append(ab_by_id[bid])
+                            if bid in sb_by_id and bid in ab_by_id:
+                                changed = False
+                                if rec_cam in valid_rec_cams and sb_by_id[bid].camera != rec_cam:
+                                    sb_by_id[bid].camera = rec_cam
+                                    changed = True
+                                if rec_set and sb_by_id[bid].setting != rec_set:
+                                    sb_by_id[bid].setting = rec_set
+                                    changed = True
+                                if rec_stg in valid_rec_stg and sb_by_id[bid].staging != rec_stg:
+                                    sb_by_id[bid].staging = rec_stg
+                                    changed = True
+                                if rec_objs and not sb_by_id[bid].story_objects:
+                                    sb_by_id[bid].story_objects = rec_objs[:3]
+                                    changed = True
+                                if changed:
+                                    repair_targets.append(ab_by_id[bid])
                     if repair_targets:
                         _emit("render_3d", 85, f"Visual self-critic refining camera on {len(repair_targets)} scene(s)...")
                         repaired = cartoon_renderer.render_beats(

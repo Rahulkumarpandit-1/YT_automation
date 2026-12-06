@@ -2029,6 +2029,37 @@ def test_phase_p4_animated_25d_cutaways() -> None:
     assert errors == []
 
 
+def test_step1_post_polish_renders_cleanly() -> None:
+    import base64
+    import json
+    from playwright.sync_api import sync_playwright
+    from creatoros.cartoon_visuals import CARTOON_STAGE_HTML
+
+    errors: list[str] = []
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True)
+        pg = b.new_page(viewport={"width": 1080, "height": 1920})
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.set_content(CARTOON_STAGE_HTML, wait_until="load")
+        for idx, (cam, lsec) in enumerate([("impact_shake", 0.02), ("two_shot", 0.5)]):
+            beat = {
+                "beat_id": f"polish_{idx}",
+                "setting": "city_avenue",
+                "scene_palette": "warm_day",
+                "weather": "clear",
+                "shot_type": "character_scene",
+                "staging": "talk_center",
+                "camera": cam,
+                "transition": "cut",
+                "cast": [{"name": "Hero", "character_style": "pill_stickman", "hat": "cap", "outfit_color": "#2563eb"}],
+            }
+            b64 = pg.evaluate(f"(() => {{ window.renderFrame({json.dumps(beat)}, {lsec}, 2.0, 0.0, {idx * 0.7:.2f}); return window.captureFrameB64(); }})()")
+            assert len(base64.b64decode(b64)) > 14_000
+        b.close()
+    assert errors == []
+
+
+
 
 
 

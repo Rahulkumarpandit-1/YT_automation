@@ -4169,6 +4169,68 @@ function drawCueEffectsOverlay(cam, globalFx, globalFxAge, beat, localSec) {
   }
 }
 
+let _bloomCanvas = null;
+let _bloomCtx = null;
+let _grainTile = null;
+let _grainPattern = null;
+
+function drawPostPolish(globalSec, cam, localSec) {
+  if (typeof glCanvas === 'undefined' || !glCanvas) return;
+  if (!_bloomCanvas) {
+    _bloomCanvas = document.createElement('canvas');
+    _bloomCanvas.width = 270;
+    _bloomCanvas.height = 480;
+    _bloomCtx = _bloomCanvas.getContext('2d');
+  }
+  if (_bloomCtx) {
+    _bloomCtx.clearRect(0, 0, 270, 480);
+    _bloomCtx.save();
+    _bloomCtx.filter = 'blur(6px) brightness(1.18)';
+    _bloomCtx.drawImage(glCanvas, 0, 0, 270, 480);
+    _bloomCtx.restore();
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    ctx.globalAlpha = 0.09;
+    ctx.drawImage(_bloomCanvas, 0, 0, 1080, 1920);
+    ctx.restore();
+  }
+  if (!_grainTile) {
+    _grainTile = document.createElement('canvas');
+    _grainTile.width = 128;
+    _grainTile.height = 128;
+    const gctx = _grainTile.getContext('2d');
+    const img = gctx.createImageData(128, 128);
+    let seed = 1337;
+    for (let i = 0; i < img.data.length; i += 4) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const v = (seed >>> 24) & 255;
+      img.data[i] = v;
+      img.data[i + 1] = v;
+      img.data[i + 2] = v;
+      img.data[i + 3] = 255;
+    }
+    gctx.putImageData(img, 0, 0);
+    _grainPattern = ctx.createPattern(_grainTile, 'repeat');
+  }
+  if (_grainPattern) {
+    const fIdx = Math.floor((globalSec || 0) * 15);
+    const ox = (fIdx * 37) % 128;
+    const oy = (fIdx * 53) % 128;
+    ctx.save();
+    ctx.globalAlpha = 0.032;
+    ctx.translate(ox, oy);
+    ctx.fillStyle = _grainPattern;
+    ctx.fillRect(-ox, -oy, 1080 + ox, 1920 + oy);
+    ctx.restore();
+  }
+  if (cam === 'impact_shake' && (localSec || 0) < 0.05) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.fillRect(0, 0, 1080, 1920);
+    ctx.restore();
+  }
+}
+
 // ---------- Data-Driven Parametric 3D Prop Builder (Zero Hardcoding!) ----------
 function buildCustomProp(spec, globalSec) {
   const g = new THREE.Group();
@@ -5307,6 +5369,7 @@ window.renderFrame = function(beat, localSec, beatDur, mouthOpen, globalSec, fra
 
   const effTrans = (beat.is_beat_zero || beat.beat_id === 'beat_1') ? 'cut' : (beat.transition || 'cut');
   drawCueEffectsOverlay(beat._activeCam || beat.camera, beat._globalFx, beat._globalFxAge, beat, localSec);
+  drawPostPolish(globalSec, beat._activeCam || beat.camera, localSec);
   drawTransitionOverlay(effTrans, localSec);
 
   clearGroupEphemera(activeGroup);
