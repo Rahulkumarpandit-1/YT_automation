@@ -73,10 +73,13 @@ def sanitize_prop_part(part: dict[str, Any]) -> dict[str, Any]:
     }
     sh = str(part.get("shape") or "sphere").strip().lower()
     mo = str(part.get("motion") or "static").strip().lower()
+    raw_lbl = str(part.get("label") or "").strip()[:24]
+    if raw_lbl.lower() in {"body", "torso", "head", "arm", "leg", "part", "object", "screen", "item", "mesh"}:
+        raw_lbl = ""
     out: dict[str, Any] = {
         "shape": sh if sh in valid_shapes else "sphere",
         "color": str(part.get("color") or "#f8fafc")[:16],
-        "label": str(part.get("label") or "")[:24],
+        "label": raw_lbl,
         "x": _clamp_f(part.get("x"), 0.0, -4.5, 4.5),
         "y": _clamp_f(part.get("y"), 1.2, -1.0, 5.5),
         "z": _clamp_f(part.get("z"), -1.5, -8.0, 3.0),
@@ -207,7 +210,11 @@ def _heuristic_object_blueprint(name: str) -> list[dict[str, Any]]:
             {"shape": "nebula_cloud", "color": "#a855f7", "emissive": "#c084fc", "emissiveIntensity": 1.2, "opacity": 0.55, "x": 0.0, "y": 2.7, "z": -4.0, "sx": 1.8, "sy": 1.5, "sz": 1.5, "motion": "bob"},
             {"shape": "star_cluster", "color": "#fef08a", "emissive": "#60a5fa", "emissiveIntensity": 1.3, "x": 0.0, "y": 2.5, "z": -3.4, "sx": 1.5, "sy": 1.5, "sz": 1.5, "motion": "trail"},
         ]
-    if "earth" in k or "planet" in k or "saturn" in k:
+    if (
+        ("earth" in k and not any(w in k for w in ("crust", "drill", "borehole", "magma", "trench", "quake", "worm")))
+        or "planet" in k
+        or "saturn" in k
+    ):
         return [
             {"shape": "planet_ringed" if "saturn" in k or "ring" in k else "sphere", "color": "#2563eb", "emissive": "#1d4ed8", "emissiveIntensity": 0.35, "x": 1.4, "y": 1.9, "z": -2.3, "sx": 0.85, "sy": 0.85, "sz": 0.85, "motion": "spin"},
             {"shape": "glow_halo", "color": "#60a5fa", "emissive": "#38bdf8", "emissiveIntensity": 0.9, "opacity": 0.42, "x": 1.4, "y": 1.9, "z": -2.4, "sx": 1.1, "sy": 1.1, "sz": 1.1, "motion": "pulse"},
@@ -238,6 +245,33 @@ def _heuristic_object_blueprint(name: str) -> list[dict[str, Any]]:
     if "timer" in k or "clock" in k:
         return [
             {"shape": "stopwatch_dial", "color": "#0f172a", "label": "08:20", "x": 0.0, "y": 3.1, "z": -1.2, "sx": 1.0, "sy": 1.0, "sz": 1.0, "motion": "tick"},
+        ]
+    if any(t in k for t in ("drill", "borehole", "crust", "magma", "mantle", "trench", "tunnel", "dig")):
+        return [
+            {"shape": "box", "color": "#78350f", "x": 0.0, "y": 0.30, "z": -1.6, "sx": 3.2, "sy": 0.55, "sz": 1.2, "motion": "static"},
+            {"shape": "box", "color": "#451a03", "x": 0.0, "y": -0.25, "z": -1.6, "sx": 3.2, "sy": 0.55, "sz": 1.2, "motion": "static"},
+            {"shape": "box", "color": "#f97316", "emissive": "#ea580c", "emissiveIntensity": 1.2, "x": 0.0, "y": -0.75, "z": -1.6, "sx": 3.2, "sy": 0.45, "sz": 1.2, "motion": "pulse"},
+            {"shape": "cylinder", "color": "#94a3b8", "x": 0.0, "y": 1.65, "z": -1.4, "sx": 0.35, "sy": 2.4, "sz": 0.35, "motion": "spin"},
+            {"shape": "cone", "color": "#facc15", "emissive": "#f59e0b", "emissiveIntensity": 0.9, "x": 0.0, "y": 0.35, "z": -1.4, "sx": 0.48, "sy": 0.85, "sz": 0.48, "rz": 3.14, "motion": "shake_impact"},
+            {"shape": "glow_halo", "color": "#f97316", "emissive": "#ef4444", "emissiveIntensity": 1.4, "opacity": 0.65, "x": 0.0, "y": 0.2, "z": -1.35, "sx": 0.9, "sy": 0.9, "sz": 0.9, "motion": "pulse"},
+        ]
+    if any(t in k for t in ("flood", "wave", "molasses", "tsunami", "tsunami", "sludge", "mud")):
+        return [
+            {"shape": "box", "color": "#451a03", "x": -0.6, "y": 0.65, "z": -1.5, "sx": 2.8, "sy": 1.25, "sz": 1.4, "motion": "travel_x"},
+            {"shape": "sphere", "color": "#78350f", "x": 0.4, "y": 1.25, "z": -1.4, "sx": 1.4, "sy": 0.85, "sz": 1.1, "motion": "bob"},
+            {"shape": "liquid_pour", "color": "#92400e", "x": 0.9, "y": 1.1, "z": -1.2, "sx": 0.9, "sy": 1.3, "sz": 0.9, "motion": "pour"},
+        ]
+    if "toaster" in k:
+        return [
+            {"shape": "box", "color": "#e2e8f0", "x": 0.4, "y": 0.88, "z": -1.1, "sx": 0.68, "sy": 0.48, "sz": 0.46, "motion": "shake_impact"},
+            {"shape": "box", "color": "#92400e", "x": 0.4, "y": 1.22, "z": -1.1, "sx": 0.42, "sy": 0.34, "sz": 0.14, "motion": "rise"},
+            {"shape": "glow_halo", "color": "#38bdf8", "emissive": "#0ea5e9", "emissiveIntensity": 1.3, "opacity": 0.72, "x": 0.4, "y": 1.05, "z": -1.0, "sx": 0.75, "sy": 0.75, "sz": 0.75, "motion": "pulse"},
+        ]
+    if "giant" in k or "robot" in k or "mech" in k or "villain" in k:
+        return [
+            {"shape": "box", "color": "#334155", "x": 0.8, "y": 1.55, "z": -2.0, "sx": 1.35, "sy": 1.75, "sz": 0.95, "motion": "bob"},
+            {"shape": "box", "color": "#0f172a", "emissive": "#ef4444", "emissiveIntensity": 0.9, "x": 0.8, "y": 2.75, "z": -1.95, "sx": 0.95, "sy": 0.75, "sz": 0.8, "motion": "shake_impact"},
+            {"shape": "glow_halo", "color": "#ef4444", "emissive": "#dc2626", "emissiveIntensity": 1.2, "opacity": 0.65, "x": 0.8, "y": 1.65, "z": -1.45, "sx": 0.55, "sy": 0.55, "sz": 0.55, "motion": "pulse"},
         ]
     if any(t in k for t in ("router", "wifi", "modem", "switch")):
         return [
@@ -481,10 +515,10 @@ def resolve_and_cache_missing_assets(
         try:
             sys_msg = (
                 "You are a 3D Procedural Asset Designer for Three.js Shorts. "
-                "Design rich, luminous, multi-part 3D blueprints (2 to 8 geometric/atmospheric parts per object) for each requested object name. "
-                "Valid shapes: sun_disc, light_beam, glow_halo, nebula_cloud, planet_ringed, foliage_cluster, water_ripples, sphere, cylinder, box, cone, torus, ring, star_cluster, screen, sign_board, stopwatch_dial, vehicle, tree, plant. "
-                "Valid motions: static, spin, bob, pulse, travel_x, orbit, flicker_fade, trail, tick, sway, glide. "
-                "Return strict JSON: {\"objects\": {\"<name>\": [{\"shape\":..., \"color\":\"#hex\", \"emissive\":\"#hex\", \"emissiveIntensity\":1.0, \"opacity\":1.0, \"x\":0, \"y\":2.0, \"z\":-2.5, \"sx\":1.0, \"sy\":1.0, \"sz\":1.0, \"motion\":\"pulse\", \"label\":\"\"}]}}"
+                "Design rich, unmistakable, multi-part animated 3D dioramas (4 to 8 parts per object so any viewer recognizes it immediately, NEVER generic single blobs or placeholder text like 'Body'/'Screen'). "
+                "Valid shapes: sun_disc, light_beam, glow_halo, nebula_cloud, planet_ringed, foliage_cluster, water_ripples, sphere, cylinder, box, cone, torus, ring, star_cluster, screen, sign_board, stopwatch_dial, vehicle, tree, plant, liquid_pour. "
+                "Valid motions: static, spin, bob, pulse, travel_x, orbit, flicker_fade, trail, tick, sway, glide, hover, rise, fall, shake_impact, fly_across, pour. "
+                "Return strict JSON: {\"objects\": {\"<name>\": [{\"shape\":..., \"color\":\"#hex\", \"emissive\":\"#hex\", \"emissiveIntensity\":1.0, \"opacity\":1.0, \"x\":0, \"y\":1.6, \"z\":-1.8, \"sx\":1.0, \"sy\":1.0, \"sz\":1.0, \"motion\":\"pulse\", \"label\":\"\"}]}}"
             )
             usr_msg = f"TOPIC: {payload.get('topic', '')}\nMISSING 3D OBJECTS: {missing[:10]}"
             data, _ = router.complete_json(sys_msg, usr_msg)

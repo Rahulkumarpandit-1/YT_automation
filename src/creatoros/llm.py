@@ -1785,6 +1785,10 @@ def _sanitize_storyboard_payload(
             }
         else:
             beat["world_spec"] = None
+        raw_ptxt = str(beat.get("prop_text") or "").strip()[:24]
+        if raw_ptxt.lower() in {"body", "torso", "head", "arm", "leg", "part", "object", "screen", "item", "mesh"}:
+            raw_ptxt = ""
+        beat["prop_text"] = raw_ptxt
         raw_shot = str(beat.get("shot_type") or "character_scene").strip().lower()
         if raw_shot not in valid_shots:
             raw_shot = "character_scene"
@@ -2276,6 +2280,179 @@ def enrich_locations_and_secondary_cast(payload: dict[str, Any], *, visual_style
                     sec.update(sec_styles[sname])
 
 
+_PLACEHOLDER_PROP_LABELS = {
+    "body", "torso", "head", "arm", "leg", "part", "parts",
+    "object", "screen", "item", "mesh", "cube", "box", "sphere", "prop",
+}
+
+
+def evaluate_script_visualizability(payload: dict[str, Any]) -> dict[str, Any]:
+    """Deterministically audit a storyboard payload for Beat-1 hook strength, visual grounding, and staging variety."""
+    beats = [b for b in (payload.get("beats") or []) if isinstance(b, dict)]
+    if not beats:
+        return {
+            "score": 0,
+            "passed": False,
+            "hook_issues": ["Storyboard contains zero beats."],
+            "missing_beats": ["beat_1"],
+            "placeholder_props": [],
+            "diversity_score": 0.0,
+            "notes": ["Storyboard contains zero beats."],
+        }
+
+    score = 100
+    hook_issues: list[str] = []
+    missing_beats: list[str] = []
+    placeholder_props: list[str] = []
+    notes: list[str] = []
+
+    b0 = beats[0]
+    b0_nar = str(b0.get("narration") or "").strip()
+    b0_words = [w for w in b0_nar.split() if w]
+    if not b0_nar:
+        hook_issues.append("Beat 1 narration is empty.")
+        score -= 25
+    elif len(b0_words) > 14:
+        hook_issues.append(f"Beat 1 opener too long ({len(b0_words)} words > 14).")
+        score -= 10
+    b0_has_visual = bool(
+        (b0.get("story_objects") or [])
+        or (b0.get("custom_props") or [])
+        or (isinstance(b0.get("world_spec"), dict) and (b0["world_spec"].get("elements") or []))
+        or str(b0.get("stat_value") or "").strip()
+        or (str(b0.get("prop") or "none").strip().lower() not in {"", "none"})
+    )
+    if not b0_has_visual:
+        hook_issues.append("Beat 1 lacks a concrete visual prop, world_spec, or stat anchor at t=0.")
+        score -= 20
+
+    passive_count = 0
+    cameras: set[str] = set()
+    settings_used: set[str] = set()
+    for idx, beat in enumerate(beats):
+        bid = str(beat.get("beat_id") or f"beat_{idx + 1}")
+        objs = [str(o).strip() for o in (beat.get("story_objects") or []) if str(o).strip()]
+        cprops = [cp for cp in (beat.get("custom_props") or []) if isinstance(cp, dict) and (cp.get("parts") or [])]
+        wspec = beat.get("world_spec") if isinstance(beat.get("world_spec"), dict) else None
+        welems = list(wspec.get("elements") or []) if wspec else []
+        prop_val = str(beat.get("prop") or "none").strip().lower()
+        prop_txt = str(beat.get("prop_text") or "").strip().lower()
+
+        if prop_txt in _PLACEHOLDER_PROP_LABELS:
+            placeholder_props.append(f"{bid}.prop_text:{prop_txt}")
+            score -= 8
+        for cp in cprops:
+            for part in (cp.get("parts") or []):
+                if not isinstance(part, dict):
+                    continue
+                lbl = str(part.get("label") or "").strip().lower()
+                if lbl in _PLACEHOLDER_PROP_LABELS:
+                    placeholder_props.append(f"{bid}.custom_prop:{lbl}")
+                    score -= 6
+
+        has_visual_ground = bool(objs or cprops or welems or prop_val not in {"", "none"})
+        if not has_visual_ground:
+            missing_beats.append(bid)
+            score -= 12
+
+        action = str(beat.get("action") or "talk").strip().lower()
+        staging = str(beat.get("staging") or "dialogue_pair").strip().lower()
+        if action in {"talk", "stand", ""} and staging in {"dialogue_pair", "solo_center", ""}:
+            passive_count += 1
+        cam = str(beat.get("camera") or "").strip()
+        if cam:
+            cameras.add(cam)
+        st = str(beat.get("setting") or "").strip()
+        if st:
+            settings_used.add(st)
+
+    passive_ratio = passive_count / max(1, len(beats))
+    if passive_ratio > 0.55:
+        notes.append(f"High passive talking ratio ({passive_count}/{len(beats)} beats).")
+        score -= 15
+    if len(beats) >= 4 and len(cameras) < 3:
+        notes.append(f"Low camera variety ({len(cameras)} unique shots across {len(beats)} beats).")
+        score -= 10
+
+    diversity_score = round(min(1.0, (len(cameras) + len(settings_used)) / max(2, len(beats) * 1.4)), 2)
+    clamped = max(0, min(100, int(score)))
+    if missing_beats:
+        notes.append(f"Missing visual objects/worlds in: {', '.join(missing_beats)}.")
+    if placeholder_props:
+        notes.append(f"Placeholder labels detected: {', '.join(placeholder_props[:5])}.")
+    return {
+        "score": clamped,
+        "passed": clamped >= 70 and not missing_beats and not hook_issues,
+        "hook_issues": hook_issues,
+        "missing_beats": missing_beats,
+        "placeholder_props": placeholder_props,
+        "diversity_score": diversity_score,
+        "notes": notes,
+    }
+
+
+def audit_script_with_groq(
+    payload: dict[str, Any],
+    settings: Settings,
+    router: LLMRouter | None = None,
+    *,
+    language: str = "en",
+) -> tuple[dict[str, Any], dict[str, Any], bool]:
+    """Run deterministic visualizability gate and fast Groq Story-to-Visual upgrade pass when score < 82.
+
+    Returns (updated_payload, report, upgraded_via_groq).
+    """
+    report = evaluate_script_visualizability(payload)
+    if report["score"] >= 82 and not report["missing_beats"] and not report["placeholder_props"]:
+        return payload, report, False
+    if not getattr(settings, "groq_api_key", ""):
+        return payload, report, False
+
+    own_router = router is None
+    active_router = router or LLMRouter(settings)
+    lang_hint = "Hinglish/Hindi (natural colloquial speech)" if str(language).lower().startswith("hi") else "English"
+    sys_prompt = (
+        "You are a 3D Animation Visualizability Critic for vertical 9:16 animated shorts.\n"
+        f"Language: {lang_hint}.\n"
+        "You receive a draft storyboard JSON and a visualizability audit listing weak beats.\n"
+        "Fix ONLY visualizability gaps while keeping exact `beat_id` order and story logic:\n"
+        "1. Every beat listed in missing_beats MUST get concrete `story_objects` (2-4 recognizable objects matching narration) "
+        "and, for special environments or machinery (earth crust layers, subterranean rock/magma, massive flood wave, giant robot, "
+        "drilling rig, laboratory), include either a multi-part `custom_props` (4-8 parts, NO generic labels like 'body', 'torso', 'head', 'part', 'item') "
+        "OR a `world_spec` with domain elements.\n"
+        "2. Fix passive talking beats by upgrading `action` (point, panic, dig, run, dodge, inspect, gasp, chase, lean_in) "
+        "and `camera` variety across beats.\n"
+        "3. Remove any placeholder labels like 'body', 'torso', 'head', 'item', 'screen'.\n"
+        "Return strict JSON matching the exact input schema."
+    )
+    user_prompt = (
+        f"VISUALIZABILITY AUDIT REPORT:\n{json.dumps(report, ensure_ascii=False)}\n\n"
+        f"STORYBOARD JSON TO UPGRADE:\n{json.dumps(payload, ensure_ascii=False)}"
+    )
+    try:
+        raw = active_router._call_openai_compat(
+            "https://api.groq.com/openai/v1/chat/completions",
+            settings.groq_api_key,
+            "llama-3.3-70b-versatile",
+            sys_prompt,
+            user_prompt,
+        )
+        upgraded = _extract_json_block(raw)
+        if isinstance(upgraded, dict) and isinstance(upgraded.get("beats"), list) and upgraded["beats"]:
+            notes_list = [str(n).strip() for n in (upgraded.get("fact_check_notes") or payload.get("fact_check_notes") or []) if str(n).strip()]
+            notes_list.append(f"Groq visualizability critic upgraded script (pre-score={report['score']}).")
+            upgraded["fact_check_notes"] = notes_list
+            post_report = evaluate_script_visualizability(upgraded)
+            if post_report["score"] >= report["score"]:
+                return upgraded, post_report, True
+    except Exception:
+        pass
+    finally:
+        if own_router:
+            active_router.close()
+    return payload, report, False
+
+
 def generate_grounded_script(
     dossier: ResearchDossier,
     settings: Settings,
@@ -2632,12 +2809,18 @@ def generate_grounded_script(
             stiff_hinglish = any(isinstance(b, dict) and ("भाई?" in str(b.get("narration") or "") or "my friend" in str(b.get("caption") or "").lower()) for b in draft_beats)
             last_nar = str((draft_beats[-1] if isinstance(draft_beats[-1], dict) else {}).get("narration") or "").lower()
             has_cta_q = ("?" in last_nar or "comment" in last_nar or "बताओं" in last_nar or "बताओ" in last_nar or "करो" in last_nar) and bool(str(draft_json.get("pinned_comment") or "").strip())
+            visual_obj_beats = sum(
+                1 for b in draft_beats
+                if isinstance(b, dict) and (b.get("story_objects") or b.get("custom_props") or b.get("world_spec"))
+            )
+            has_good_visuals = visual_obj_beats >= max(3, int(len(draft_beats) * 0.65))
             if (
                 len(unique_narrs) >= len(draft_beats)
                 and len(unique_cams) >= 4
                 and len(unique_acts) >= 4
                 and hook_valid
                 and len(hook_candidates_scored) >= 5
+                and has_good_visuals
                 and not repeats_premise_flatly
                 and not has_thin_filler
                 and not stiff_hinglish
@@ -2657,7 +2840,7 @@ def generate_grounded_script(
                     "1. FIX WEAK OR OFF-GENRE HOOK (Beat 1 + `hook_candidates`): Ensure `hook_candidates` has 5 distinct <=10-word openers scored 1-10 across curiosity, specificity, clarity, emotional_pull with `visual_element`, and set Beat 1 `narration` to the winning opener! Must contain a concrete oddity/contradiction/number/threat/question; BAN dates, 'Ek...', 'A woman...', or scene setup!\n"
                     "2. AUDIT LOGIC & CUT MIDDLE SLUMP (ZERO PLOT HOLES!): Check Beat 2 -> Finale for strict physical cause-and-effect! Delete filler threats/warnings and fix illogical twists.\n"
                     "3. FIX NATURAL HINGLISH/HINDI: Make dialogue authentic (real boss/friend/neighbor tone, never 'भाई?' from an angry boss!), punchy, and emotionally expressive with mix of narrator + character `speak_mode: 'dialogue'`.\n"
-                    "4. FAST 2-SECOND CUTS & T=0 VISUALS: Place the strangest hook visual element cleanly in Beat 1's `story_objects`/`custom_props`/`stat_value` so it renders at t=0!\n"
+                    "4. FAST 2-SECOND CUTS & T=0 VISUALS: Place the strangest hook visual element cleanly in Beat 1's `story_objects`/`custom_props`/`stat_value` so it renders at t=0! And EVERY beat must have concrete matching `story_objects` / `custom_props` / `world_spec` visualizing what is spoken (never leave characters standing in an empty office_desk for an outdoor/science/earth-crust beat)!\n"
                     "5. NAIL THE ENDING TWIST + COMMENT HOOK: Ensure the final beat delivers a genuinely clever, logical twist connected to Beat 1 AND ends with a short 4-7 word story-specific viewer question plus `pinned_comment`.\n"
                     "Keep character names/outfits consistent, keep `cues` trigger_phrases matching exact words inside updated `narration`, and vary `camera` shots!\n"
                     f"{lang_block}"
@@ -2771,6 +2954,27 @@ def generate_grounded_script(
             is_creative=is_creative,
             fallback_facts=fallback_facts,
         )
+        if visual_style == "cartoon":
+            payload, vis_report, upgraded_by_groq = audit_script_with_groq(
+                payload,
+                settings,
+                router=router,
+                language=language,
+            )
+            if upgraded_by_groq:
+                _sanitize_storyboard_payload(
+                    payload,
+                    valid_facts=valid_facts,
+                    valid_media=valid_media,
+                    visual_style=visual_style,
+                    is_creative=is_creative,
+                    fallback_facts=fallback_facts,
+                )
+            notes_list = list(payload.get("fact_check_notes") or [])
+            notes_list.append(
+                f"Visualizability gate: score={vis_report['score']}/100, diversity={vis_report['diversity_score']}, missing={len(vis_report['missing_beats'])}"
+            )
+            payload["fact_check_notes"] = notes_list
         from creatoros.asset_library import resolve_and_cache_missing_assets
 
         resolve_and_cache_missing_assets(payload, settings, router=router)

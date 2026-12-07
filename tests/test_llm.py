@@ -712,3 +712,182 @@ def test_narration_to_setting_grounding_and_creature_auto_map() -> None:
     assert payload["beats"][1]["setting"] == "apartment_room"
 
 
+def test_visualizability_gate_flags_placeholder_labels_and_missing_visuals() -> None:
+    from creatoros.llm import _sanitize_storyboard_payload, evaluate_script_visualizability
+
+    weak_payload = {
+        "topic": "Secret earth crust drill",
+        "beats": [
+            {
+                "beat_id": "beat_1",
+                "narration": "A normal day in the town.",
+                "setting": "office_desk",
+                "camera": "two_shot",
+                "action": "talk",
+                "staging": "dialogue_pair",
+                "prop": "none",
+                "prop_text": "Torso",
+                "story_objects": [],
+                "custom_props": [
+                    {
+                        "name": "machine",
+                        "parts": [
+                            {"shape": "box", "size": [0.4, 0.4, 0.4], "pos": [0, 0.2, 0], "label": "Body"},
+                            {"shape": "cylinder", "size": [0.1, 0.5, 0.1], "pos": [0, 0.6, 0], "label": "Steel Auger"},
+                        ],
+                    }
+                ],
+            },
+            {
+                "beat_id": "beat_2",
+                "narration": "They kept talking inside.",
+                "setting": "office_desk",
+                "camera": "two_shot",
+                "action": "talk",
+                "staging": "dialogue_pair",
+                "story_objects": [],
+            },
+        ],
+    }
+    report = evaluate_script_visualizability(weak_payload)
+    assert report["passed"] is False
+    assert report["score"] < 70
+    assert "beat_2" in report["missing_beats"]
+    assert any("Body" in p or "body" in p or "torso" in p for p in report["placeholder_props"])
+
+    _sanitize_storyboard_payload(weak_payload, valid_facts=set(), valid_media=[], visual_style="cartoon", is_creative=True)
+    # Placeholder prop_text "Torso" must be wiped cleanly
+    assert weak_payload["beats"][0]["prop_text"] == ""
+
+
+@respx.mock
+def test_audit_script_with_groq_upgrades_weak_storyboard() -> None:
+    from creatoros.llm import audit_script_with_groq
+
+    settings = Settings(GROQ_API_KEY="fake-groq")
+    weak_payload = {
+        "topic": "Earth crust magma discovery",
+        "beats": [
+            {
+                "beat_id": "beat_1",
+                "narration": "Why did the drill hit glass beneath the earth crust?",
+                "setting": "city_avenue",
+                "camera": "wide_shot",
+                "action": "talk",
+                "staging": "dialogue_pair",
+                "story_objects": [],
+            },
+            {
+                "beat_id": "beat_2",
+                "narration": "Molten magma poured upward through cracked basalt!",
+                "setting": "city_avenue",
+                "camera": "wide_shot",
+                "action": "talk",
+                "staging": "dialogue_pair",
+                "story_objects": [],
+            },
+            {
+                "beat_id": "beat_3",
+                "narration": "The scientist pulled the lever fast!",
+                "setting": "city_avenue",
+                "camera": "wide_shot",
+                "action": "talk",
+                "staging": "dialogue_pair",
+                "story_objects": [],
+            },
+            {
+                "beat_id": "beat_4",
+                "narration": "Wait, would you climb down into that pit?",
+                "setting": "city_avenue",
+                "camera": "wide_shot",
+                "action": "talk",
+                "staging": "dialogue_pair",
+                "story_objects": [],
+            },
+        ],
+    }
+
+    upgraded_json = {
+        "topic": "Earth crust magma discovery",
+        "beats": [
+            {
+                "beat_id": "beat_1",
+                "narration": "Why did the drill hit glass beneath the earth crust?",
+                "setting": "moon_surface",
+                "camera": "low_angle",
+                "action": "inspect",
+                "staging": "over_shoulder",
+                "story_objects": ["geothermal_drill", "rock_layer"],
+                "custom_props": [
+                    {
+                        "name": "earth_crust_cutaway",
+                        "parts": [
+                            {"shape": "box", "size": [1.8, 0.25, 1.0], "pos": [0, 0.12, 0], "color": "#5c4033", "label": "Topsoil Crust"},
+                            {"shape": "box", "size": [1.8, 0.3, 1.0], "pos": [0, -0.15, 0], "color": "#dc2626", "emissive": "#f97316", "label": "Magma Mantle"},
+                            {"shape": "cone", "size": [0.18, 0.7, 0.18], "pos": [0, 0.45, 0], "rot": [3.14, 0, 0], "color": "#94a3b8", "anim": "spin", "label": "Diamond Drill"},
+                        ],
+                    }
+                ],
+            },
+            {
+                "beat_id": "beat_2",
+                "narration": "Molten magma poured upward through cracked basalt!",
+                "setting": "moon_surface",
+                "camera": "dramatic_zoom",
+                "action": "panic",
+                "staging": "chase",
+                "story_objects": ["magma_vent", "drill_rig"],
+            },
+            {
+                "beat_id": "beat_3",
+                "narration": "The scientist pulled the lever fast!",
+                "setting": "lab_room",
+                "camera": "close_up",
+                "action": "pull",
+                "staging": "action_beat",
+                "story_objects": ["control_lever", "warning_beacon"],
+            },
+            {
+                "beat_id": "beat_4",
+                "narration": "Wait, would you climb down into that pit?",
+                "setting": "moon_surface",
+                "camera": "dutch_tilt",
+                "action": "point",
+                "staging": "solo_center",
+                "story_objects": ["glowing_crater"],
+            },
+        ],
+    }
+
+    respx.post("https://api.groq.com/openai/v1/chat/completions").mock(
+        return_value=httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": json.dumps(upgraded_json)}}]},
+        )
+    )
+
+    out_payload, post_report, upgraded = audit_script_with_groq(weak_payload, settings, language="en")
+    assert upgraded is True
+    assert post_report["score"] >= 85
+    assert out_payload["beats"][0]["custom_props"][0]["name"] == "earth_crust_cutaway"
+
+
+def test_asset_library_strips_placeholder_parts_and_synthesizes_crust_and_flood() -> None:
+    from creatoros.asset_library import _heuristic_object_blueprint, sanitize_prop_part
+
+    part_with_placeholder = sanitize_prop_part(
+        {"shape": "box", "size": [0.3, 0.3, 0.3], "pos": [0, 0, 0], "label": "Torso"}
+    )
+    assert part_with_placeholder is not None
+    assert part_with_placeholder.get("label", "") == ""
+
+    drill_bp = _heuristic_object_blueprint("Deep Earth Crust Drill")
+    assert len(drill_bp) >= 5
+    assert any(p.get("motion") == "spin" for p in drill_bp)
+
+    flood_bp = _heuristic_object_blueprint("Molasses Flood Wave")
+    assert len(flood_bp) >= 3
+    assert any(p.get("motion") == "bob" for p in flood_bp)
+
+
+
