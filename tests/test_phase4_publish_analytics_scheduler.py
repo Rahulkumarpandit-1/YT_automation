@@ -1216,6 +1216,130 @@ def test_per_video_upload_times_and_auto_best_time(tmp_path: Path, monkeypatch) 
     assert "T15:00:00Z" in scheduled_times[1]
 
 
+def test_step4_learning_memory_won_avoid_rules_and_channel_guards(tmp_path: Path) -> None:
+    from creatoros.models import ProductionReviewReport, VideoPerformanceRecord
+    from creatoros.qa import record_qa_learning
+
+    settings = Settings(
+        db_path=tmp_path / "memory.db",
+        cache_dir=tmp_path / ".c",
+        output_dir=tmp_path / "out",
+    )
+    jstore = JobStore(settings.db_path)
+    pstore = PublishStore(settings.db_path)
+    istore = IntelStore(settings.db_path)
+
+    # Winner Hinglish/Hindi job
+    win_dir = settings.output_dir / "win-1"
+    win_dir.mkdir(parents=True, exist_ok=True)
+    jstore.create_job("win-1", "Jhooth Bolte Hi Mendhak", win_dir, AspectRatio.SHORTS)
+    win_sc = VideoScript(
+        topic="Jhooth Bolte Hi Mendhak",
+        title_candidates=["Winner"],
+        description="Desc",
+        hook_summary="Hook",
+        llm_provider_used="gemini",
+        beats=[
+            StoryboardBeat(beat_id="beat_1", narration="मीटिंग में झूठ बोलते ही मेंढक निकला!", scene_type=SceneType.HOOK_CARD),
+            StoryboardBeat(beat_id="beat_2", narration="बॉस ने मशीन ऑन कर दी!", scene_type=SceneType.TIMELINE_CARD),
+            StoryboardBeat(beat_id="beat_3", narration="तुम कौनसा झूठ बोलते?", scene_type=SceneType.OUTRO_LOOP),
+        ],
+    )
+    (win_dir / "script.json").write_text(win_sc.model_dump_json(indent=2), encoding="utf-8")
+    pstore.upsert_performance(VideoPerformanceRecord(
+        youtube_video_id="yt_win",
+        job_id="win-1",
+        views=2400,
+        average_view_percentage=55.5,
+        weakest_beat_id="beat_2",
+    ))
+
+    # Underperforming job
+    lose_dir = settings.output_dir / "lose-1"
+    lose_dir.mkdir(parents=True, exist_ok=True)
+    jstore.create_job("lose-1", "Slow English Essay", lose_dir, AspectRatio.SHORTS)
+    lose_sc = VideoScript(
+        topic="Slow English Essay",
+        title_candidates=["Loser"],
+        description="Desc",
+        hook_summary="Hook",
+        llm_provider_used="gemini",
+        beats=[
+            StoryboardBeat(beat_id="beat_1", narration="On a quiet historical afternoon.", scene_type=SceneType.HOOK_CARD),
+            StoryboardBeat(beat_id="beat_2", narration="Nothing happened.", scene_type=SceneType.TIMELINE_CARD),
+            StoryboardBeat(beat_id="beat_3", narration="Done.", scene_type=SceneType.OUTRO_LOOP),
+        ],
+    )
+    (lose_dir / "script.json").write_text(lose_sc.model_dump_json(indent=2), encoding="utf-8")
+    pstore.upsert_performance(VideoPerformanceRecord(
+        youtube_video_id="yt_lose",
+        job_id="lose-1",
+        views=28,
+        average_view_percentage=26.0,
+        weakest_beat_id="beat_1",
+    ))
+
+    rules = YouTubeAnalyticsSync(settings).compute_performance_learnings()
+    pids = {r.pattern_id for r in rules}
+    assert "self_won_patterns" in pids
+    assert "self_avoid_rules" in pids
+
+    qa_rules = record_qa_learning(
+        lose_sc,
+        {"overall_visual_score": 52, "flagged_beats": [{"beat_id": "beat_1", "issue": "Empty office background", "recommended_setting": "desert_highway", "recommended_camera": "low_angle"}]},
+        settings,
+    )
+    assert qa_rules and qa_rules[0].pattern_id == "qa_avoid_visual_mismatch"
+    assert any(p.pattern_id == "qa_avoid_visual_mismatch" for p in istore.list_patterns(limit=10))
+
+    # Channel Guards in DailyAutomationRunner._passes_human_director_gate
+    runner = DailyAutomationRunner(settings)
+
+    # Guard 1: creative_fallback blocked even if review file looks approved
+    fb_dir = settings.output_dir / "fb-job"
+    fb_dir.mkdir(parents=True, exist_ok=True)
+    jstore.create_job("fb-job", "Brand New Story", fb_dir, AspectRatio.SHORTS)
+    fb_sc = win_sc.model_copy(update={"topic": "Brand New Story", "llm_provider_used": "creative_fallback"})
+    (fb_dir / "script.json").write_text(fb_sc.model_dump_json(indent=2), encoding="utf-8")
+    (fb_dir / "production_review.json").write_text(
+        ProductionReviewReport(
+            overall_score=92,
+            approved_for_publish=True,
+            verdict="PUBLISH_APPROVED",
+            scroll_stop_hook_score=90,
+            story_loop_score=92,
+            character_acting_score=91,
+            visual_production_score=93,
+            director_summary="Looks fine",
+            audience_reaction="Good",
+        ).model_dump_json(),
+        encoding="utf-8",
+    )
+    ok_fb, _, reason_fb = runner._passes_human_director_gate("fb-job", min_score=76, niche="Stories", language="hi")
+    assert ok_fb is False
+    assert reason_fb == "blocked_fallback:creative_fallback"
+
+    # Guard 2: language mismatch blocked
+    lang_dir = settings.output_dir / "lang-job"
+    lang_dir.mkdir(parents=True, exist_ok=True)
+    jstore.create_job("lang-job", "Another Fresh Topic", lang_dir, AspectRatio.SHORTS)
+    (lang_dir / "script.json").write_text(win_sc.model_dump_json(indent=2), encoding="utf-8")
+    (lang_dir / "job_meta.json").write_text(json.dumps({"language": "en"}), encoding="utf-8")
+    ok_lang, _, reason_lang = runner._passes_human_director_gate("lang-job", min_score=76, niche="Stories", language="hi")
+    assert ok_lang is False
+    assert reason_lang == "blocked_language_mismatch:en!=hi"
+
+    # Guard 3: duplicate published topic blocked
+    pstore.save_published_video(PublishedVideoRecord(youtube_video_id="yt_existing", job_id="other-1", title="Jhooth Bolte Hi Mendhak", privacy_status=PublishStatus.PUBLIC))
+    dup_dir = settings.output_dir / "dup-job"
+    dup_dir.mkdir(parents=True, exist_ok=True)
+    jstore.create_job("dup-job", "Jhooth Bolte Hi Mendhak", dup_dir, AspectRatio.SHORTS)
+    (dup_dir / "script.json").write_text(win_sc.model_dump_json(indent=2), encoding="utf-8")
+    ok_dup, _, reason_dup = runner._passes_human_director_gate("dup-job", min_score=76, niche="Stories", language="hi")
+    assert ok_dup is False
+    assert reason_dup.startswith("blocked_duplicate_topic")
+
+
 
 
 

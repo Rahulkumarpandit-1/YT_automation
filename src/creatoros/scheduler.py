@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -44,32 +45,53 @@ def auto_fill_topic_queue(
     niche: str = "What-If Stories & Mind-Blowing Concepts",
     language: str = "en",
 ) -> list[TopicIdea]:
-    """Generate fresh unique viral topic ideas and append them as PENDING to `topic_backlog`."""
+    """Generate fresh unique viral topic ideas (Live Trend Scout + AI fallback) and append PENDING to `topic_backlog`."""
     intel_store = IntelStore(settings.db_path)
+    pub_store = PublishStore(settings.db_path)
     past_topics = {j.topic for j in JobStore(settings.db_path).list_jobs(limit=120)}
     past_topics.update(t.topic for t in intel_store.list_topics(limit=120))
-    fresh = suggest_original_topics(
-        settings,
-        niche=niche,
-        exclude_topics=past_topics,
-        count=max(1, min(10, count)),
-        language=language,
-    )
-    ideas = [
-        TopicIdea(
-            topic_id=hashlib.sha1(t.lower().encode()).hexdigest()[:12],
-            topic=t,
-            angle="Original viral animated story",
-            hook_concept=f"A gripping animated story about {t}.",
-            source_channel_title="CreatorOS AutoIdeator",
-            score=0.92,
-            status=TopicStatus.PENDING,
+    past_topics.update(p.title for p in pub_store.list_published_videos(limit=100) if getattr(p, "title", ""))
+    target_count = max(1, min(10, count))
+
+    trend_ideas: list[TopicIdea] = []
+    try:
+        trend_ideas = ChannelIntelligence(settings).discover_live_trends(
+            niche=niche,
+            language=language,
+            max_topics=target_count,
+            exclude_topics=past_topics,
         )
-        for t in fresh
-    ]
-    if ideas:
-        intel_store.add_topic_ideas(ideas)
-    return ideas
+        for ti in trend_ideas:
+            past_topics.add(ti.topic)
+    except Exception:
+        trend_ideas = []
+
+    remaining = max(0, target_count - len(trend_ideas))
+    llm_ideas: list[TopicIdea] = []
+    if remaining > 0:
+        fresh = suggest_original_topics(
+            settings,
+            niche=niche,
+            exclude_topics=past_topics,
+            count=remaining,
+            language=language,
+        )
+        llm_ideas = [
+            TopicIdea(
+                topic_id=hashlib.sha1(t.lower().encode()).hexdigest()[:12],
+                topic=t,
+                angle="Original viral animated story",
+                hook_concept=f"A gripping animated story about {t}.",
+                source_channel_title="CreatorOS AutoIdeator",
+                score=0.92,
+                status=TopicStatus.PENDING,
+            )
+            for t in fresh
+            if t not in past_topics
+        ]
+        if llm_ideas:
+            intel_store.add_topic_ideas(llm_ideas)
+    return (trend_ideas + llm_ideas)[:target_count]
 
 
 def _parse_utc_dt(raw: str | datetime | None) -> datetime | None:
@@ -345,6 +367,36 @@ class DailyAutomationRunner:
         if not job:
             return False, 0, "job_missing"
         wd = Path(job.work_dir)
+        # Channel Guard 1: Single-language lock (if job explicitly generated in another language, block auto-upload)
+        meta_path = wd / "job_meta.json"
+        if meta_path.exists():
+            try:
+                meta_lang = str(json.loads(meta_path.read_text(encoding="utf-8")).get("language") or "").strip().lower()
+                cfg_lang = str(language or "").strip().lower()
+                if meta_lang and cfg_lang and meta_lang[:2] != cfg_lang[:2]:
+                    return False, 0, f"blocked_language_mismatch:{meta_lang}!={cfg_lang}"
+            except Exception:
+                pass
+        # Channel Guard 2: Block fallback boilerplate scripts from hitting public YouTube channels
+        sc_path = wd / "script.json"
+        if sc_path.exists():
+            try:
+                sc_obj = VideoScript.model_validate_json(sc_path.read_text(encoding="utf-8"))
+                if (sc_obj.llm_provider_used or "").strip() in {"creative_fallback", "grounded_template"}:
+                    return False, 0, f"blocked_fallback:{sc_obj.llm_provider_used}"
+            except Exception:
+                pass
+        # Channel Guard 3: Block duplicate topic re-uploads
+        norm_topic = re.sub(r"[^a-z0-9\u0900-\u097f]+", " ", (job.topic or "").lower()).strip()
+        if norm_topic:
+            for pv in self.pub_store.list_published_videos(limit=100):
+                if getattr(pv, "job_id", "") == job_id:
+                    continue
+                pub_job = JobStore(self.settings.db_path).get_job(pv.job_id) if getattr(pv, "job_id", "") else None
+                pub_norm = re.sub(r"[^a-z0-9\u0900-\u097f]+", " ", ((pub_job.topic if pub_job else "") or getattr(pv, "title", "")).lower()).strip()
+                if pub_norm and pub_norm == norm_topic:
+                    return False, 0, f"blocked_duplicate_topic:{norm_topic[:32]}"
+
         rev_path = wd / "production_review.json"
         review: ProductionReviewReport | None = None
         if rev_path.exists():
@@ -352,9 +404,9 @@ class DailyAutomationRunner:
                 review = ProductionReviewReport.model_validate_json(rev_path.read_text(encoding="utf-8"))
             except Exception:
                 review = None
-        if review is None and (wd / "script.json").exists():
+        if review is None and sc_path.exists():
             try:
-                sc = VideoScript.model_validate_json((wd / "script.json").read_text(encoding="utf-8"))
+                sc = VideoScript.model_validate_json(sc_path.read_text(encoding="utf-8"))
                 review = evaluate_production_readiness(
                     sc,
                     None,

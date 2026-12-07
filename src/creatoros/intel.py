@@ -588,3 +588,163 @@ class ChannelIntelligence:
                 )
             )
         return patterns, ideas
+
+    def discover_live_trends(
+        self,
+        *,
+        niche: str = "What-If Stories & Mind-Blowing Concepts",
+        language: str = "en",
+        max_topics: int = 6,
+        exclude_topics: set[str] | None = None,
+    ) -> list[TopicIdea]:
+        """Mine free live public trend feeds (Google Trends RSS, Reddit JSON, Wikipedia Featured) into fresh animated story hooks."""
+        import hashlib
+        import re
+        import xml.etree.ElementTree as ET
+        from datetime import datetime, timezone
+
+        excluded_norm = {
+            re.sub(r"[^a-z0-9\u0900-\u097f]+", " ", str(t).lower()).strip()
+            for t in (exclude_topics or set())
+            if str(t).strip()
+        }
+        raw_signals: list[dict[str, str | int]] = []
+        is_hindi = str(language or "en").lower().startswith("hi")
+        geo = "IN" if is_hindi else "US"
+
+        def _fetch_text_or_json(client: httpx.Client, url: str) -> httpx.Response:
+            return client.get(
+                url,
+                headers={"User-Agent": "CreatorOS-TrendScout/1.0 (https://github.com/creatoros)"},
+                timeout=6.0,
+                follow_redirects=True,
+            )
+
+        owned_client = self._external_client is None
+        client = self._client()
+        try:
+            # 1. Google Trends daily RSS feed
+            try:
+                resp = _fetch_text_or_json(client, f"https://trends.google.com/trending/rss?geo={geo}")
+                if resp.status_code == 200 and resp.text.strip():
+                    root = ET.fromstring(resp.text)
+                    for item in root.findall(".//item")[:8]:
+                        t_el = item.find("title")
+                        title = (t_el.text or "").strip() if t_el is not None else ""
+                        if len(title) >= 4:
+                            raw_signals.append({"source": f"GoogleTrends({geo})", "title": title, "score": 92})
+            except Exception:
+                pass
+
+            # 2. Public Reddit weird science / todayilearned / mysteries
+            for sub in ("todayilearned", "Weird"):
+                try:
+                    resp = _fetch_text_or_json(client, f"https://www.reddit.com/r/{sub}/top.json?t=day&limit=6")
+                    if resp.status_code == 200:
+                        posts = ((resp.json().get("data") or {}).get("children")) or []
+                        for ch in posts[:6]:
+                            d = ch.get("data") or {}
+                            if d.get("over_18") or d.get("stickied"):
+                                continue
+                            title = str(d.get("title") or "").strip()
+                            for prefix in ("TIL that ", "TIL ", "til "):
+                                if title.startswith(prefix):
+                                    title = title[len(prefix):].strip()
+                            if 12 <= len(title) <= 180:
+                                ups = int(d.get("ups") or 100)
+                                raw_signals.append({"source": f"Reddit(r/{sub})", "title": title, "score": min(98, 70 + ups // 400)})
+                except Exception:
+                    pass
+
+            # 3. Wikipedia Daily Most-Read Curious Topics
+            try:
+                now_d = datetime.now(timezone.utc)
+                wiki_url = f"https://en.wikipedia.org/api/rest_v1/feed/featured/{now_d:%Y/%m/%d}"
+                resp = _fetch_text_or_json(client, wiki_url)
+                if resp.status_code == 200:
+                    articles = ((resp.json().get("mostread") or {}).get("articles")) or []
+                    skip_titles = {"Main Page", "Special:Search", "Wikipedia"}
+                    for art in articles[:6]:
+                        norm_title = str(art.get("normalizedtitle") or art.get("title") or "").replace("_", " ").strip()
+                        desc = str(art.get("description") or "").strip()
+                        if norm_title and norm_title not in skip_titles and ":" not in norm_title:
+                            combo = f"{norm_title} ({desc})" if desc else norm_title
+                            raw_signals.append({"source": "WikipediaMostRead", "title": combo, "score": 84})
+            except Exception:
+                pass
+        finally:
+            if owned_client:
+                client.close()
+
+        fresh_signals: list[dict[str, str | int]] = []
+        seen_sig: set[str] = set()
+        for sig in raw_signals:
+            norm = re.sub(r"[^a-z0-9\u0900-\u097f]+", " ", str(sig["title"]).lower()).strip()
+            if not norm or norm in excluded_norm or norm in seen_sig:
+                continue
+            seen_sig.add(norm)
+            fresh_signals.append(sig)
+
+        if not fresh_signals:
+            return []
+
+        remixed: list[dict[str, str]] = []
+        if getattr(self.settings, "groq_api_key", "") or getattr(self.settings, "gemini_api_key", ""):
+            try:
+                from creatoros.llm import LLMRouter
+
+                router = LLMRouter(self.settings)
+                lang_label = "natural Hinglish/Hindi (conversational mix)" if is_hindi else "punchy English"
+                sys_p = (
+                    f"You turn live trending curiosities into high-retention 3D animated YouTube Shorts story concepts ({lang_label}) "
+                    f"for niche '{niche}'. Pick the {max_topics} most visually bizarre/what-if/mystery topics, "
+                    "avoid boring politics/news anchor phrasing, and return ONLY JSON: "
+                    '{"ideas": [{"topic": "<=12 word vivid visual premise", "angle": "...", "hook_concept": "<=10 word curiosity hook", "source": "..."}]}'
+                )
+                usr_p = f"LIVE SIGNALS:\n{json.dumps(fresh_signals[:12], ensure_ascii=False)}"
+                try:
+                    parsed, _ = router.complete_json(sys_p, usr_p)
+                finally:
+                    router.close()
+                for row in (parsed.get("ideas") or [])[:max_topics]:
+                    if isinstance(row, dict) and str(row.get("topic") or "").strip():
+                        remixed.append({
+                            "topic": str(row["topic"]).strip()[:120],
+                            "angle": str(row.get("angle") or "Live Trend Visual Story").strip()[:100],
+                            "hook_concept": str(row.get("hook_concept") or row["topic"]).strip()[:140],
+                            "source": str(row.get("source") or "LiveTrendScout").strip()[:60],
+                        })
+            except Exception:
+                remixed = []
+
+        if not remixed:
+            for sig in fresh_signals[:max_topics]:
+                t_raw = str(sig["title"]).strip()[:110]
+                t_hook = f"What if {t_raw[0].lower() + t_raw[1:] if len(t_raw) > 1 else t_raw}" if not t_raw.lower().startswith("what if") else t_raw
+                remixed.append({
+                    "topic": t_raw,
+                    "angle": f"Live Trend ({sig['source']})",
+                    "hook_concept": f"Animated visual breakdown: {t_hook}",
+                    "source": str(sig["source"]),
+                })
+
+        out_ideas: list[TopicIdea] = []
+        for idx, item in enumerate(remixed[:max_topics]):
+            norm = re.sub(r"[^a-z0-9\u0900-\u097f]+", " ", item["topic"].lower()).strip()
+            if not norm or norm in excluded_norm:
+                continue
+            excluded_norm.add(norm)
+            out_ideas.append(
+                TopicIdea(
+                    topic_id=hashlib.sha1(item["topic"].lower().encode("utf-8")).hexdigest()[:12],
+                    topic=item["topic"],
+                    angle=item["angle"],
+                    hook_concept=item["hook_concept"],
+                    source_channel_title=item["source"],
+                    score=round(max(0.80, 0.96 - idx * 0.02), 2),
+                    status=TopicStatus.PENDING,
+                )
+            )
+        if out_ideas:
+            self.store.add_topic_ideas(out_ideas)
+        return out_ideas

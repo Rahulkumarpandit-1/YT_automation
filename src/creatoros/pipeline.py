@@ -41,6 +41,7 @@ from creatoros.qa import (
     evaluate_production_readiness,
     evaluate_rendered_keyframes,
     evaluate_script_and_animation,
+    record_qa_learning,
 )
 from creatoros.researcher import TopicResearcher
 from creatoros.tts import ExpressiveVoiceEngine, KokoroVoiceEngine
@@ -573,6 +574,10 @@ class VideoFactoryPipeline:
                                 use_vision=False,
                             )
                         (work_dir / "visual_critique.json").write_text(json.dumps(vis_crit, indent=2), encoding="utf-8")
+                        try:
+                            record_qa_learning(script, vis_crit, self.settings)
+                        except Exception:
+                            pass
                 else:
                     _emit("tts", 28, "Synthesizing documentary voiceover audio...")
                     tts = KokoroVoiceEngine(self.settings)

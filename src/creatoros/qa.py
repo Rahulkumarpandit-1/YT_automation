@@ -1127,3 +1127,52 @@ class QualityAssurance:
             true_peak_db=true_peak,
             checks=checks,
         )
+
+
+def record_qa_learning(
+    script: VideoScript,
+    vis_crit: dict,
+    settings: Settings,
+) -> list[PatternRule]:
+    """Persist recurring Vision/Pre-Render QA findings into `playbook_patterns` so future scripts avoid them."""
+    from creatoros.db import IntelStore
+    from creatoros.models import PatternRule
+
+    flagged = vis_crit.get("flagged_beats") or []
+    score = int(vis_crit.get("overall_visual_score", 100))
+    rules: list[PatternRule] = []
+    if flagged:
+        issues = [str(fb.get("issue") or "").strip()[:80] for fb in flagged[:3] if str(fb.get("issue") or "").strip()]
+        fixes = [
+            f"{fb.get('recommended_setting') or ''}/{fb.get('recommended_camera') or ''}".strip("/")
+            for fb in flagged[:3]
+            if fb.get("recommended_setting") or fb.get("recommended_camera")
+        ]
+        rules.append(
+            PatternRule(
+                pattern_id="qa_avoid_visual_mismatch",
+                niche="QA Learning Memory",
+                pattern_type="avoid",
+                title="Avoid Recurring Visual Mismatches",
+                guidance=(
+                    f"AVOID: {'; '.join(issues) or 'empty/flat staging'} "
+                    + (f"-> Prefer {', '.join(fixes)} with story-matched props." if fixes else "")
+                ).strip(),
+                confidence=0.91 if score < 76 else 0.84,
+            )
+        )
+    elif score >= 88 and script.beats:
+        b0 = script.beats[0]
+        rules.append(
+            PatternRule(
+                pattern_id="qa_won_visual_hook",
+                niche="QA Learning Memory",
+                pattern_type="visual",
+                title="High-Scoring Visual Opener Style",
+                guidance=f"WON VISUAL: Beat-1 setting '{b0.setting}', camera '{b0.camera}', objects={b0.story_objects[:3]} scored {score}/100.",
+                confidence=0.88,
+            )
+        )
+    if rules:
+        IntelStore(settings.db_path).save_patterns(rules)
+    return rules

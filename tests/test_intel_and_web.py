@@ -402,3 +402,60 @@ def test_global_default_voice_setting_niche_analyzer_and_job_critique(monkeypatc
     assert (cdir / "audience_report.json").exists()
 
 
+def test_live_trend_scout_mines_trends_reddit_and_wikipedia_without_duplicates(tmp_path: Path, respx_mock) -> None:
+    import json
+    import httpx
+    from datetime import datetime, timezone
+    from creatoros.intel import ChannelIntelligence
+
+    settings = Settings(
+        db_path=tmp_path / "trends.db",
+        cache_dir=tmp_path / ".cache",
+        output_dir=tmp_path / "out",
+        GEMINI_API_KEY="",
+        GROQ_API_KEY="",
+        OPENROUTER_API_KEY="",
+    )
+
+    rss_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?><rss><channel>'
+        '<item><title>Subterranean Lava Lake Discovered</title></item>'
+        '<item><title>Deep Sea Glow Squid Swarms</title></item>'
+        '</channel></rss>'
+    )
+    respx_mock.get("https://trends.google.com/trending/rss?geo=IN").mock(
+        return_value=httpx.Response(200, text=rss_xml)
+    )
+    respx_mock.get("https://www.reddit.com/r/todayilearned/top.json?t=day&limit=6").mock(
+        return_value=httpx.Response(
+            200,
+            json={"data": {"children": [{"data": {"title": "TIL that wombats produce cube shaped poop", "ups": 4200, "over_18": False, "stickied": False}}]}},
+        )
+    )
+    respx_mock.get("https://www.reddit.com/r/Weird/top.json?t=day&limit=6").mock(
+        return_value=httpx.Response(
+            200,
+            json={"data": {"children": [{"data": {"title": "Strange glowing ring appeared above desert road", "ups": 1900, "over_18": False, "stickied": False}}]}},
+        )
+    )
+    now_d = datetime.now(timezone.utc)
+    respx_mock.get(f"https://en.wikipedia.org/api/rest_v1/feed/featured/{now_d:%Y/%m/%d}").mock(
+        return_value=httpx.Response(
+            200,
+            json={"mostread": {"articles": [{"normalizedtitle": "Great Molasses Flood", "description": "1919 Boston disaster"}]}},
+        )
+    )
+
+    intel = ChannelIntelligence(settings)
+    ideas = intel.discover_live_trends(
+        niche="What-If & Weird History",
+        language="hi",
+        max_topics=5,
+        exclude_topics={"Subterranean Lava Lake Discovered"},
+    )
+    topics = [i.topic for i in ideas]
+    assert "Subterranean Lava Lake Discovered" not in topics
+    assert any("Glow Squid" in t or "wombats" in t or "Molasses" in t for t in topics)
+    assert len(IntelStore(settings.db_path).list_topics()) == len(ideas)
+
+

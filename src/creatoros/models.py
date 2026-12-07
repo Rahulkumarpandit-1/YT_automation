@@ -411,7 +411,7 @@ class PatternRule(BaseModel):
 
     pattern_id: str
     niche: str
-    pattern_type: Literal["hook", "title", "visual", "pacing"]
+    pattern_type: Literal["hook", "title", "visual", "pacing", "avoid"]
     title: str
     guidance: str
     confidence: float = Field(default=0.75, ge=0.0, le=1.0)

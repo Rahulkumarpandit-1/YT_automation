@@ -560,19 +560,43 @@ class YouTubeAnalyticsSync:
 
         avg_ret = sum(p.average_view_percentage for p in eligible) / len(eligible)
         weak_scene_counts: dict[str, int] = {}
-        for p in eligible:
-            if not p.weakest_beat_id:
-                continue
+        weak_beat_counts: dict[str, int] = {}
+        winning_notes: list[str] = []
+        avoid_notes: list[str] = []
+        sorted_perf = sorted(
+            eligible,
+            key=lambda p: p.views * max(0.35, p.average_view_percentage / 50.0),
+            reverse=True,
+        )
+        hindi_wins = 0
+        eng_wins = 0
+
+        for p in sorted_perf:
+            if p.weakest_beat_id:
+                weak_beat_counts[p.weakest_beat_id] = weak_beat_counts.get(p.weakest_beat_id, 0) + 1
             job = self.job_store.get_job(p.job_id)
-            if not job:
-                continue
-            sp = Path(job.work_dir) / "script.json"
-            if not sp.exists():
-                continue
-            script = VideoScript.model_validate_json(sp.read_text(encoding="utf-8"))
-            beat = next((b for b in script.beats if b.beat_id == p.weakest_beat_id), None)
-            if beat:
-                weak_scene_counts[beat.scene_type.value] = weak_scene_counts.get(beat.scene_type.value, 0) + 1
+            script: VideoScript | None = None
+            if job:
+                sp = Path(job.work_dir) / "script.json"
+                if sp.exists():
+                    try:
+                        script = VideoScript.model_validate_json(sp.read_text(encoding="utf-8"))
+                    except Exception:
+                        script = None
+            if script and p.weakest_beat_id:
+                beat = next((b for b in script.beats if b.beat_id == p.weakest_beat_id), None)
+                if beat:
+                    weak_scene_counts[beat.scene_type.value] = weak_scene_counts.get(beat.scene_type.value, 0) + 1
+            is_winner = p.views >= 250 or (p.views >= 50 and p.average_view_percentage >= avg_ret)
+            is_loser = p.views < 80 or p.average_view_percentage < 40.0
+            if job and is_winner and len(winning_notes) < 3:
+                winning_notes.append(f"'{job.topic[:42]}' ({p.views}v, {p.average_view_percentage:.0f}% ret)")
+                if script and any("\u0900" <= ch <= "\u097f" for ch in (script.beats[0].narration if script.beats else "")):
+                    hindi_wins += 1
+                elif script:
+                    eng_wins += 1
+            elif job and is_loser and len(avoid_notes) < 3:
+                avoid_notes.append(f"'{job.topic[:36]}' ({p.views}v)")
 
         rules: list[PatternRule] = [
             PatternRule(
@@ -587,6 +611,33 @@ class YouTubeAnalyticsSync:
                 confidence=0.9,
             )
         ]
+        if winning_notes:
+            lang_edge = "Hinglish/Hindi outperforms English" if hindi_wins > eng_wins else "Match top-performing story pacing"
+            rules.append(
+                PatternRule(
+                    pattern_id="self_won_patterns",
+                    niche="Own Channel Memory",
+                    pattern_type="hook",
+                    title="Won Rules: Top Retaining Story Formats",
+                    guidance=f"WON: {lang_edge}. Replicate high-retention twists from {'; '.join(winning_notes)}.",
+                    confidence=0.95,
+                )
+            )
+        if avoid_notes or weak_beat_counts:
+            top_weak_bid = max(weak_beat_counts.items(), key=lambda kv: kv[1])[0] if weak_beat_counts else "beat_1"
+            rules.append(
+                PatternRule(
+                    pattern_id="self_avoid_rules",
+                    niche="Own Channel Memory",
+                    pattern_type="avoid",
+                    title="Avoid Rules: Drop-off & Low-View Patterns",
+                    guidance=(
+                        f"AVOID: Slow setup causing drops at {top_weak_bid}; avoid flat office defaults or slow topics like "
+                        + (", ".join(avoid_notes) if avoid_notes else "generic narration without concrete props")
+                    ),
+                    confidence=0.93,
+                )
+            )
         if weak_scene_counts:
             top_weak = max(weak_scene_counts.items(), key=lambda kv: kv[1])[0]
             rules.append(
