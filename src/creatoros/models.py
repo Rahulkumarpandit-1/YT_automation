@@ -17,6 +17,7 @@ class AspectRatio(StrEnum):
 class VisualStyle(StrEnum):
     CARTOON = "cartoon"
     DOCUMENTARY = "documentary"
+    REMOTION_KIT = "remotion_kit"
 
 
 class StoryMode(StrEnum):

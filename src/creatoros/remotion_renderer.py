@@ -108,15 +108,24 @@ class RemotionKitRenderer:
         stage_cases = []
         takes_items = []
         sizes = ["MS", "FS", "MCU", "CU"]
+        tod_entries = []
+        night_scores = []
         for idx, ab in enumerate(aligned_beats):
             sb = beat_map.get(ab.beat_id)
             act = _map_act(sb.action if sb else "talk")
             expr = _map_expr(sb.mood if sb else "smug")
+            pal = (sb.scene_palette if sb else "warm_day").lower()
+            tod = "workshop" if pal in ("noir_night", "tension_red") else ("golden" if pal == "sunset_gold" else "day")
+            tod_entries.append([round(ab.start_sec, 3), tod])
+            night_scores.append(0.7 if pal == "noir_night" else (0.35 if pal in ("sunset_gold", "tension_red") else 0.0))
             has_partner = bool(sb and len(sb.cast) > 1)
+            txt_low = f"{sb.narration if sb else ''} {' '.join(sb.story_objects) if sb else ''}".lower()
+            has_cart = any(k in txt_low for k in ("store", "grocery", "shop", "cart", "bag", "bread", "market", "dukaan"))
+            cart_cmd = " C.push({p: [0.45, 0, 7.2], ry: -0.35});" if has_cart else ""
             p2 = " P.push({who: 'grandma', p: [0.9, 0, 6.6], act: 'idle', expr: 'smug'});" if has_partner else ""
             stage_cases.append(
                 f"    case {json.dumps(ab.beat_id)}: "
-                f"P.push({{who: 'youngman', p: [-0.45, 0, 7.2], act: {json.dumps(act)}, expr: {json.dumps(expr)}, gaze: 'cam'}});{p2} break;"
+                f"P.push({{who: 'youngman', p: [-0.45, 0, 7.2], act: {json.dumps(act)}, expr: {json.dumps(expr)}, gaze: 'cam'}});{p2}{cart_cmd} break;"
             )
             sz = sizes[idx % len(sizes)]
             ang = 16 if idx % 2 == 0 else -16
@@ -134,11 +143,11 @@ class RemotionKitRenderer:
             "export {TOTAL, shotAt};\n"
             "export type Stage = {people: PersonP[]; carts: CartP[]; extra: string[]; cars: CarP[]; meters: MeterP[]; things: Things; clock: number; nStoryCars: number};\n"
             "export function stage(f: number): Stage {\n"
-            "  const s = shotAt(f), P: PersonP[] = [], K: CarP[] = [], Mt: MeterP[] = [];\n"
+            "  const s = shotAt(f), P: PersonP[] = [], C: CartP[] = [], K: CarP[] = [], Mt: MeterP[] = [];\n"
             "  K.push({p: [6.75, 0, 9.45], ry: Math.PI, col: '#1e3a5f'}, {p: [-6.75, 0, 9.45], ry: Math.PI, col: '#7f1d1d'});\n"
             "  switch (s.name) {\n" + "\n".join(stage_cases) + "\n  }\n"
             "  autoGaze(P, Mt);\n"
-            "  return {people: P, carts: [], extra: [], cars: K, meters: Mt, things: {}, clock: 9 + f / 30 / 120, nStoryCars: K.length};\n"
+            "  return {people: P, carts: C, extra: [], cars: K, meters: Mt, things: {}, clock: 9 + f / 30 / 120, nStoryCars: K.length};\n"
             "}\n",
             encoding="utf-8",
         )
@@ -152,11 +161,12 @@ class RemotionKitRenderer:
             encoding="utf-8",
         )
 
+        avg_mood = round(sum(night_scores) / max(1, len(night_scores)), 2)
         (vid_dir / "look.ts").write_text(
             "import type {Tod} from '../../engine/look/look';\n"
-            "export const TOD: [number, Tod][] = [[0, 'golden']];\n"
+            f"export const TOD: [number, Tod][] = {json.dumps(tod_entries or [[0, 'golden']])};\n"
             "export const INTERIOR = {shots: [] as string[], centre: [0, 0] as [number, number], pool: [0, 0, 0] as [number, number, number], lamp: [0, 2.3, 0] as [number, number, number], lampPt: [0, 2.25, 0] as [number, number, number], cool: [0, 2.2, 0] as [number, number, number], warm: [0, 2.7, 0] as [number, number, number]};\n"
-            "export const MOOD = (_f: number) => 0.35;\n",
+            f"export const MOOD = (_f: number) => {avg_mood};\n",
             encoding="utf-8",
         )
 

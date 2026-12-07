@@ -95,11 +95,6 @@ class VideoFactoryPipeline:
             work_dir.mkdir(parents=True, exist_ok=True)
             job = self.store.create_job(new_id, effective_topic_name, work_dir, aspect_ratio=aspect_ratio)
 
-        effective_style = visual_style or (
-            VisualStyle.CARTOON if job.aspect_ratio == AspectRatio.SHORTS else VisualStyle.DOCUMENTARY
-        )
-        has_custom_script = bool(custom_script and custom_script.strip())
-        use_exact_custom_lines = has_custom_script and preserve_exact_script
         work_dir = Path(job.work_dir)
         meta_path = work_dir / "job_meta.json"
         saved_meta: dict = {}
@@ -108,6 +103,18 @@ class VideoFactoryPipeline:
                 saved_meta = json.loads(meta_path.read_text(encoding="utf-8"))
             except Exception:
                 saved_meta = {}
+
+        raw_vs = visual_style or saved_meta.get("visual_style")
+        if raw_vs:
+            try:
+                effective_style = VisualStyle(str(raw_vs))
+            except ValueError:
+                effective_style = VisualStyle.CARTOON
+        else:
+            effective_style = VisualStyle.CARTOON if job.aspect_ratio == AspectRatio.SHORTS else VisualStyle.DOCUMENTARY
+        is_story_anim = effective_style in (VisualStyle.CARTOON, VisualStyle.REMOTION_KIT)
+        has_custom_script = bool(custom_script and custom_script.strip())
+        use_exact_custom_lines = has_custom_script and preserve_exact_script
 
         if use_exact_custom_lines or (story_mode == StoryMode.CUSTOM and has_custom_script and preserve_exact_script):
             effective_story_mode = "custom"
@@ -212,7 +219,7 @@ class VideoFactoryPipeline:
                     )
                 if (
                     not use_exact_custom_lines
-                    and effective_style == VisualStyle.CARTOON
+                    and is_story_anim
                     and job.aspect_ratio == AspectRatio.SHORTS
                     and (self.settings.gemini_api_key or self.settings.groq_api_key or self.settings.openrouter_api_key)
                 ):
@@ -315,7 +322,7 @@ class VideoFactoryPipeline:
             # Stage 3: Voiceover + Word Alignment + Subtitles + Visual Clips
             if not aligned_path.exists() or not narration_wav.exists():
                 aligner = AudioAligner(self.settings.whisper_model_size)
-                if effective_style == VisualStyle.CARTOON and job.aspect_ratio == AspectRatio.SHORTS:
+                if is_story_anim and job.aspect_ratio == AspectRatio.SHORTS:
                     _emit("tts", 28, f"Generating expressive {effective_lang.upper()} narration audio...")
                     narration_wav, used_voice_engine = ExpressiveVoiceEngine(self.settings).synthesize_continuous(
                         script,
@@ -346,94 +353,111 @@ class VideoFactoryPipeline:
                         words_per_chunk=2,
                         caption_colors=resolved_profile.caption_colors,
                     )
-                    if job.visual_style == "remotion_kit":
+                    if effective_style == VisualStyle.REMOTION_KIT:
                         _emit("render_3d", 48, "Rendering via Remotion Studio (Ricks-Clips)...")
                         from creatoros.remotion_renderer import RemotionKitRenderer
-                        rem_out = work_dir / "visuals" / "remotion_full.mp4"
-                        rem_out.parent.mkdir(parents=True, exist_ok=True)
-                        RemotionKitRenderer().render_video(script, aligned_beats, narration_wav, rem_out, aspect_ratio=job.aspect_ratio)
-                        final_video = work_dir / "final.mp4"
-                        import shutil as _sh
-                        _sh.copyfile(rem_out, final_video)
-                        _emit("complete", 100, "Remotion Studio render complete.")
-                        return PipelineOutput(
-                            job_id=job.job_id,
-                            work_dir=str(work_dir),
-                            video_path=str(final_video),
-                            script_path=str(work_dir / "script.json"),
-                            qa_passed=True,
+                        import subprocess as _sub
+
+                        (work_dir / "visuals").mkdir(parents=True, exist_ok=True)
+                        RemotionKitRenderer().render_video(
+                            script, aligned_beats, narration_wav, final_mp4, aspect_ratio=job.aspect_ratio
                         )
-                    _emit("render_3d", 44, f"Starting 3D character & world engine ({len(aligned_beats)} scenes)...")
-                    cartoon_renderer = CartoonRenderer(self.settings)
-                    aligned_beats = cartoon_renderer.render_beats(
-                        script,
-                        aligned_beats,
-                        narration_wav,
-                        work_dir / "visuals",
-                        aspect_ratio=job.aspect_ratio,
-                        progress_cb=lambda done, tot, msg: _emit(
-                            "render_3d",
-                            44 + int(round(40.0 * done / max(1, tot))),
-                            msg,
-                        ),
-                    )
-                    # Visual Frame Self-Critic & Targeted Auto Camera Heal
-                    vis_crit = evaluate_rendered_keyframes(
-                        script,
-                        work_dir / "visuals",
-                        settings=self.settings,
-                        use_vision=bool(self.settings.gemini_api_key),
-                    )
-                    valid_rec_cams = {"wide_shot", "close_up", "dramatic_zoom", "prop_zoom", "orbit_pan", "low_angle"}
-                    valid_rec_stg = {"dialogue_pair", "hero_solo", "center_object", "dramatic_reveal", "sky_flyover", "vehicle_move", "crowd_march", "chase"}
-                    repair_targets: list[AlignedBeat] = []
-                    if vis_crit["flagged_beats"] and (vis_crit["overall_visual_score"] < 76 or not vis_crit["passed"]):
-                        ab_by_id = {ab.beat_id: ab for ab in aligned_beats}
-                        sb_by_id = {sb.beat_id: sb for sb in script.beats}
-                        first_beat_id = script.beats[0].beat_id if script.beats else None
-                        for fb in vis_crit["flagged_beats"][:2]:
-                            bid = fb.get("beat_id")
-                            rec_cam = fb.get("recommended_camera")
-                            rec_set = str(fb.get("recommended_setting") or "").strip()
-                            rec_stg = str(fb.get("recommended_staging") or "").strip()
-                            rec_objs = [str(x).strip() for x in (fb.get("recommended_objects") or []) if str(x).strip()]
-                            if bid == first_beat_id and rec_cam == "wide_shot":
-                                rec_cam = "dramatic_zoom"
-                            if bid in sb_by_id and bid in ab_by_id:
-                                changed = False
-                                if rec_cam in valid_rec_cams and sb_by_id[bid].camera != rec_cam:
-                                    sb_by_id[bid].camera = rec_cam
-                                    changed = True
-                                if rec_set and sb_by_id[bid].setting != rec_set:
-                                    sb_by_id[bid].setting = rec_set
-                                    changed = True
-                                if rec_stg in valid_rec_stg and sb_by_id[bid].staging != rec_stg:
-                                    sb_by_id[bid].staging = rec_stg
-                                    changed = True
-                                if rec_objs and not sb_by_id[bid].story_objects:
-                                    sb_by_id[bid].story_objects = rec_objs[:3]
-                                    changed = True
-                                if changed:
-                                    repair_targets.append(ab_by_id[bid])
-                    if repair_targets:
-                        _emit("render_3d", 85, f"Visual self-critic refining camera on {len(repair_targets)} scene(s)...")
-                        repaired = cartoon_renderer.render_beats(
+                        for idx_ab, ab in enumerate(aligned_beats):
+                            kf_jpg = work_dir / "visuals" / f"{ab.beat_id}_keyframe.jpg"
+                            _sub.run(
+                                [
+                                    self.settings.ffmpeg_bin, "-y", "-loglevel", "error",
+                                    "-ss", f"{ab.start_sec + min(0.8, ab.duration_sec * 0.4):.2f}",
+                                    "-i", str(final_mp4), "-frames:v", "1", "-q:v", "2", str(kf_jpg),
+                                ],
+                                check=False,
+                            )
+                            ab.visual_path = str(final_mp4)
+                        aligned_path.write_text(
+                            json.dumps([ab.model_dump() for ab in aligned_beats], indent=2),
+                            encoding="utf-8",
+                        )
+                        _sub.run(
+                            [self.settings.ffmpeg_bin, "-y", "-loglevel", "error", "-ss", "0.5", "-i", str(final_mp4), "-frames:v", "1", str(work_dir / "thumbnail.png")],
+                            check=False,
+                        )
+                        job = self.store.update_status(
+                            job.job_id,
+                            JobStatus.RENDERED,
+                            output_video_path=str(final_mp4),
+                        )
+                    else:
+                        _emit("render_3d", 44, f"Starting 3D character & world engine ({len(aligned_beats)} scenes)...")
+                        cartoon_renderer = CartoonRenderer(self.settings)
+                        aligned_beats = cartoon_renderer.render_beats(
                             script,
-                            repair_targets,
+                            aligned_beats,
                             narration_wav,
                             work_dir / "visuals",
                             aspect_ratio=job.aspect_ratio,
+                            progress_cb=lambda done, tot, msg: _emit(
+                                "render_3d",
+                                44 + int(round(40.0 * done / max(1, tot))),
+                                msg,
+                            ),
                         )
-                        rep_map = {r.beat_id: r for r in repaired}
-                        aligned_beats = [rep_map.get(ab.beat_id, ab) for ab in aligned_beats]
-                        script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
+                        # Visual Frame Self-Critic & Targeted Auto Camera Heal
                         vis_crit = evaluate_rendered_keyframes(
                             script,
                             work_dir / "visuals",
                             settings=self.settings,
-                            use_vision=False,
+                            use_vision=bool(self.settings.gemini_api_key),
                         )
-                    (work_dir / "visual_critique.json").write_text(json.dumps(vis_crit, indent=2), encoding="utf-8")
+                        valid_rec_cams = {"wide_shot", "close_up", "dramatic_zoom", "prop_zoom", "orbit_pan", "low_angle"}
+                        valid_rec_stg = {"dialogue_pair", "hero_solo", "center_object", "dramatic_reveal", "sky_flyover", "vehicle_move", "crowd_march", "chase"}
+                        repair_targets: list[AlignedBeat] = []
+                        if vis_crit["flagged_beats"] and (vis_crit["overall_visual_score"] < 76 or not vis_crit["passed"]):
+                            ab_by_id = {ab.beat_id: ab for ab in aligned_beats}
+                            sb_by_id = {sb.beat_id: sb for sb in script.beats}
+                            first_beat_id = script.beats[0].beat_id if script.beats else None
+                            for fb in vis_crit["flagged_beats"][:2]:
+                                bid = fb.get("beat_id")
+                                rec_cam = fb.get("recommended_camera")
+                                rec_set = str(fb.get("recommended_setting") or "").strip()
+                                rec_stg = str(fb.get("recommended_staging") or "").strip()
+                                rec_objs = [str(x).strip() for x in (fb.get("recommended_objects") or []) if str(x).strip()]
+                                if bid == first_beat_id and rec_cam == "wide_shot":
+                                    rec_cam = "dramatic_zoom"
+                                if bid in sb_by_id and bid in ab_by_id:
+                                    changed = False
+                                    if rec_cam in valid_rec_cams and sb_by_id[bid].camera != rec_cam:
+                                        sb_by_id[bid].camera = rec_cam
+                                        changed = True
+                                    if rec_set and sb_by_id[bid].setting != rec_set:
+                                        sb_by_id[bid].setting = rec_set
+                                        changed = True
+                                    if rec_stg in valid_rec_stg and sb_by_id[bid].staging != rec_stg:
+                                        sb_by_id[bid].staging = rec_stg
+                                        changed = True
+                                    if rec_objs and not sb_by_id[bid].story_objects:
+                                        sb_by_id[bid].story_objects = rec_objs[:3]
+                                        changed = True
+                                    if changed:
+                                        repair_targets.append(ab_by_id[bid])
+                        if repair_targets:
+                            _emit("render_3d", 85, f"Visual self-critic refining camera on {len(repair_targets)} scene(s)...")
+                            repaired = cartoon_renderer.render_beats(
+                                script,
+                                repair_targets,
+                                narration_wav,
+                                work_dir / "visuals",
+                                aspect_ratio=job.aspect_ratio,
+                            )
+                            rep_map = {r.beat_id: r for r in repaired}
+                            aligned_beats = [rep_map.get(ab.beat_id, ab) for ab in aligned_beats]
+                            script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
+                            vis_crit = evaluate_rendered_keyframes(
+                                script,
+                                work_dir / "visuals",
+                                settings=self.settings,
+                                use_vision=False,
+                            )
+                        (work_dir / "visual_critique.json").write_text(json.dumps(vis_crit, indent=2), encoding="utf-8")
                 else:
                     _emit("tts", 28, "Synthesizing documentary voiceover audio...")
                     tts = KokoroVoiceEngine(self.settings)
@@ -475,7 +499,7 @@ class VideoFactoryPipeline:
                         words_per_chunk=2 if (effective_style == VisualStyle.CARTOON and job.aspect_ratio == AspectRatio.SHORTS) else 3,
                         caption_colors=resolved_profile.caption_colors,
                     )
-                if effective_style == VisualStyle.CARTOON and job.aspect_ratio == AspectRatio.SHORTS:
+                if is_story_anim and job.aspect_ratio == AspectRatio.SHORTS:
                     missing_vis = any(not ab.visual_path or not Path(ab.visual_path).exists() for ab in aligned_beats)
                     if missing_vis:
                         _emit("render_3d", 48, f"Rendering 3D character & world engine ({len(aligned_beats)} scenes)...")
@@ -511,7 +535,7 @@ class VideoFactoryPipeline:
                 )
                 if not thumb_png.exists():
                     _emit("compose", 93, "Rendering high-contrast thumbnail...")
-                    if effective_style == VisualStyle.CARTOON and job.aspect_ratio == AspectRatio.SHORTS:
+                    if is_story_anim and job.aspect_ratio == AspectRatio.SHORTS:
                         CartoonRenderer(self.settings).render_cartoon_thumbnail(script, thumb_png)
                     else:
                         composer.render_thumbnail(
@@ -584,7 +608,7 @@ class VideoFactoryPipeline:
                     (work_dir / "visual_critique.json").unlink(missing_ok=True)
 
                     aligner2 = AudioAligner(self.settings.whisper_model_size)
-                    if effective_style == VisualStyle.CARTOON and job.aspect_ratio == AspectRatio.SHORTS:
+                    if is_story_anim and job.aspect_ratio == AspectRatio.SHORTS:
                         narration_wav, _ = ExpressiveVoiceEngine(self.settings).synthesize_continuous(
                             script, work_dir / "audio", language=effective_lang, voice=effective_voice, story_mode=effective_story_mode
                         )
@@ -609,7 +633,7 @@ class VideoFactoryPipeline:
                     aligned_path.write_text(json.dumps([ab.model_dump() for ab in aligned_beats], indent=2), encoding="utf-8")
                     composer2 = VideoComposer(self.settings)
                     composer2.compose(script=script, aligned_beats=aligned_beats, narration_wav=narration_wav, ass_path=ass_path, out_video_path=final_mp4, work_dir=work_dir)
-                    if effective_style == VisualStyle.CARTOON and job.aspect_ratio == AspectRatio.SHORTS:
+                    if is_story_anim and job.aspect_ratio == AspectRatio.SHORTS:
                         CartoonRenderer(self.settings).render_cartoon_thumbnail(script, thumb_png)
                     else:
                         composer2.render_thumbnail(script=script, media_candidates=dossier.media_candidates, out_path=thumb_png, aspect_ratio=job.aspect_ratio)
