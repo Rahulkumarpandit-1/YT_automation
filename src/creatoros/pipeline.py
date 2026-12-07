@@ -346,6 +346,23 @@ class VideoFactoryPipeline:
                         words_per_chunk=2,
                         caption_colors=resolved_profile.caption_colors,
                     )
+                    if job.visual_style == "remotion_kit":
+                        _emit("render_3d", 48, "Rendering via Remotion Studio (Ricks-Clips)...")
+                        from creatoros.remotion_renderer import RemotionKitRenderer
+                        rem_out = work_dir / "visuals" / "remotion_full.mp4"
+                        rem_out.parent.mkdir(parents=True, exist_ok=True)
+                        RemotionKitRenderer().render_video(script, aligned_beats, narration_wav, rem_out, aspect_ratio=job.aspect_ratio)
+                        final_video = work_dir / "final.mp4"
+                        import shutil as _sh
+                        _sh.copyfile(rem_out, final_video)
+                        _emit("complete", 100, "Remotion Studio render complete.")
+                        return PipelineOutput(
+                            job_id=job.job_id,
+                            work_dir=str(work_dir),
+                            video_path=str(final_video),
+                            script_path=str(work_dir / "script.json"),
+                            qa_passed=True,
+                        )
                     _emit("render_3d", 44, f"Starting 3D character & world engine ({len(aligned_beats)} scenes)...")
                     cartoon_renderer = CartoonRenderer(self.settings)
                     aligned_beats = cartoon_renderer.render_beats(

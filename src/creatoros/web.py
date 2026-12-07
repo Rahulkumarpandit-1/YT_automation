@@ -1842,6 +1842,7 @@ STUDIO_HTML = """<!DOCTYPE html>
             <label>Style</label>
             <select id="style-input">
               <option value="cartoon">3D Cartoon</option>
+              <option value="remotion_kit">Remotion Studio (Ricks-Clips)</option>
               <option value="documentary">Documentary</option>
             </select>
           </div>
@@ -2121,6 +2122,7 @@ STUDIO_HTML = """<!DOCTYPE html>
               <label>Style</label>
               <select id="auto-style">
                 <option value="cartoon">3D Cartoon</option>
+              <option value="remotion_kit">Remotion Studio (Ricks-Clips)</option>
                 <option value="documentary">Documentary</option>
               </select>
             </div>
