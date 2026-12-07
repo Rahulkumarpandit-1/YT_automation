@@ -856,6 +856,84 @@ def test_step1_semantic_vision_qa_propagates_recommendations(monkeypatch, tmp_pa
     assert fb["recommended_camera"] == "low_angle"
 
 
+def test_prerender_contact_sheet_vision_applies_custom_props_before_mp4(monkeypatch, tmp_path: Path) -> None:
+    from PIL import Image
+    import httpx
+    from creatoros.models import AlignedBeat
+    from creatoros.pipeline import _apply_visual_critique_fixes
+    from creatoros.qa import evaluate_rendered_keyframes
+
+    kf_dir = tmp_path / "keyframes"
+    kf_dir.mkdir(parents=True, exist_ok=True)
+    for bid in ("beat_1",):
+        img = Image.new("RGB", (64, 64), color=(110, 125, 145))
+        for x in range(18, 46):
+            for y in range(18, 46):
+                img.putpixel((x, y), (220, 140, 60))
+        img.save(kf_dir / f"{bid}_keyframe.jpg", format="JPEG")
+        img.save(kf_dir / f"{bid}_kf_early.jpg", format="JPEG")
+
+    sc = _sample_script()
+    sc.beats = [
+        StoryboardBeat(
+            beat_id="beat_1",
+            narration="They cut open the earth crust and glowing magma poured out!",
+            scene_type=SceneType.HOOK_CARD,
+            camera="close_up",
+            setting="office_desk",
+            staging="talk_center",
+            story_objects=[],
+            source_fact_ids=["f1"],
+        )
+    ]
+
+    class FakeVisionResp:
+        status_code = 200
+
+        def json(self) -> dict:
+            payload = {
+                "visual_score": 42,
+                "critique": "Scene is an office desk instead of an underground earth crust cutaway.",
+                "flagged_beats": [
+                    {
+                        "beat_id": "beat_1",
+                        "issue": "Missing earth crust layers and magma core cutaway",
+                        "recommended_camera": "low_angle",
+                        "recommended_setting": "moon_surface",
+                        "recommended_staging": "center_object",
+                        "recommended_objects": ["geothermal_drill"],
+                        "recommended_custom_props": [
+                            {
+                                "name": "earth_crust_cutaway",
+                                "parts": [
+                                    {"shape": "box", "size": [2.2, 0.35, 1.0], "pos": [0, 0.2, -1.4], "color": "#78350f", "label": "Torso"},
+                                    {"shape": "glow_halo", "size": [1.0, 1.0, 1.0], "pos": [0, -0.2, -1.3], "color": "#f97316", "motion": "pulse", "label": "Magma Glow"},
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            }
+            return {"candidates": [{"content": {"parts": [{"text": json.dumps(payload)}]}}]}
+
+    monkeypatch.setattr(httpx.Client, "post", lambda self, *a, **kw: FakeVisionResp())
+    cfg = Settings(workspace_dir=tmp_path, db_path=tmp_path / "qa.db", cache_dir=tmp_path / ".cache", GEMINI_API_KEY="fake-key")
+    vis_res = evaluate_rendered_keyframes(sc, kf_dir, settings=cfg, use_vision=True)
+    assert vis_res["vision_used"] is True
+    assert len(vis_res["flagged_beats"][0]["recommended_custom_props"]) >= 2
+    # Sanitizer strips placeholder "Torso" label while preserving clean "Magma Glow" label
+    assert vis_res["flagged_beats"][0]["recommended_custom_props"][0].get("label", "") == ""
+    assert vis_res["flagged_beats"][0]["recommended_custom_props"][1].get("label", "") == "Magma Glow"
+
+    aligned = [AlignedBeat(beat_id="beat_1", start_sec=0.0, end_sec=2.5, duration_sec=2.5, audio_path="a.wav")]
+    repaired = _apply_visual_critique_fixes(sc, aligned, vis_res, settings=cfg, score_threshold=80, max_beats=2)
+    assert len(repaired) == 1
+    assert sc.beats[0].setting == "moon_surface"
+    assert sc.beats[0].camera == "low_angle"
+    assert "geothermal_drill" in sc.beats[0].story_objects
+    assert any(cp.label == "Magma Glow" for cp in sc.beats[0].custom_props)
+
+
 
 
 

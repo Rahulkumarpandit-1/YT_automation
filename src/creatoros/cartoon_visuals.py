@@ -5691,9 +5691,10 @@ function inferStoryObjectsFromBeat(beat) {
   const normT = Math.min(1.0, localSec / Math.max(0.5, beatDur));
 
   const placedObjects = [];
+  let customPropCount = 0;
   if (!forceWide) {
     const customList = (Array.isArray(beat.custom_props) ? beat.custom_props : []).slice(0, 12);
-    customList.forEach((cp) => group.add(buildCustomProp(cp, globalSec)));
+    customList.forEach((cp) => { group.add(buildCustomProp(cp, globalSec)); customPropCount++; });
     const beatObjMeta = {
       propText: beat.prop_text || beat.headline || beat.stat_value || '',
       customCount: customList.length,
@@ -5845,7 +5846,29 @@ function inferStoryObjectsFromBeat(beat) {
   camera.position.set(finalPose.pos[0], finalPose.pos[1], finalPose.pos[2]);
   camera.lookAt(finalPose.look[0], finalPose.look[1], finalPose.look[2]);
   camera.rotation.z = finalPose.rotZ;
-  return { isOutdoor, effWeather };
+  camera.updateMatrixWorld(true);
+  const projectedActors = frameBoxes.map((bx) => {
+    const tv = new THREE.Vector3(bx.x, bx.headTopY, bx.z).project(camera);
+    const cv = new THREE.Vector3(bx.x, bx.headCenterY, bx.z).project(camera);
+    const dist = Math.hypot(camera.position.x - bx.x, camera.position.y - bx.headCenterY, camera.position.z - bx.z);
+    return {
+      x: Number(cv.x.toFixed(3)),
+      topY: Number(tv.y.toFixed(3)),
+      centerY: Number(cv.y.toFixed(3)),
+      dist: Number(dist.toFixed(3)),
+      worldX: Number(bx.x.toFixed(3)),
+      worldZ: Number(bx.z.toFixed(3)),
+    };
+  });
+  return {
+    isOutdoor,
+    effWeather,
+    activeCam: cam,
+    camPos: [Number(camera.position.x.toFixed(3)), Number(camera.position.y.toFixed(3)), Number(camera.position.z.toFixed(3))],
+    projectedActors,
+    frameBoxes: frameBoxes.map((b) => ({ x: Number(b.x.toFixed(3)), z: Number(b.z.toFixed(3)), headTopY: Number(b.headTopY.toFixed(3)) })),
+    objectCount: placedObjects.length + customPropCount,
+  };
 }
 
 window.renderFrame = function(beat, localSec, beatDur, mouthOpen, globalSec, frameMeta) {
@@ -5948,10 +5971,63 @@ window.renderFrame = function(beat, localSec, beatDur, mouthOpen, globalSec, fra
 
   clearGroupEphemera(activeGroup);
   toDispose.forEach((t) => t.dispose());
+  window.__lastStageMetrics = lastMeta;
 };
 
 window.captureFrameB64 = function() {
   return stageCanvas.toDataURL('image/jpeg', 0.90).slice(23);
+};
+
+window.checkBeatFramingAndPhysics = function(beat, beatDur) {
+  const dur = Math.max(0.5, Number(beatDur) || 2.5);
+  const fracs = [0.1, 0.5, 0.9];
+  const errors = [];
+  const sampleMetrics = [];
+  for (let si = 0; si < fracs.length; si++) {
+    const f = fracs[si];
+    window.renderFrame(beat, f * dur, dur, 0.35, f * dur, { viseme: 2, stressAge: 9.0 });
+    const m = window.__lastStageMetrics || {};
+    sampleMetrics.push(m);
+    const actors = Array.isArray(m.projectedActors) ? m.projectedActors : [];
+    for (let ai = 0; ai < actors.length; ai++) {
+      const a = actors[ai];
+      if (Math.abs(a.x) > 0.92) errors.push('actor_clipped_x');
+      if (a.topY > 0.93) errors.push('actor_head_clipped_top');
+      if (a.centerY < -0.50) errors.push('actor_under_captions');
+      if (a.dist < 1.45) errors.push('camera_too_close');
+    }
+    const boxes = Array.isArray(m.frameBoxes) ? m.frameBoxes : [];
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const d = Math.hypot(boxes[i].x - boxes[j].x, boxes[i].z - boxes[j].z);
+        if (d < 0.42) errors.push('actor_overlap');
+      }
+    }
+  }
+  const firstM = sampleMetrics[0] || {};
+  const lastM = sampleMetrics[sampleMetrics.length - 1] || {};
+  const cp1 = firstM.camPos || [0, 0, 0];
+  const cp2 = lastM.camPos || [0, 0, 0];
+  const camDelta = Math.hypot(cp2[0] - cp1[0], cp2[1] - cp1[1], cp2[2] - cp1[2]);
+  const uniqErrors = Array.from(new Set(errors));
+  const isBeatZero = Boolean(beat && (beat.is_beat_zero || beat.beat_id === 'beat_1'));
+  let recommendedCamera = '';
+  if (uniqErrors.length > 0) {
+    const multiActor = Array.isArray(beat.cast) && beat.cast.length > 1;
+    recommendedCamera = multiActor ? 'two_shot' : (isBeatZero ? 'dramatic_zoom' : 'wide_shot');
+    if (beat.camera === recommendedCamera) {
+      recommendedCamera = 'wide_shot';
+    }
+  }
+  return {
+    passed: uniqErrors.length === 0,
+    errors: uniqErrors,
+    recommendedCamera,
+    camDelta: Number(camDelta.toFixed(3)),
+    hasMotion: camDelta > 0.012 || ((lastM.objectCount || 0) > 0),
+    actorCount: (lastM.projectedActors || []).length,
+    objectCount: lastM.objectCount || 0,
+  };
 };
 </script>
 </body>
@@ -5988,6 +6064,163 @@ class CartoonRenderer:
         except Exception:
             return playwright_ctx.chromium.launch(headless=True)
 
+    @staticmethod
+    def _build_stage_preload(script: VideoScript) -> tuple[dict[str, str], dict[str, dict[str, list[float]]]]:
+        from creatoros.asset_library import find_cached_glb, get_model_sockets
+
+        glb_payload: dict[str, str] = {}
+        socket_payload: dict[str, dict[str, list[float]]] = {}
+        for sb in script.beats:
+            for obj_name in getattr(sb, "story_objects", []) or []:
+                k = str(obj_name).strip().lower().replace(" ", "_")
+                if k and k not in glb_payload:
+                    gpath = find_cached_glb(obj_name)
+                    if gpath is not None:
+                        try:
+                            glb_payload[k] = base64.b64encode(gpath.read_bytes()).decode("ascii")
+                            sk = get_model_sockets(obj_name)
+                            if sk:
+                                socket_payload[k] = sk
+                        except Exception:
+                            pass
+        return glb_payload, socket_payload
+
+    def _build_style_profile_payload(self, script: VideoScript) -> dict[str, Any]:
+        from creatoros.style_profiles import get_style_profile, select_style_profile
+
+        active_profile = (
+            get_style_profile(getattr(script, "style_profile", ""))
+            or select_style_profile(script.topic)
+        )
+        return {
+            "profile_id": active_profile.profile_id,
+            "palette_spec": active_profile.palette_spec,
+            "lighting": active_profile.lighting,
+            "color_grade": active_profile.color_grade,
+            "particle_type": active_profile.particle_type,
+            "weather": active_profile.weather,
+            "render_quality": str(getattr(self.settings, "render_quality", "balanced") or "balanced"),
+        }
+
+    def _build_beat_payload(
+        self,
+        sb: Any,
+        ab: AlignedBeat,
+        b_idx: int,
+        profile_payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        return {
+            "beat_id": sb.beat_id,
+            "is_beat_zero": b_idx == 0,
+            "animate_on_twos": bool(getattr(self.settings, "animate_on_twos", True)),
+            "scene_type": sb.scene_type.value,
+            "headline": sb.headline,
+            "subtext": sb.subtext,
+            "stat_value": sb.stat_value,
+            "stat_label": sb.stat_label,
+            "setting": sb.setting,
+            "arch_theme": sb.arch_theme,
+            "shot_type": sb.shot_type,
+            "prop_text": sb.prop_text,
+            "scene_palette": sb.scene_palette,
+            "weather": sb.weather,
+            "style_profile": profile_payload,
+            "transition": "cut" if b_idx == 0 else sb.transition,
+            "staging": sb.staging,
+            "speak_mode": sb.speak_mode,
+            "split_view": sb.split_view.model_dump() if sb.split_view else None,
+            "story_objects": sb.story_objects,
+            "custom_props": [p.model_dump() for p in sb.custom_props],
+            "world_spec": sb.world_spec.model_dump() if sb.world_spec else None,
+            "bg_crowd": sb.bg_crowd,
+            "camera": sb.camera,
+            "mood": sb.mood,
+            "action": sb.action,
+            "prop": sb.prop,
+            "active_speaker": sb.active_speaker,
+            "cast": [c.model_dump() for c in sb.cast],
+            "cues": [c.model_dump(mode="json") for c in (ab.cues or [])],
+        }
+
+    def render_keyframes_preview(
+        self,
+        script: VideoScript,
+        aligned_beats: list[AlignedBeat],
+        visuals_dir: Path,
+        *,
+        aspect_ratio: AspectRatio = AspectRatio.SHORTS,
+        progress_cb: Callable[[int, int, str], None] | None = None,
+    ) -> dict[str, Any]:
+        """Render 2 still keyframes per beat + run WebGL physics/framing check BEFORE full MP4 encoding."""
+        from playwright.sync_api import sync_playwright
+
+        visuals_dir.mkdir(parents=True, exist_ok=True)
+        beat_map = {b.beat_id: b for b in script.beats}
+        width, height = self.settings.dimensions(aspect_ratio.value)
+        glb_payload, socket_payload = self._build_stage_preload(script)
+        profile_payload = self._build_style_profile_payload(script)
+        physics_reports: list[dict[str, Any]] = []
+        auto_repaired_cameras: list[str] = []
+
+        with sync_playwright() as p:
+            browser = self._launch_browser(p)
+            context = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=1)
+            page = context.new_page()
+            page.set_content(CARTOON_STAGE_HTML, wait_until="load")
+            if glb_payload:
+                page.evaluate(f"window.preloadGlbAssets({json.dumps(glb_payload)}, {json.dumps(socket_payload)})")
+            warm_beat = json.dumps({
+                "beat_id": "warmup",
+                "setting": "apartment_room",
+                "shot_type": "character_scene",
+                "scene_palette": "warm_day",
+                "camera": "close_up",
+                "transition": "cut",
+                "action": "talk",
+                "mood": "excited",
+                "is_beat_zero": True,
+                "cast": [{"name": "Warm", "outfit_color": "#2563eb"}],
+            })
+            for _ in range(2):
+                page.evaluate(f"(() => {{ window.renderFrame({warm_beat}, 0.0, 2.0, 0.2, 0.0); return window.captureFrameB64(); }})()")
+
+            try:
+                total_beats = len(aligned_beats)
+                for b_idx, ab in enumerate(aligned_beats):
+                    sb = beat_map[ab.beat_id]
+                    if progress_cb:
+                        progress_cb(b_idx, max(1, total_beats), f"Pre-render gate & still {b_idx + 1}/{total_beats} ({sb.setting})")
+                    beat_payload = self._build_beat_payload(sb, ab, b_idx, profile_payload)
+                    beat_json = json.dumps(beat_payload)
+                    phys = page.evaluate(f"window.checkBeatFramingAndPhysics({beat_json}, {ab.duration_sec:.4f})")
+                    if not phys.get("passed") and phys.get("recommendedCamera"):
+                        rec_cam = str(phys["recommendedCamera"])
+                        if rec_cam and rec_cam != sb.camera:
+                            sb.camera = rec_cam
+                            auto_repaired_cameras.append(f"{ab.beat_id}:{rec_cam}")
+                            beat_payload = self._build_beat_payload(sb, ab, b_idx, profile_payload)
+                            beat_json = json.dumps(beat_payload)
+                            phys = page.evaluate(f"window.checkBeatFramingAndPhysics({beat_json}, {ab.duration_sec:.4f})")
+                    physics_reports.append({"beat_id": ab.beat_id, **phys})
+
+                    t_early = min(0.25, max(0.05, ab.duration_sec * 0.18))
+                    t_mid = max(0.25, ab.duration_sec * 0.50)
+                    for suffix, t_sec, mouth in [("_kf_early.jpg", t_early, 0.28), ("_keyframe.jpg", t_mid, 0.48)]:
+                        js_expr = (
+                            f"(() => {{ window.renderFrame({beat_json}, {t_sec:.4f}, {ab.duration_sec:.4f}, {mouth:.2f}, "
+                            f"{(ab.start_sec + t_sec):.4f}, {{viseme: 2, stressAge: 9.0}}); return window.captureFrameB64(); }})()"
+                        )
+                        b64 = page.evaluate(js_expr)
+                        (visuals_dir / f"{ab.beat_id}{suffix}").write_bytes(base64.b64decode(b64))
+            finally:
+                browser.close()
+
+        return {
+            "passed": all(r.get("passed", True) for r in physics_reports),
+            "physics_reports": physics_reports,
+            "auto_repaired_cameras": auto_repaired_cameras,
+        }
+
     def render_beats(
         self,
         script: VideoScript,
@@ -6023,23 +6256,7 @@ class CartoonRenderer:
         total_frames = sum(max(2, int(round(ab.duration_sec * fps))) for ab in aligned_beats)
         done_frames = 0
 
-        from creatoros.asset_library import find_cached_glb, get_model_sockets
-
-        glb_payload: dict[str, str] = {}
-        socket_payload: dict[str, dict[str, list[float]]] = {}
-        for sb in script.beats:
-            for obj_name in getattr(sb, "story_objects", []) or []:
-                k = str(obj_name).strip().lower().replace(" ", "_")
-                if k and k not in glb_payload:
-                    gpath = find_cached_glb(obj_name)
-                    if gpath is not None:
-                        try:
-                            glb_payload[k] = base64.b64encode(gpath.read_bytes()).decode("ascii")
-                            sk = get_model_sockets(obj_name)
-                            if sk:
-                                socket_payload[k] = sk
-                        except Exception:
-                            pass
+        glb_payload, socket_payload = self._build_stage_preload(script)
 
         with sync_playwright() as p:
             browser = self._launch_browser(p)
@@ -6069,59 +6286,14 @@ class CartoonRenderer:
             page = _open_stage_page()
 
             try:
-                from creatoros.style_profiles import get_style_profile, select_style_profile
-
-                active_profile = (
-                    get_style_profile(getattr(script, "style_profile", ""))
-                    or select_style_profile(script.topic)
-                )
-                profile_payload = {
-                    "profile_id": active_profile.profile_id,
-                    "palette_spec": active_profile.palette_spec,
-                    "lighting": active_profile.lighting,
-                    "color_grade": active_profile.color_grade,
-                    "particle_type": active_profile.particle_type,
-                    "weather": active_profile.weather,
-                    "render_quality": str(getattr(self.settings, "render_quality", "balanced") or "balanced"),
-                }
+                profile_payload = self._build_style_profile_payload(script)
                 total_beats = len(aligned_beats)
                 for b_idx, ab in enumerate(aligned_beats):
                     sb = beat_map[ab.beat_id]
                     if progress_cb:
                         progress_cb(done_frames, total_frames, f"Rendering scene {b_idx + 1}/{total_beats} ({sb.setting})")
                     out_mp4 = visuals_dir / f"{ab.beat_id}.mp4"
-                    beat_payload = {
-                        "beat_id": sb.beat_id,
-                        "is_beat_zero": b_idx == 0,
-                        "animate_on_twos": bool(getattr(self.settings, "animate_on_twos", True)),
-                        "scene_type": sb.scene_type.value,
-                        "headline": sb.headline,
-                        "subtext": sb.subtext,
-                        "stat_value": sb.stat_value,
-                        "stat_label": sb.stat_label,
-                        "setting": sb.setting,
-                        "arch_theme": sb.arch_theme,
-                        "shot_type": sb.shot_type,
-                        "prop_text": sb.prop_text,
-                        "scene_palette": sb.scene_palette,
-                        "weather": sb.weather,
-                        "style_profile": profile_payload,
-                        "transition": "cut" if b_idx == 0 else sb.transition,
-                        "staging": sb.staging,
-                        "speak_mode": sb.speak_mode,
-                        "split_view": sb.split_view.model_dump() if sb.split_view else None,
-                        "story_objects": sb.story_objects,
-                        "custom_props": [p.model_dump() for p in sb.custom_props],
-                        "world_spec": sb.world_spec.model_dump() if sb.world_spec else None,
-                        "bg_crowd": sb.bg_crowd,
-                        "camera": sb.camera,
-                        "mood": sb.mood,
-                        "action": sb.action,
-                        "prop": sb.prop,
-                        "active_speaker": sb.active_speaker,
-                        "cast": [c.model_dump() for c in sb.cast],
-                        "cues": [c.model_dump(mode="json") for c in (ab.cues or [])],
-                    }
+                    beat_payload = self._build_beat_payload(sb, ab, b_idx, profile_payload)
 
                     n_frames = max(2, int(round(ab.duration_sec * fps)))
                     cmd = [

@@ -426,6 +426,9 @@ def evaluate_rendered_keyframes(
             for bid, b_obj, kf_path in keyframes[:10]:
                 raw_b64 = base64.b64encode(kf_path.read_bytes()).decode("ascii")
                 parts.append({"inlineData": {"mimeType": "image/jpeg", "data": raw_b64}})
+                early_path = kf_path.with_name(f"{bid}_kf_early.jpg")
+                if len(keyframes) <= 6 and early_path.exists():
+                    parts.append({"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(early_path.read_bytes()).decode("ascii")}})
                 beat_summary.append({
                     "beat_id": bid,
                     "narration": b_obj.narration[:120],
@@ -433,16 +436,18 @@ def evaluate_rendered_keyframes(
                     "setting": b_obj.setting,
                     "staging": b_obj.staging,
                     "story_objects": b_obj.story_objects,
+                    "custom_props": [f"{p.shape}:{p.label or p.color}" for p in (getattr(b_obj, "custom_props", None) or [])[:6]],
                 })
             parts.append({
                 "text": (
                     "You are a 3D Animation Visual QA Director. Inspect these rendered video keyframes matching each beat below:\n"
                     f"{json.dumps(beat_summary, ensure_ascii=False)}\n"
-                    "Check EVERY beat for: (1) Object & Background Match: are the spoken `story_objects` actually visible in the right place and does `setting` match `narration`? "
+                    "Check EVERY beat for: (1) Object & Background Match: are the spoken `story_objects` / `custom_props` actually visible in the right place and does `setting` match `narration` (e.g., underground strata for earth crust, ocean waves for flood)? "
                     "(2) Scene Clarity: is anything cluttering/blocking the character's face, or is the character cropped awkwardly or standing in an empty road? Never recommend wide_shot for the first beat.\n"
+                    "If a spoken object/environment is missing or generic, you may also synthesize `recommended_custom_props` (flat list of 2-8 primitive objects `{shape: box|sphere|cylinder|cone|torus|glow_halo, color, x, y, z, sx, sy, sz, motion, label}`, NO placeholder labels like body/torso/head/part/item).\n"
                     'Return ONLY valid JSON: {"visual_score": 0-100, "critique": "1-2 concise sentences", '
                     '"flagged_beats": [{"beat_id": "...", "issue": "...", "recommended_camera": "wide_shot|close_up|dramatic_zoom|prop_zoom|orbit_pan|low_angle", '
-                    '"recommended_setting": "", "recommended_staging": "", "recommended_objects": []}]}'
+                    '"recommended_setting": "", "recommended_staging": "", "recommended_objects": [], "recommended_custom_props": []}]}'
                 )
             })
             url = (
@@ -467,12 +472,24 @@ def evaluate_rendered_keyframes(
                     det_overall = int(round(0.55 * det_overall + 0.45 * v_sc))
                     if parsed.get("critique"):
                         critique_note = str(parsed["critique"]).strip()[:260]
+                    from creatoros.asset_library import sanitize_prop_part
+
                     for fb in (parsed.get("flagged_beats") or [])[:4]:
                         if isinstance(fb, dict) and fb.get("beat_id"):
                             bid = str(fb["beat_id"])
                             rec_cam = str(fb.get("recommended_camera") or "dramatic_zoom")
                             if bid == first_beat_id and rec_cam == "wide_shot":
                                 rec_cam = "dramatic_zoom"
+                            rec_custom: list[dict] = []
+                            for cp in (fb.get("recommended_custom_props") or [])[:10]:
+                                if not isinstance(cp, dict):
+                                    continue
+                                if isinstance(cp.get("parts"), list):
+                                    for pt in cp["parts"][:8]:
+                                        if isinstance(pt, dict):
+                                            rec_custom.append(sanitize_prop_part(pt))
+                                else:
+                                    rec_custom.append(sanitize_prop_part(cp))
                             flagged.append({
                                 "beat_id": bid,
                                 "issue": str(fb.get("issue") or "Visual framing improvement suggested")[:140],
@@ -480,18 +497,27 @@ def evaluate_rendered_keyframes(
                                 "recommended_setting": str(fb.get("recommended_setting") or "").strip(),
                                 "recommended_staging": str(fb.get("recommended_staging") or "").strip(),
                                 "recommended_objects": [str(x).strip() for x in (fb.get("recommended_objects") or []) if str(x).strip()][:3],
+                                "recommended_custom_props": rec_custom,
                             })
                     vision_used = True
         except Exception:
             pass
 
-    seen_f: set[str] = set()
+    by_bid: dict[str, dict] = {}
     unique_flagged: list[dict] = []
     for item in flagged:
         bid = str(item.get("beat_id") or "")
-        if bid and bid not in seen_f:
-            seen_f.add(bid)
-            unique_flagged.append(item)
+        if not bid:
+            continue
+        if bid not in by_bid:
+            merged = dict(item)
+            by_bid[bid] = merged
+            unique_flagged.append(merged)
+        else:
+            existing = by_bid[bid]
+            for k, v in item.items():
+                if v:
+                    existing[k] = v
 
     return {
         "overall_visual_score": max(0, min(100, det_overall)),

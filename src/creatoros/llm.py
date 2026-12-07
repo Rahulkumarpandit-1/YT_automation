@@ -2332,7 +2332,11 @@ def evaluate_script_visualizability(payload: dict[str, Any]) -> dict[str, Any]:
     for idx, beat in enumerate(beats):
         bid = str(beat.get("beat_id") or f"beat_{idx + 1}")
         objs = [str(o).strip() for o in (beat.get("story_objects") or []) if str(o).strip()]
-        cprops = [cp for cp in (beat.get("custom_props") or []) if isinstance(cp, dict) and (cp.get("parts") or [])]
+        raw_cprops = [cp for cp in (beat.get("custom_props") or []) if isinstance(cp, dict)]
+        cprops = [
+            cp for cp in raw_cprops
+            if cp.get("shape") or (isinstance(cp.get("parts"), list) and cp.get("parts"))
+        ]
         wspec = beat.get("world_spec") if isinstance(beat.get("world_spec"), dict) else None
         welems = list(wspec.get("elements") or []) if wspec else []
         prop_val = str(beat.get("prop") or "none").strip().lower()
@@ -2341,7 +2345,11 @@ def evaluate_script_visualizability(payload: dict[str, Any]) -> dict[str, Any]:
         if prop_txt in _PLACEHOLDER_PROP_LABELS:
             placeholder_props.append(f"{bid}.prop_text:{prop_txt}")
             score -= 8
-        for cp in cprops:
+        for cp in raw_cprops:
+            cp_lbl = str(cp.get("label") or "").strip().lower()
+            if cp_lbl in _PLACEHOLDER_PROP_LABELS:
+                placeholder_props.append(f"{bid}.custom_prop:{cp_lbl}")
+                score -= 6
             for part in (cp.get("parts") or []):
                 if not isinstance(part, dict):
                     continue
@@ -2418,7 +2426,7 @@ def audit_script_with_groq(
         "Fix ONLY visualizability gaps while keeping exact `beat_id` order and story logic:\n"
         "1. Every beat listed in missing_beats MUST get concrete `story_objects` (2-4 recognizable objects matching narration) "
         "and, for special environments or machinery (earth crust layers, subterranean rock/magma, massive flood wave, giant robot, "
-        "drilling rig, laboratory), include either a multi-part `custom_props` (4-8 parts, NO generic labels like 'body', 'torso', 'head', 'part', 'item') "
+        "drilling rig, laboratory), include either 4-8 `custom_props` primitives (`{shape: box|sphere|cylinder|cone|torus|glow_halo, color, x, y, z, sx, sy, sz, motion, label}`, NO generic labels like 'body', 'torso', 'head', 'part', 'item') "
         "OR a `world_spec` with domain elements.\n"
         "2. Fix passive talking beats by upgrading `action` (point, panic, dig, run, dodge, inspect, gasp, chase, lean_in) "
         "and `camera` variety across beats.\n"

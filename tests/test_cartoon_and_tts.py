@@ -2201,6 +2201,120 @@ def test_ricks_clips_visual_upgrades() -> None:
     assert errors == []
 
 
+def test_step3_physics_framing_gate_and_prerender_keyframes(tmp_path: Path) -> None:
+    import json
+    from playwright.sync_api import sync_playwright
+    from creatoros.asset_library import _heuristic_object_blueprint
+    from creatoros.cartoon_visuals import CARTOON_STAGE_HTML, CartoonRenderer
+    from creatoros.config import Settings
+    from creatoros.models import (
+        AlignedBeat,
+        AspectRatio,
+        CharacterSpec,
+        PropPrimitive,
+        SceneType,
+        StoryboardBeat,
+        VideoScript,
+    )
+
+    errors: list[str] = []
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True)
+        pg = b.new_page(viewport={"width": 1080, "height": 1920})
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.set_content(CARTOON_STAGE_HTML, wait_until="load")
+        beat = {
+            "beat_id": "beat_1",
+            "is_beat_zero": True,
+            "setting": "desert_highway",
+            "scene_palette": "sunset_gold",
+            "weather": "clear",
+            "shot_type": "character_scene",
+            "staging": "dialogue_pair",
+            "camera": "two_shot",
+            "transition": "cut",
+            "action": "inspect",
+            "mood": "shocked",
+            "custom_props": _heuristic_object_blueprint("Deep Earth Crust Drill"),
+            "cast": [
+                {"name": "Hero", "character_style": "pill_stickman", "outfit_color": "#2563eb"},
+                {"name": "Buddy", "character_style": "pill_stickman", "outfit_color": "#dc2626"},
+            ],
+        }
+        phys = pg.evaluate(f"window.checkBeatFramingAndPhysics({json.dumps(beat)}, 2.4)")
+        assert phys["passed"] is True
+        assert phys["errors"] == []
+        assert phys["actorCount"] == 2
+        assert phys["objectCount"] >= 5
+
+        # Overly tight dramatic_zoom clipping 2nd actor must be caught and auto-recommend two_shot
+        clipped_beat = {**beat, "camera": "dramatic_zoom"}
+        clipped_phys = pg.evaluate(f"window.checkBeatFramingAndPhysics({json.dumps(clipped_beat)}, 2.4)")
+        assert clipped_phys["passed"] is False
+        assert "actor_clipped_x" in clipped_phys["errors"]
+        assert clipped_phys["recommendedCamera"] == "two_shot"
+        b.close()
+    assert errors == []
+
+    settings = Settings(workspace_dir=tmp_path, db_path=tmp_path / "c.db", cache_dir=tmp_path / ".cache", output_dir=tmp_path / "out")
+    drill_parts = [PropPrimitive.model_validate(pt) for pt in _heuristic_object_blueprint("Deep Earth Crust Drill")]
+    script = VideoScript(
+        topic="Earth Crust Drill",
+        title_candidates=["Earth Crust Secret"],
+        description="Test",
+        hashtags=["#shorts"],
+        hook_summary="Hook",
+        total_words=10,
+        estimated_duration_sec=4.0,
+        beats=[
+            StoryboardBeat(
+                beat_id="beat_1",
+                narration="They drilled straight through the earth crust!",
+                scene_type=SceneType.HOOK_CARD,
+                camera="dramatic_zoom",
+                setting="desert_highway",
+                custom_props=drill_parts,
+                cast=[
+                    CharacterSpec(name="Hero", outfit_color="#2563eb"),
+                    CharacterSpec(name="Buddy", outfit_color="#dc2626"),
+                ],
+            ),
+            StoryboardBeat(
+                beat_id="beat_2",
+                narration="Molten basalt crackled under their boots!",
+                scene_type=SceneType.TIMELINE_CARD,
+                camera="low_angle",
+                setting="moon_surface",
+                story_objects=["magma_vent"],
+                cast=[CharacterSpec(name="Hero", outfit_color="#2563eb")],
+            ),
+            StoryboardBeat(
+                beat_id="beat_3",
+                narration="Would you climb into that tunnel?",
+                scene_type=SceneType.OUTRO_LOOP,
+                camera="wide_shot",
+                setting="moon_surface",
+                story_objects=["glowing_crater"],
+                cast=[CharacterSpec(name="Hero", outfit_color="#2563eb")],
+            ),
+        ],
+    )
+    aligned = [
+        AlignedBeat(beat_id="beat_1", start_sec=0.0, end_sec=2.0, duration_sec=2.0, audio_path="a.wav"),
+        AlignedBeat(beat_id="beat_2", start_sec=2.0, end_sec=4.0, duration_sec=2.0, audio_path="b.wav"),
+        AlignedBeat(beat_id="beat_3", start_sec=4.0, end_sec=6.0, duration_sec=2.0, audio_path="c.wav"),
+    ]
+    vis_dir = tmp_path / "vis"
+    preview = CartoonRenderer(settings).render_keyframes_preview(script, aligned, vis_dir, aspect_ratio=AspectRatio.SHORTS)
+    assert preview["passed"] is True
+    assert "beat_1:two_shot" in preview["auto_repaired_cameras"]
+    assert script.beats[0].camera == "two_shot"
+    assert (vis_dir / "beat_1_keyframe.jpg").stat().st_size > 8_000
+    assert (vis_dir / "beat_1_kf_early.jpg").stat().st_size > 8_000
+    assert (vis_dir / "beat_2_keyframe.jpg").stat().st_size > 8_000
+    assert (vis_dir / "beat_3_keyframe.jpg").stat().st_size > 8_000
+
+
 
 
 

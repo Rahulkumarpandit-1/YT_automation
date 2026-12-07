@@ -27,6 +27,7 @@ from creatoros.models import (
     JobRecord,
     JobStatus,
     Language,
+    PropPrimitive,
     QAReport,
     ResearchDossier,
     SourceFact,
@@ -44,6 +45,98 @@ from creatoros.qa import (
 from creatoros.researcher import TopicResearcher
 from creatoros.tts import ExpressiveVoiceEngine, KokoroVoiceEngine
 from creatoros.visuals import VisualRenderer
+
+
+def _apply_visual_critique_fixes(
+    script: VideoScript,
+    aligned_beats: list[AlignedBeat],
+    vis_crit: dict,
+    *,
+    settings: Settings,
+    score_threshold: int = 76,
+    max_beats: int = 2,
+) -> list[AlignedBeat]:
+    """Apply camera/setting/staging/object/custom_prop fixes from Vision QA to script beats."""
+    valid_rec_cams = {"wide_shot", "close_up", "dramatic_zoom", "prop_zoom", "orbit_pan", "low_angle"}
+    valid_rec_stg = {"dialogue_pair", "hero_solo", "center_object", "dramatic_reveal", "sky_flyover", "vehicle_move", "crowd_march", "chase"}
+    flagged = vis_crit.get("flagged_beats") or []
+    if not flagged or (int(vis_crit.get("overall_visual_score", 100)) >= score_threshold and vis_crit.get("passed", True)):
+        return []
+    ab_by_id = {ab.beat_id: ab for ab in aligned_beats}
+    sb_by_id = {sb.beat_id: sb for sb in script.beats}
+    first_beat_id = script.beats[0].beat_id if script.beats else None
+    repair_targets: list[AlignedBeat] = []
+    added_objects = False
+
+    for fb in flagged[:max_beats]:
+        bid = fb.get("beat_id")
+        if bid not in sb_by_id or bid not in ab_by_id:
+            continue
+        sb = sb_by_id[bid]
+        changed = False
+        rec_cam = fb.get("recommended_camera")
+        if bid == first_beat_id and rec_cam == "wide_shot":
+            rec_cam = "dramatic_zoom"
+        if rec_cam in valid_rec_cams and sb.camera != rec_cam:
+            sb.camera = rec_cam
+            changed = True
+        rec_set = str(fb.get("recommended_setting") or "").strip()
+        if rec_set and sb.setting != rec_set:
+            sb.setting = rec_set
+            changed = True
+        rec_stg = str(fb.get("recommended_staging") or "").strip()
+        if rec_stg in valid_rec_stg and sb.staging != rec_stg:
+            sb.staging = rec_stg
+            changed = True
+        rec_objs = [str(x).strip() for x in (fb.get("recommended_objects") or []) if str(x).strip()]
+        if rec_objs and set(rec_objs[:3]) != set(sb.story_objects or []):
+            merged = list(sb.story_objects or [])
+            for obj in rec_objs[:3]:
+                if obj not in merged:
+                    merged.append(obj)
+            sb.story_objects = merged[:4]
+            changed = True
+            added_objects = True
+        rec_cprops = fb.get("recommended_custom_props") or []
+        if isinstance(rec_cprops, list) and rec_cprops:
+            parsed_cps: list[PropPrimitive] = []
+            for cp in rec_cprops[:10]:
+                if isinstance(cp, dict) and isinstance(cp.get("parts"), list):
+                    for pt in cp["parts"][:8]:
+                        try:
+                            parsed_cps.append(PropPrimitive.model_validate(pt))
+                        except Exception:
+                            continue
+                else:
+                    try:
+                        parsed_cps.append(PropPrimitive.model_validate(cp))
+                    except Exception:
+                        continue
+            if parsed_cps:
+                existing_sigs = {(c.shape, round(c.x, 2), round(c.y, 2), c.label) for c in (sb.custom_props or [])}
+                for pcp in parsed_cps:
+                    sig = (pcp.shape, round(pcp.x, 2), round(pcp.y, 2), pcp.label)
+                    if sig not in existing_sigs:
+                        sb.custom_props.append(pcp)
+                        existing_sigs.add(sig)
+                        changed = True
+        if changed:
+            repair_targets.append(ab_by_id[bid])
+
+    if added_objects:
+        try:
+            from creatoros.asset_library import resolve_and_cache_missing_assets
+
+            payload_tmp = script.model_dump()
+            resolve_and_cache_missing_assets(payload_tmp, settings)
+            for idx, sb in enumerate(script.beats):
+                if idx < len(payload_tmp.get("beats", [])):
+                    raw_cps = payload_tmp["beats"][idx].get("custom_props") or []
+                    if raw_cps and not sb.custom_props:
+                        sb.custom_props = [PropPrimitive.model_validate(c) for c in raw_cps]
+        except Exception:
+            pass
+    return repair_targets
 
 
 def _slugify(text: str) -> str:
@@ -387,8 +480,53 @@ class VideoFactoryPipeline:
                             output_video_path=str(final_mp4),
                         )
                     else:
-                        _emit("render_3d", 44, f"Starting 3D character & world engine ({len(aligned_beats)} scenes)...")
                         cartoon_renderer = CartoonRenderer(self.settings)
+                        pre_vision_done = False
+                        _beats_patched = getattr(CartoonRenderer.render_beats, "__qualname__", "") != "CartoonRenderer.render_beats"
+                        _preview_patched = getattr(CartoonRenderer.render_keyframes_preview, "__qualname__", "") != "CartoonRenderer.render_keyframes_preview"
+                        if _preview_patched or not _beats_patched:
+                            try:
+                                _emit("render_3d", 42, f"Pre-render contact sheet & physics framing gate ({len(aligned_beats)} scenes)...")
+                                pre_phys = cartoon_renderer.render_keyframes_preview(
+                                    script,
+                                    aligned_beats,
+                                    work_dir / "visuals",
+                                    aspect_ratio=job.aspect_ratio,
+                                    progress_cb=lambda done, tot, msg: _emit(
+                                        "render_3d",
+                                        42 + int(round(4.0 * done / max(1, tot))),
+                                        msg,
+                                    ),
+                                )
+                                (work_dir / "physics_framing_gate.json").write_text(json.dumps(pre_phys, indent=2), encoding="utf-8")
+                                pre_vis_crit = evaluate_rendered_keyframes(
+                                    script,
+                                    work_dir / "visuals",
+                                    settings=self.settings,
+                                    use_vision=bool(self.settings.gemini_api_key),
+                                )
+                                pre_vision_done = bool(pre_vis_crit.get("vision_used"))
+                                pre_repairs = _apply_visual_critique_fixes(
+                                    script,
+                                    aligned_beats,
+                                    pre_vis_crit,
+                                    settings=self.settings,
+                                    score_threshold=80,
+                                    max_beats=4,
+                                )
+                                if pre_repairs:
+                                    _emit("render_3d", 45, f"Pre-render Vision AI repairing {len(pre_repairs)} scene(s) before MP4 encode...")
+                                    script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
+                                    cartoon_renderer.render_keyframes_preview(
+                                        script,
+                                        pre_repairs,
+                                        work_dir / "visuals",
+                                        aspect_ratio=job.aspect_ratio,
+                                    )
+                            except Exception:
+                                pass
+
+                        _emit("render_3d", 46, f"Starting 3D character & world engine ({len(aligned_beats)} scenes)...")
                         aligned_beats = cartoon_renderer.render_beats(
                             script,
                             aligned_beats,
@@ -397,7 +535,7 @@ class VideoFactoryPipeline:
                             aspect_ratio=job.aspect_ratio,
                             progress_cb=lambda done, tot, msg: _emit(
                                 "render_3d",
-                                44 + int(round(40.0 * done / max(1, tot))),
+                                46 + int(round(38.0 * done / max(1, tot))),
                                 msg,
                             ),
                         )
@@ -406,41 +544,18 @@ class VideoFactoryPipeline:
                             script,
                             work_dir / "visuals",
                             settings=self.settings,
-                            use_vision=bool(self.settings.gemini_api_key),
+                            use_vision=bool(self.settings.gemini_api_key and not pre_vision_done),
                         )
-                        valid_rec_cams = {"wide_shot", "close_up", "dramatic_zoom", "prop_zoom", "orbit_pan", "low_angle"}
-                        valid_rec_stg = {"dialogue_pair", "hero_solo", "center_object", "dramatic_reveal", "sky_flyover", "vehicle_move", "crowd_march", "chase"}
-                        repair_targets: list[AlignedBeat] = []
-                        if vis_crit["flagged_beats"] and (vis_crit["overall_visual_score"] < 76 or not vis_crit["passed"]):
-                            ab_by_id = {ab.beat_id: ab for ab in aligned_beats}
-                            sb_by_id = {sb.beat_id: sb for sb in script.beats}
-                            first_beat_id = script.beats[0].beat_id if script.beats else None
-                            for fb in vis_crit["flagged_beats"][:2]:
-                                bid = fb.get("beat_id")
-                                rec_cam = fb.get("recommended_camera")
-                                rec_set = str(fb.get("recommended_setting") or "").strip()
-                                rec_stg = str(fb.get("recommended_staging") or "").strip()
-                                rec_objs = [str(x).strip() for x in (fb.get("recommended_objects") or []) if str(x).strip()]
-                                if bid == first_beat_id and rec_cam == "wide_shot":
-                                    rec_cam = "dramatic_zoom"
-                                if bid in sb_by_id and bid in ab_by_id:
-                                    changed = False
-                                    if rec_cam in valid_rec_cams and sb_by_id[bid].camera != rec_cam:
-                                        sb_by_id[bid].camera = rec_cam
-                                        changed = True
-                                    if rec_set and sb_by_id[bid].setting != rec_set:
-                                        sb_by_id[bid].setting = rec_set
-                                        changed = True
-                                    if rec_stg in valid_rec_stg and sb_by_id[bid].staging != rec_stg:
-                                        sb_by_id[bid].staging = rec_stg
-                                        changed = True
-                                    if rec_objs and not sb_by_id[bid].story_objects:
-                                        sb_by_id[bid].story_objects = rec_objs[:3]
-                                        changed = True
-                                    if changed:
-                                        repair_targets.append(ab_by_id[bid])
+                        repair_targets = _apply_visual_critique_fixes(
+                            script,
+                            aligned_beats,
+                            vis_crit,
+                            settings=self.settings,
+                            score_threshold=76,
+                            max_beats=2,
+                        )
                         if repair_targets:
-                            _emit("render_3d", 85, f"Visual self-critic refining camera on {len(repair_targets)} scene(s)...")
+                            _emit("render_3d", 85, f"Visual self-critic refining {len(repair_targets)} scene(s)...")
                             repaired = cartoon_renderer.render_beats(
                                 script,
                                 repair_targets,
