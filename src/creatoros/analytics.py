@@ -588,7 +588,7 @@ class YouTubeAnalyticsSync:
                 if beat:
                     weak_scene_counts[beat.scene_type.value] = weak_scene_counts.get(beat.scene_type.value, 0) + 1
             is_winner = p.views >= 250 or (p.views >= 50 and p.average_view_percentage >= avg_ret)
-            is_loser = p.views < 80 or p.average_view_percentage < 40.0
+            is_loser = (not is_winner) and (p.views < 80 or p.average_view_percentage < 38.0)
             if job and is_winner and len(winning_notes) < 3:
                 winning_notes.append(f"'{job.topic[:42]}' ({p.views}v, {p.average_view_percentage:.0f}% ret)")
                 if script and any("\u0900" <= ch <= "\u097f" for ch in (script.beats[0].narration if script.beats else "")):
@@ -597,6 +597,16 @@ class YouTubeAnalyticsSync:
                     eng_wins += 1
             elif job and is_loser and len(avoid_notes) < 3:
                 avoid_notes.append(f"'{job.topic[:36]}' ({p.views}v)")
+
+        if len(avoid_notes) < 3:
+            for lp in sorted([x for x in perfs if x.views < 10], key=lambda x: x.views):
+                ljob = self.job_store.get_job(lp.job_id)
+                if ljob:
+                    note = f"'{ljob.topic[:36]}' ({lp.views}v)"
+                    if note not in avoid_notes:
+                        avoid_notes.append(note)
+                if len(avoid_notes) >= 3:
+                    break
 
         rules: list[PatternRule] = [
             PatternRule(
