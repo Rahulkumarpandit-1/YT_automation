@@ -2483,12 +2483,13 @@ function solveArmTargets(action, opts, gt, isWalking, stepRate, isRight) {
   if (auraType && AURA_PALETTES[auraType]) {
     const [aMain, aGlow] = AURA_PALETTES[auraType];
     const auraGroup = new THREE.Group();
-    const ringMat = new THREE.MeshBasicMaterial({ color: aMain, transparent: true, opacity: 0.78 });
-    const ring1 = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.045, 8, 32), ringMat);
+    auraGroup.position.z = -0.38;
+    const ringMat = new THREE.MeshBasicMaterial({ color: aMain, transparent: true, opacity: 0.32 });
+    const ring1 = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.024, 8, 32), ringMat);
     ring1.position.set(0, 1.05, 0);
     ring1.rotation.set(Math.PI * 0.44, gt * 2.4, Math.sin(gt * 1.9) * 0.25);
     auraGroup.add(ring1);
-    const ring2 = new THREE.Mesh(new THREE.TorusGeometry(0.78, 0.036, 8, 28), new THREE.MeshBasicMaterial({ color: aGlow, transparent: true, opacity: 0.85 }));
+    const ring2 = new THREE.Mesh(new THREE.TorusGeometry(0.78, 0.020, 8, 28), new THREE.MeshBasicMaterial({ color: aGlow, transparent: true, opacity: 0.34 }));
     ring2.position.set(0, 1.12, 0);
     ring2.rotation.set(-Math.PI * 0.36, -gt * 3.1, Math.cos(gt * 2.2) * 0.28);
     auraGroup.add(ring2);

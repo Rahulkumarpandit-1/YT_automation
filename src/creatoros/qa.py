@@ -423,7 +423,7 @@ def evaluate_rendered_keyframes(
         try:
             parts: list[dict] = []
             beat_summary = []
-            for bid, b_obj, kf_path in keyframes[:8]:
+            for bid, b_obj, kf_path in keyframes[:10]:
                 raw_b64 = base64.b64encode(kf_path.read_bytes()).decode("ascii")
                 parts.append({"inlineData": {"mimeType": "image/jpeg", "data": raw_b64}})
                 beat_summary.append({
@@ -438,8 +438,8 @@ def evaluate_rendered_keyframes(
                 "text": (
                     "You are a 3D Animation Visual QA Director. Inspect these rendered video keyframes matching each beat below:\n"
                     f"{json.dumps(beat_summary, ensure_ascii=False)}\n"
-                    "Check: (1) Semantic match: does the background `setting`, `staging`, and visible 3D `story_objects` clearly show what is spoken in `narration`? "
-                    "(2) Composition: are any subjects blocked, tiny, dark, cropped, or badly framed? Never recommend wide_shot for the first beat.\n"
+                    "Check EVERY beat for: (1) Object & Background Match: are the spoken `story_objects` actually visible in the right place and does `setting` match `narration`? "
+                    "(2) Scene Clarity: is anything cluttering/blocking the character's face, or is the character cropped awkwardly or standing in an empty road? Never recommend wide_shot for the first beat.\n"
                     'Return ONLY valid JSON: {"visual_score": 0-100, "critique": "1-2 concise sentences", '
                     '"flagged_beats": [{"beat_id": "...", "issue": "...", "recommended_camera": "wide_shot|close_up|dramatic_zoom|prop_zoom|orbit_pan|low_angle", '
                     '"recommended_setting": "", "recommended_staging": "", "recommended_objects": []}]}'

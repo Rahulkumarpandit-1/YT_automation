@@ -2364,12 +2364,13 @@ def generate_grounded_script(
         )
 
     if is_creative and visual_style == "cartoon" and aspect_ratio == AspectRatio.SHORTS:
-        target_words = "65 to 85 words total STRICTLY (20-28 seconds spoken — peak Shorts 100%+ loop retention window!)"
-        beat_count = "9 to 11 crisp punchy scenes (5-10 words per beat, 1.4-2.1s per shot — NEVER hold one static camera > 2.2s!)"
+        target_words = "85 to 115 words total STRICTLY (35-50 seconds spoken — full Shorts retention arc!)"
+        beat_count = "8 to 11 crisp punchy scenes (8-12 words per beat, 1.5-2.2s per shot — NEVER hold one static camera > 2.2s!)"
         genre_guide = _STORY_STYLE_GUIDES.get(resolved_genre, _STORY_STYLE_GUIDES["twist_story"])
         draft_system = (
             "You are a master viral YouTube Shorts 3D animation storyteller whose videos stop viewers in 1 second and hold >100% retention.\n"
-            "Write ONE gripping, airtight, 100% LOGICAL 22-32 second story strictly matching the requested GENRE and LANGUAGE.\n"
+            "Write ONE gripping, airtight, 100% LOGICAL 35-50 second story strictly matching the requested GENRE and LANGUAGE.\n"
+            "- RETENTION ARC (RULE -> EXPLOIT -> TRAP -> IRONY TWIST): Beat 1 drops mid-action with a concrete rule/anomaly; Beats 2-4 show the character testing/exploiting it; Beats 5-7 trigger a ticking-clock backfire or disaster; Final beats deliver a sharp irony twist or loop (NEVER a preachy moral!).\n"
             "- SCROLL-STOPPER HOOK & ZERO-PLOT-HOLE RULES (MOST IMPORTANT PART!):\n"
             "- BEAT 1 MUST FORCE VIEWERS TO STOP SCROLLING IN <3 SECONDS (7-12 words): Drop directly into the story's exact contradiction, shock, or trouble! BANNED Beat 1 clichés: 'बचाओ! जानलेवा आफत आ गई!', 'Help me!', 'Today we see...', or repeating the title flatly. NEVER use 'इस शहर में लोग' / 'In this town' outside ALT_WORLD!\n"
             "- ZERO FILLER & NATURAL LANGUAGE PURITY (CRITICAL!): NEVER write empty transition beats like 'लेकिन असल कहानी तब शुरू हुई...' or 'But the real story started when...'. Every beat MUST deliver a concrete visible action! In Hindi/Hinglish narration, NEVER splice English crutches like 'Turns out,', 'So phir', or 'Actually' into Hindi sentences—use pure natural Hindi connectors ('पर', 'तभी', 'अगले ही पल', 'और फिर').\n"
