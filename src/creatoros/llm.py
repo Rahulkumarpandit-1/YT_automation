@@ -1297,7 +1297,7 @@ def build_custom_script_storyboard(
     lines = [s["narration"] for s in structured_scenes] if structured_scenes else _split_custom_script_lines(custom_script)
     clean_title = (topic.strip() if topic.strip() and topic.strip().lower() != "auto" else lines[0][:48]).strip()
 
-    settings_cycle = ["village_square", "city_avenue", "cafe_street", "apartment_room", "office_desk", "grand_hall", "vault_bank"]
+    settings_cycle = ["village_square", "field_greenery", "city_avenue", "cafe_street", "apartment_room", "office_desk", "grand_hall", "vault_bank"]
     cameras_cycle = ["establishing_crane", "two_shot", "over_shoulder", "close_up", "reaction_cut", "dutch_tilt", "orbit_pan", "dramatic_zoom"]
     palettes_cycle = ["warm_day", "sunset_gold", "noir_night", "tension_red", "ocean_breeze", "royal_interior"]
     trans_cycle = ["iris_pop", "whip_left", "zoom_punch", "whip_right", "fade_black", "whip_left"]
@@ -1344,7 +1344,7 @@ def build_custom_script_storyboard(
                 f"{mode_rule}\n"
                 f"SCRIPT LINES ({len(lines)} beats):\n"
                 + scene_lines_desc
-                + "\n\nValid `setting`: medieval_bridge, blacksmith_shop, royal_tent, village_square, city_avenue, cafe_street, apartment_room, office_desk, grand_hall, courtroom, workshop_lab, outback_plains, ocean_ship, vault_bank, space_cosmos (ONLY pick settings matching the real story location!).\n"
+                + "\n\nValid `setting`: medieval_bridge, blacksmith_shop, royal_tent, village_square, field_greenery, city_avenue, cafe_street, apartment_room, office_desk, grand_hall, courtroom, workshop_lab, outback_plains, ocean_ship, vault_bank, space_cosmos (ONLY pick settings matching the real story location!).\n"
                 "Valid `staging`: dialogue_pair, hero_solo, spy_balcony, desk_work, bed_danger, money_harvest, center_object, sky_flyover, crowd_march, vehicle_move, chase, dramatic_reveal.\n"
                 "For `story_objects` (0-3 items per beat): use any built-in object OR invent any needed object name (e.g. `sun`, `earth`, `moon`, `photon_particle`, `galaxy_stars`, `countdown_timer`) — missing 3D objects are automatically synthesized and saved to the asset library!\n"
                 "Valid `camera`: establishing_crane, crane_pullback, desk_closeup, impact_shake, two_shot, over_shoulder, close_up, reaction_cut, dramatic_zoom, dutch_tilt, orbit_pan, low_angle, wide_shot.\n"

@@ -2634,14 +2634,18 @@ const WORLD_ALIASES = {
   home_room: 'apartment_room',
   bedroom: 'apartment_room',
   village: 'village_square',
+  park_meadow: 'field_greenery',
+  meadow: 'field_greenery',
+  forest_clearing: 'field_greenery',
 };
 
 const worldCache = {};
 
 function resolveSettingName(raw) {
   const s = (WORLD_ALIASES[raw] || raw || 'city_avenue').toLowerCase();
-  const known = ['city_avenue', 'cafe_street', 'village_square', 'medieval_bridge', 'blacksmith_shop', 'royal_tent', 'apartment_room', 'office_desk', 'grand_hall', 'courtroom', 'workshop_lab', 'outback_plains', 'ocean_ship', 'vault_bank', 'train_car', 'snowy_rails', 'space_cosmos'];
+  const known = ['city_avenue', 'cafe_street', 'village_square', 'field_greenery', 'medieval_bridge', 'blacksmith_shop', 'royal_tent', 'apartment_room', 'office_desk', 'grand_hall', 'courtroom', 'workshop_lab', 'outback_plains', 'ocean_ship', 'vault_bank', 'train_car', 'snowy_rails', 'space_cosmos'];
   if (known.includes(s)) return s;
+  if (/field|meadow|greenery|lawn|countryside|pasture|grass/.test(s)) return 'field_greenery';
   if (/blacksmith|forge|anvil|smithy/.test(s)) return 'blacksmith_shop';
   if (/tent|pavilion|camp/.test(s)) return 'royal_tent';
   if (/bridge|medieval|battlefield|kingdom|war/.test(s)) return 'medieval_bridge';
@@ -2964,6 +2968,33 @@ function buildWorld(settingRaw, themeRaw, rqRaw) {
     door.position.set(0, 3.1, -19.6); world.add(door);
     const arch = makeMesh(new THREE.TorusGeometry(4.9, 0.24, 8, 18, Math.PI), toonMat(isLux ? 0xfacc15 : 0x475569), 1.03);
     arch.position.set(0, 5.2, -10); world.add(arch);
+  } else if (setting === 'field_greenery') {
+    const lawn = makeMesh(new THREE.PlaneGeometry(68, 76), toonMat(0xffffff, { map: getGrassTex() }), 0, false, true);
+    lawn.rotation.x = -Math.PI / 2; lawn.position.z = -18; world.add(lawn);
+    // Rolling lush green hills + distant trees + wooden pasture fence + wildflowers
+    [[-12, -22, 9, 5.2], [11, -24, 10, 5.8], [0, -30, 14, 7.2]].forEach(([hx, hz, hr, hy]) => {
+      const hill = makeMesh(new THREE.SphereGeometry(hr, 16, 12), toonMat(0x22c55e), 1.01, false, true);
+      hill.scale.set(1.5, hy / hr, 1.0); hill.position.set(hx, 0, hz); world.add(hill);
+    });
+    for (let fx = -10; fx <= 10; fx += 2.0) {
+      const post = makeMesh(new THREE.BoxGeometry(0.14, 0.95, 0.14), toonMat(0x78350f), 1.04);
+      post.position.set(fx, 0.48, -4.8); world.add(post);
+    }
+    const railTop = makeMesh(new THREE.BoxGeometry(20.4, 0.10, 0.08), toonMat(0x92400e), 1.03);
+    railTop.position.set(0, 0.78, -4.8); world.add(railTop);
+    const railMid = makeMesh(new THREE.BoxGeometry(20.4, 0.10, 0.08), toonMat(0x92400e), 1.03);
+    railMid.position.set(0, 0.42, -4.8); world.add(railMid);
+    [[-6.5, -7.5, 1.1], [6.8, -8.2, 1.2], [-3.2, -11.5, 1.35], [4.1, -12.8, 1.25], [0.2, -15.0, 1.4]].forEach(([tx, tz, ts]) => {
+      const tr = buildStoryObject('tree_broadleaf', 0, 0);
+      tr.scale.multiplyScalar(ts); tr.position.set(tx, 0, tz); world.add(tr);
+    });
+    const flCols = [0xfef08a, 0xf472b6, 0x60a5fa, 0xfb923c];
+    for (let fi = 0; fi < 16; fi++) {
+      const fl = new THREE.Mesh(new THREE.SphereGeometry(0.085, 6, 6), toonMat(flCols[fi % flCols.length]));
+      fl.position.set(-5.5 + (fi * 0.75), 0.09, -1.8 - (fi % 4) * 0.7);
+      world.add(fl);
+    }
+    addScenicHorizon(world, 0x4ade80, 0x16a34a, rq);
   } else if (setting === 'snowy_rails') {
     const snow = makeMesh(new THREE.PlaneGeometry(60, 70), toonMat(0xe2e8f0), 0, false, true);
     snow.rotation.x = -Math.PI / 2; snow.position.z = -18; world.add(snow);
@@ -5523,7 +5554,7 @@ function populateStageGroup(group, settingName, themeName, paletteName, weather,
   const resolvedSetting = resolveSettingName(settingName);
   const isOutdoor = ws
     ? ((ws.room_type || '').toLowerCase() === 'outdoor_street')
-    : ['city_avenue', 'cafe_street', 'village_square', 'medieval_bridge', 'outback_plains', 'ocean_ship', 'snowy_rails', 'space_cosmos'].includes(resolvedSetting);
+    : ['city_avenue', 'cafe_street', 'village_square', 'field_greenery', 'medieval_bridge', 'outback_plains', 'ocean_ship', 'snowy_rails', 'space_cosmos'].includes(resolvedSetting);
   let effWeather = (weather || 'auto').toLowerCase();
   if (effWeather === 'auto' && resolvedSetting === 'snowy_rails') effWeather = 'snow';
   const showDayClouds = isOutdoor && paletteName !== 'noir_night' && paletteName !== 'tension_red' && effWeather !== 'snow' && effWeather !== 'none';
