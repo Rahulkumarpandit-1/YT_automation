@@ -450,17 +450,33 @@ def evaluate_rendered_keyframes(
                     '"recommended_setting": "", "recommended_staging": "", "recommended_objects": [], "recommended_custom_props": []}]}'
                 )
             })
-            url = (
-                "https://generativelanguage.googleapis.com/v1beta/models/"
-                f"{settings.gemini_model}:generateContent"
+            vision_models = list(
+                dict.fromkeys([
+                    settings.gemini_model,
+                    "gemini-3.5-flash-lite",
+                    "gemini-flash-lite-latest",
+                    "gemini-3.1-flash-lite-preview",
+                ])
             )
+            resp = None
             with httpx.Client(timeout=45.0) as client:
-                resp = client.post(
-                    url,
-                    headers={"x-goog-api-key": settings.gemini_api_key},
-                    json={"contents": [{"parts": parts}]},
-                )
-            if resp.status_code == 200:
+                for v_mod in vision_models:
+                    url = (
+                        "https://generativelanguage.googleapis.com/v1beta/models/"
+                        f"{v_mod}:generateContent"
+                    )
+                    r = client.post(
+                        url,
+                        headers={"x-goog-api-key": settings.gemini_api_key},
+                        json={"contents": [{"parts": parts}]},
+                    )
+                    if r.status_code == 200:
+                        resp = r
+                        break
+                    if r.status_code not in (404, 429, 500, 502, 503):
+                        resp = r
+                        break
+            if resp is not None and resp.status_code == 200:
                 cand = (resp.json().get("candidates") or [{}])[0]
                 raw_txt = "".join(
                     p.get("text", "") for p in ((cand.get("content") or {}).get("parts") or [])
@@ -700,17 +716,33 @@ def evaluate_production_readiness(
                     '"blockers": ["..."]}'
                 )
             })
-            url = (
-                "https://generativelanguage.googleapis.com/v1beta/models/"
-                f"{settings.gemini_model}:generateContent"
+            vision_models = list(
+                dict.fromkeys([
+                    settings.gemini_model,
+                    "gemini-3.5-flash-lite",
+                    "gemini-flash-lite-latest",
+                    "gemini-3.1-flash-lite-preview",
+                ])
             )
+            resp = None
             with httpx.Client(timeout=45.0) as client:
-                resp = client.post(
-                    url,
-                    headers={"x-goog-api-key": settings.gemini_api_key},
-                    json={"contents": [{"parts": parts}]},
-                )
-            if resp.status_code == 200:
+                for v_mod in vision_models:
+                    url = (
+                        "https://generativelanguage.googleapis.com/v1beta/models/"
+                        f"{v_mod}:generateContent"
+                    )
+                    r = client.post(
+                        url,
+                        headers={"x-goog-api-key": settings.gemini_api_key},
+                        json={"contents": [{"parts": parts}]},
+                    )
+                    if r.status_code == 200:
+                        resp = r
+                        break
+                    if r.status_code not in (404, 429, 500, 502, 503):
+                        resp = r
+                        break
+            if resp is not None and resp.status_code == 200:
                 cand = (resp.json().get("candidates") or [{}])[0]
                 raw_txt = "".join(
                     p.get("text", "") for p in ((cand.get("content") or {}).get("parts") or [])

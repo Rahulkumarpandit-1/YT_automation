@@ -477,7 +477,7 @@ def test_weak_hook_and_stiff_dialogue_trigger_script_doctor_and_qa_penalty(monke
         return (weak_draft if calls["n"] == 1 else upgraded_draft), "gemini"
 
     monkeypatch.setattr("creatoros.llm.LLMRouter.complete_json", fake_complete_json)
-    cfg = Settings(db_path=tmp_path / "doc.db", GEMINI_API_KEY="k")
+    cfg = Settings(db_path=tmp_path / "doc.db", cache_dir=tmp_path / ".c", GEMINI_API_KEY="k", GROQ_API_KEY="", OPENROUTER_API_KEY="")
     dossier = ResearchDossier(
         topic="What if your boss's coffee cup acts as a live lie detector for your excuses?",
         canonical_title="What if your boss's coffee cup acts as a live lie detector for your excuses?",

@@ -4767,7 +4767,7 @@ function buildCustomProp(spec, globalSec) {
   if (shape === 'story_card') {
     const scTex = makeStoryCardTex(spec.label || 'CLUE', colHex);
     mesh = new THREE.Group();
-    const card = makeMesh(new THREE.BoxGeometry(1.48 * sx, 1.04 * sy, 0.10 * sz), toonMat(0xffffff, { map: scTex }), 1.04);
+    const card = makeMesh(new THREE.BoxGeometry(1.06 * sx, 0.76 * sy, 0.08 * sz), toonMat(0xffffff, { map: scTex }), 1.04);
     mesh.add(card);
   } else if (shape === 'sign_board' || shape === 'swatch_card') {
     const bg = shape === 'swatch_card' ? '#f8fafc' : colHex;
@@ -5674,8 +5674,8 @@ function inferStoryObjectsFromBeat(beat) {
     cast = [{ name: 'Witness', hat: 'none', hair_style: 'short', skin_tone: 'warm', outfit_color: '#1d4ed8', shirt_style: 'casual', accessory: 'none', body_build: 'average' }];
   }
   const staging = forceWide ? 'hero_solo' : (beat.staging || 'dialogue_pair');
-  let coords = cast.length <= 1 ? [[0, 0]] : (cast.length === 2 ? [[-1.15, 0.25], [1.15, -0.15]] : [[-1.4, -0.25], [0, 0.4], [1.4, -0.25]]);
-  let objCoords = cast.length <= 1 ? [[1.55, -0.75], [-1.55, -0.75], [0, -1.75]] : [[-2.05, -1.45], [2.05, -1.45], [0, -1.95]];
+  let coords = cast.length <= 1 ? [[0, 0]] : (cast.length === 2 ? [[-0.90, 0.25], [0.90, -0.15]] : [[-1.15, -0.25], [0, 0.4], [1.15, -0.25]]);
+  let objCoords = cast.length <= 1 ? [[1.45, -1.15], [-1.45, -1.15], [0, -1.85]] : [[-1.75, -1.65], [1.75, -1.65], [0, -2.05]];
 
   if (staging === 'spy_balcony') { coords = cast.length >= 2 ? [[-1.55, 0.85], [0.75, -1.65]] : [[0.75, -1.65]]; objCoords = [[0.25, -1.35], [0.95, -0.95], [0.35, -0.95]]; }
   else if (staging === 'bed_danger') { coords = cast.length >= 2 ? [[-1.45, 0.4], [1.55, -0.5]] : [[-1.45, 0.4]]; objCoords = [[0.2, 0.0], [0.2, 0.0], [0.2, 0.3]]; }

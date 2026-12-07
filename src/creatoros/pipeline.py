@@ -300,11 +300,14 @@ class VideoFactoryPipeline:
                 else:
                     patterns = self.intel_store.list_patterns(limit=4)
                     guidance = [f"{p.title}: {p.guidance}" for p in patterns]
+                    has_cloud_llm = bool(
+                        self.settings.gemini_api_key or self.settings.groq_api_key or self.settings.openrouter_api_key
+                    )
                     script = generate_grounded_script(
                         dossier,
                         self.settings,
                         aspect_ratio=job.aspect_ratio,
-                        allow_template_fallback=allow_template_fallback,
+                        allow_template_fallback=allow_template_fallback and (not has_cloud_llm),
                         playbook_guidance=guidance or None,
                         visual_style=effective_style.value,
                         story_mode=effective_story_mode,

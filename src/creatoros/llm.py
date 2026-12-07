@@ -62,10 +62,8 @@ class LLMRouter:
             dict.fromkeys(
                 [
                     self.settings.gemini_model,
-                    "gemini-flash-lite-latest",
-                    "gemini-3.5-flash",
                     "gemini-3.5-flash-lite",
-                    "gemini-3.1-flash-lite",
+                    "gemini-flash-lite-latest",
                     "gemini-3.1-flash-lite-preview",
                     "gemini-3-flash-preview",
                     "gemini-flash-latest",
@@ -162,28 +160,49 @@ class LLMRouter:
         resp.raise_for_status()
         return resp.json()["message"]["content"]
 
-    def complete_json(self, system: str, prompt: str) -> tuple[dict[str, Any], str]:
-        """Try configured cloud providers then local Ollama, returning (parsed_json, provider_name)."""
-        errors: list[str] = []
-
-        if self.settings.gemini_api_key:
+    def _call_groq(self, system: str, prompt: str) -> str:
+        """Try active Groq JSON models in priority order until one succeeds."""
+        groq_models = ("openai/gpt-oss-120b", "qwen/qwen3.8-27b", "llama-3.3-70b-versatile")
+        last_exc: Exception | None = None
+        for model_id in groq_models:
             try:
-                return _extract_json_block(self._call_gemini(system, prompt)), "gemini"
-            except Exception as exc:
-                errors.append(f"gemini: {exc}")
-
-        if self.settings.groq_api_key:
-            try:
-                raw = self._call_openai_compat(
+                return self._call_openai_compat(
                     "https://api.groq.com/openai/v1/chat/completions",
                     self.settings.groq_api_key,
-                    "llama-3.3-70b-versatile",
+                    model_id,
                     system,
                     prompt,
                 )
-                return _extract_json_block(raw), "groq"
             except Exception as exc:
-                errors.append(f"groq: {exc}")
+                last_exc = exc
+                continue
+        if last_exc is not None:
+            raise last_exc
+        raise RuntimeError("No Groq models succeeded.")
+
+    def complete_json(self, system: str, prompt: str) -> tuple[dict[str, Any], str]:
+        """Try configured cloud providers then local Ollama, returning (parsed_json, provider_name)."""
+        errors: list[str] = []
+        # In live runs (real gsk_ Groq key and real AIza or unset Gemini key), prefer 120B Groq first over tiny flash-lite.
+        prefer_groq = (
+            bool(self.settings.groq_api_key)
+            and self.settings.groq_api_key.startswith("gsk_")
+            and (not self.settings.gemini_api_key or len(self.settings.gemini_api_key) >= 25)
+        )
+        order = ["groq", "gemini"] if prefer_groq else ["gemini", "groq"]
+
+        for prov in order:
+            if prov == "groq" and self.settings.groq_api_key:
+                try:
+                    raw = self._call_groq(system, prompt)
+                    return _extract_json_block(raw), "groq"
+                except Exception as exc:
+                    errors.append(f"groq: {exc}")
+            elif prov == "gemini" and self.settings.gemini_api_key:
+                try:
+                    return _extract_json_block(self._call_gemini(system, prompt)), "gemini"
+                except Exception as exc:
+                    errors.append(f"gemini: {exc}")
 
         if self.settings.openrouter_api_key:
             try:
@@ -2149,7 +2168,7 @@ def _sanitize_storyboard_payload(
             split_beats: list[dict[str, Any]] = []
             for bi, b in enumerate(raw_beats):
                 n_words = str(b.get("narration") or "").split()
-                min_split_w = 19 if bi == 0 else 15
+                min_split_w = 21 if bi == 0 else 18
                 best_i: int | None = None
                 if len(n_words) >= min_split_w and len(split_beats) + (len(raw_beats) - bi) < 12:
                     best_i = _find_clause_split_index(n_words)
@@ -2161,8 +2180,11 @@ def _sanitize_storyboard_payload(
                     c_words = str(b.get("caption") or "").split()
                     if len(c_words) >= 6:
                         c_mid = max(2, min(len(c_words) - 2, round(len(c_words) * (best_i / len(n_words)))))
-                        b1["caption"] = " ".join(c_words[:c_mid]).strip()
+                        b1["caption"] = " ".join(c_words[:c_mid]).strip().rstrip(",;—")
                         b2["caption"] = " ".join(c_words[c_mid:]).strip()
+                    b2["headline"] = ""
+                    b2["stat_value"] = ""
+                    b2["stat_label"] = ""
                     b2["scene_type"] = SceneType.TIMELINE_CARD.value if b.get("scene_type") == SceneType.HOOK_CARD.value else b.get("scene_type", SceneType.TIMELINE_CARD.value)
                     cur_cam = str(b.get("camera") or "two_shot")
                     next_cam = str(raw_beats[bi + 1].get("camera") or "") if bi + 1 < len(raw_beats) else ""
@@ -2241,11 +2263,23 @@ def enrich_locations_and_secondary_cast(payload: dict[str, Any], *, visual_style
         if len(uniq_settings) < 3 and lead_setting not in ("space_cosmos", "ocean_ship"):
             comps = [s for s in companion_map.get(lead_setting, ["city_avenue", "cafe_street", "village_square"]) if s not in uniq_settings]
             target_indices = sorted({len(final_beats) // 3, (2 * len(final_beats)) // 3})
+            indoor_only_objs = {"desk", "office_chair", "sofa", "bed", "fridge", "projector", "vault_door"}
+            outdoor_sets = {"city_avenue", "cafe_street", "village_square", "outback_plains", "snowy_rails", "ocean_ship"}
             for ti, comp_set in zip(target_indices, comps):
                 if 0 < ti < len(final_beats) - 1:
-                    final_beats[ti]["setting"] = comp_set
-                    if final_beats[ti].get("world_spec"):
-                        final_beats[ti]["world_spec"] = None
+                    bt = final_beats[ti]
+                    objs_low = {str(o).strip().lower() for o in (bt.get("story_objects") or [])}
+                    nar_s = str(bt.get("narration") or "").strip()
+                    # Do not teleport indoor furniture beats or ongoing quotes onto an outdoor street
+                    if comp_set in outdoor_sets and (
+                        (objs_low & indoor_only_objs)
+                        or nar_s.startswith(("'", '"', "‘", "“"))
+                        or str(bt.get("setting") or "") == "office_desk"
+                    ):
+                        continue
+                    bt["setting"] = comp_set
+                    if bt.get("world_spec"):
+                        bt["world_spec"] = None
 
         alt_outfits = ["#dc2626", "#0d9488", "#d97706", "#7c3aed"]
         alt_shirts = ["vest", "overalls", "hoodie", "suit"]
@@ -2283,6 +2317,7 @@ def enrich_locations_and_secondary_cast(payload: dict[str, Any], *, visual_style
 _PLACEHOLDER_PROP_LABELS = {
     "body", "torso", "head", "arm", "leg", "part", "parts",
     "object", "screen", "item", "mesh", "cube", "box", "sphere", "prop",
+    "seat", "chair", "table", "desk", "back", "base", "cushion",
 }
 
 
@@ -2325,12 +2360,23 @@ def evaluate_script_visualizability(payload: dict[str, Any]) -> dict[str, Any]:
     if not b0_has_visual:
         hook_issues.append("Beat 1 lacks a concrete visual prop, world_spec, or stat anchor at t=0.")
         score -= 20
+    if re.search(
+        r"^(?:born in|at age|at the age|dropped out at|in \d{4}\b|on (?:january|february|march|april|may|june|july|august|september|october|november|december)|आठ साल|साल की उम्र|सन् \d{4})",
+        b0_nar.lower(),
+    ):
+        hook_issues.append("Beat 1 opens chronologically — rewrite into an In Medias Res paradox hook!")
+        score -= 15
 
     passive_count = 0
+    mixed_script_glitches: list[str] = []
     cameras: set[str] = set()
     settings_used: set[str] = set()
     for idx, beat in enumerate(beats):
         bid = str(beat.get("beat_id") or f"beat_{idx + 1}")
+        nar_str = str(beat.get("narration") or "")
+        if re.search(r"[\u0900-\u097f][a-zA-Z]|[a-zA-Z][\u0900-\u097f]", nar_str):
+            mixed_script_glitches.append(bid)
+            score -= 12
         objs = [str(o).strip() for o in (beat.get("story_objects") or []) if str(o).strip()]
         raw_cprops = [cp for cp in (beat.get("custom_props") or []) if isinstance(cp, dict)]
         cprops = [
@@ -2386,6 +2432,8 @@ def evaluate_script_visualizability(payload: dict[str, Any]) -> dict[str, Any]:
     clamped = max(0, min(100, int(score)))
     if missing_beats:
         notes.append(f"Missing visual objects/worlds in: {', '.join(missing_beats)}.")
+    if mixed_script_glitches:
+        notes.append(f"Mixed Devanagari+Latin typo words in: {', '.join(mixed_script_glitches)}.")
     if placeholder_props:
         notes.append(f"Placeholder labels detected: {', '.join(placeholder_props[:5])}.")
     return {
@@ -2393,6 +2441,7 @@ def evaluate_script_visualizability(payload: dict[str, Any]) -> dict[str, Any]:
         "passed": clamped >= 70 and not missing_beats and not hook_issues,
         "hook_issues": hook_issues,
         "missing_beats": missing_beats,
+        "mixed_script_glitches": mixed_script_glitches,
         "placeholder_props": placeholder_props,
         "diversity_score": diversity_score,
         "notes": notes,
@@ -2406,31 +2455,38 @@ def audit_script_with_groq(
     *,
     language: str = "en",
 ) -> tuple[dict[str, Any], dict[str, Any], bool]:
-    """Run deterministic visualizability gate and fast Groq Story-to-Visual upgrade pass when score < 82.
+    """Run deterministic visualizability gate and fast Groq Story-to-Visual upgrade pass when score < 88.
 
     Returns (updated_payload, report, upgraded_via_groq).
     """
     report = evaluate_script_visualizability(payload)
-    if report["score"] >= 82 and not report["missing_beats"] and not report["placeholder_props"]:
+    if (
+        report["score"] >= 88
+        and not report["missing_beats"]
+        and not report["placeholder_props"]
+        and not report["hook_issues"]
+        and not report.get("mixed_script_glitches")
+    ):
         return payload, report, False
     if not getattr(settings, "groq_api_key", ""):
         return payload, report, False
 
     own_router = router is None
     active_router = router or LLMRouter(settings)
-    lang_hint = "Hinglish/Hindi (natural colloquial speech)" if str(language).lower().startswith("hi") else "English"
+    lang_hint = "Hinglish/Hindi (natural colloquial speech, clean script with ZERO mixed Hindi+English mid-word typos like तanner)" if str(language).lower().startswith("hi") else "English"
     sys_prompt = (
-        "You are a 3D Animation Visualizability Critic for vertical 9:16 animated shorts.\n"
+        "You are a Viral Shorts Story Doctor & 3D Animation Visualizability Critic for vertical 9:16 animated shorts.\n"
         f"Language: {lang_hint}.\n"
-        "You receive a draft storyboard JSON and a visualizability audit listing weak beats.\n"
-        "Fix ONLY visualizability gaps while keeping exact `beat_id` order and story logic:\n"
-        "1. Every beat listed in missing_beats MUST get concrete `story_objects` (2-4 recognizable objects matching narration) "
+        "You receive a draft storyboard JSON and a visualizability/hook audit listing weak beats.\n"
+        "Fix ALL hook, language, and visualizability gaps while preserving true story logic:\n"
+        "1. If hook_issues exist (e.g. chronological age/year opener like 'At 8...' or 'आठ साल के...'), rewrite Beat 1 (`narration` <= 12 words + `chosen_opener`) into an In Medias Res PARADOX HOOK starting at the single strangest anomaly!\n"
+        "2. Every beat listed in missing_beats MUST get concrete `story_objects` (2-4 recognizable objects matching narration) "
         "and, for special environments or machinery (earth crust layers, subterranean rock/magma, massive flood wave, giant robot, "
         "drilling rig, laboratory), include either 4-8 `custom_props` primitives (`{shape: box|sphere|cylinder|cone|torus|glow_halo, color, x, y, z, sx, sy, sz, motion, label}`, NO generic labels like 'body', 'torso', 'head', 'part', 'item') "
         "OR a `world_spec` with domain elements.\n"
-        "2. Fix passive talking beats by upgrading `action` (point, panic, dig, run, dodge, inspect, gasp, chase, lean_in) "
+        "3. Fix passive talking beats by upgrading `action` (point, panic, dig, run, dodge, inspect, gasp, chase, lean_in) "
         "and `camera` variety across beats.\n"
-        "3. Remove any placeholder labels like 'body', 'torso', 'head', 'item', 'screen'.\n"
+        "4. Fix any mixed_script_glitches (never combine Devanagari+English inside one word like 'तanner'; use clean full words) and remove placeholder labels.\n"
         "Return strict JSON matching the exact input schema."
     )
     user_prompt = (
@@ -2438,13 +2494,7 @@ def audit_script_with_groq(
         f"STORYBOARD JSON TO UPGRADE:\n{json.dumps(payload, ensure_ascii=False)}"
     )
     try:
-        raw = active_router._call_openai_compat(
-            "https://api.groq.com/openai/v1/chat/completions",
-            settings.groq_api_key,
-            "llama-3.3-70b-versatile",
-            sys_prompt,
-            user_prompt,
-        )
+        raw = active_router._call_groq(sys_prompt, user_prompt)
         upgraded = _extract_json_block(raw)
         if isinstance(upgraded, dict) and isinstance(upgraded.get("beats"), list) and upgraded["beats"]:
             notes_list = [str(n).strip() for n in (upgraded.get("fact_check_notes") or payload.get("fact_check_notes") or []) if str(n).strip()]
@@ -2669,9 +2719,10 @@ def generate_grounded_script(
             f"Create a fast-cut 3D cartoon storytelling JSON storyboard for aspect_ratio={aspect_ratio.value}.\n"
             f"{lang_block}"
             f"Length constraint: {target_words}, split across {beat_count}.\n"
-            "STORYTELLING RULES:\n"
-            "- Beat 1 MUST open with an unexpected, funny or jaw-dropping factual hook (<12 words) — zero 'Today we look at' filler.\n"
-            "- Write every middle beat like a sharp comedian telling a true story to a friend, ending beats on comedic contrast or irony.\n"
+            "STORYTELLING RULES (IN MEDIAS RES RETENTION ARCHITECTURE):\n"
+            "- Beat 1 MUST open IN MEDIAS RES at the single craziest anomaly/irony (<12 words) — STRICTLY BAN dry chronological setup ('At age 8 he dropped out', 'Born in 1747', 'Today we look at', 'आठ साल की उम्र में'). Hook with the unbelievable paradox FIRST, then rewind/explain WHY!\n"
+            "- Write clean natural language — NEVER glue English + Devanagari letters inside one word (e.g. write 'चमड़े के कारीगर', NEVER 'तanner'!).\n"
+            "- Write every middle beat with escalating 'wait, how did that even work?!' curiosity gaps, ending beats on comedic contrast or irony.\n"
             "- Final beat MUST deliver a hilarious closing twist/realization that loops cleanly back into Beat 1.\n\n"
             "VISUAL VARIETY & STORY-MATCHED SCENE RULES (CRITICAL — NEVER USE UNRELATED BACKDROPS OR PROPS!):\n"
             "- STORY-MATCHED LOCATIONS: Pick ONLY `setting` matching the real story era & events (`medieval_bridge|blacksmith_shop|royal_tent|village_square|grand_hall|courtroom|train_car|snowy_rails|apartment_room|city_avenue|cafe_street|office_desk|workshop_lab|outback_plains|ocean_ship|vault_bank|space_cosmos`). If the story stays in a historical town or single place (e.g. a 1518 village square), keep the setting consistent and vary `camera`, `staging`, `world_spec`, `story_objects`, and `shot_type` — NEVER teleport to an unrelated `cafe_street`, `candy_jar`, or modern `office_desk`!\n"

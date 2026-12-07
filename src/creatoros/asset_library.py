@@ -527,7 +527,23 @@ def resolve_and_cache_missing_assets(
                 for m_name in missing:
                     parts = objs.get(m_name)
                     if isinstance(parts, list) and parts:
-                        clean = [sanitize_prop_part(p) for p in parts[:10] if isinstance(p, dict)]
+                        clean: list[dict[str, Any]] = []
+                        for cp_raw in parts[:10]:
+                            if isinstance(cp_raw, dict):
+                                cp = sanitize_prop_part(cp_raw)
+                                lbl_l = str(cp.get("label") or "").strip().lower()
+                                if lbl_l in {"brim", "crown", "cap", "collar", "sleeve", "panel", "side", "base", "top", "seat", "chair", "desk", "leg", "back"}:
+                                    cp["label"] = ""
+                                # Keep synthesized objects out of the character's legs/chest/head overlap zone
+                                if (
+                                    str(cp.get("shape") or "") not in {"floor_crack", "water_ripples"}
+                                    and abs(float(cp.get("x", 0.0))) < 0.65
+                                    and abs(float(cp.get("z", 0.0))) < 0.65
+                                    and 0.15 <= float(cp.get("y", 0.0)) <= 2.3
+                                ):
+                                    cp["x"] = 1.38
+                                    cp["z"] = -1.25
+                                clean.append(cp)
                         if clean:
                             store.save_object(m_name, clean, source="llm")
                             resolved_cache[m_name] = clean
