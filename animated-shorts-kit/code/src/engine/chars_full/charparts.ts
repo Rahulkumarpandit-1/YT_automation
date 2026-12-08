@@ -848,3 +848,106 @@ export function sweatTex(): PartTex {
     g.beginPath(); ell(g, -0.007, 0.042, 0.005, 0.009); g.fillStyle = '#fff'; g.fill();
   });
 }
+export type HandPropKind = 'none' | 'axe' | 'shovel' | 'phone' | 'clipboard' | 'magnifier' | 'wrench' | 'rock' | 'test_tube' | 'book' | 'cash' | 'flashlight' | 'mug' | 'paper' | 'briefcase';
+export const GRAVITY_HAND_PROPS = new Set<HandPropKind>(['phone', 'clipboard', 'book', 'cash', 'mug', 'paper', 'test_tube', 'briefcase']);
+/** Story object held cleanly in a character's hand (anchor = palm grip point `(0, 0)`). */
+export function handPropTex(kind: HandPropKind): PartTex | null {
+  if (!kind || kind === 'none') return null;
+  if (kind === 'axe') {
+    return mk('hp:axe', 0.44, 0.72, 0.14, 0.56, 900, (g) => {
+      g.beginPath(); g.roundRect(-0.024, -0.46, 0.048, 0.56, 0.014); fillInk(g, '#9a5b2c', 0.01);
+      g.beginPath(); g.moveTo(-0.02, -0.45); g.lineTo(0.18, -0.5); g.quadraticCurveTo(0.24, -0.37, 0.16, -0.27); g.lineTo(-0.02, -0.34); g.closePath(); fillInk(g, '#cbd5e1', 0.01);
+      g.beginPath(); g.moveTo(0.15, -0.48); g.quadraticCurveTo(0.21, -0.37, 0.14, -0.29); g.lineWidth = 0.014; g.strokeStyle = '#f8fafc'; g.stroke();
+    });
+  }
+  if (kind === 'shovel') {
+    return mk('hp:shovel', 0.36, 0.78, 0.18, 0.42, 900, (g) => {
+      g.beginPath(); g.roundRect(-0.022, -0.32, 0.044, 0.48, 0.012); fillInk(g, '#9a5b2c', 0.01);
+      g.beginPath(); g.roundRect(-0.065, -0.36, 0.13, 0.045, 0.015); fillInk(g, '#d97706', 0.008);
+      g.beginPath(); g.moveTo(-0.095, 0.14); g.lineTo(0.095, 0.14); g.lineTo(0.08, 0.3); g.quadraticCurveTo(0, 0.35, -0.08, 0.3); g.closePath(); fillInk(g, '#94a3b8', 0.01);
+    });
+  }
+  if (kind === 'phone') {
+    return mk('hp:phone', 0.22, 0.32, 0.11, 0.22, 900, (g) => {
+      g.beginPath(); g.roundRect(-0.075, -0.17, 0.15, 0.26, 0.02); fillInk(g, '#1e293b', 0.009);
+      g.beginPath(); g.roundRect(-0.058, -0.145, 0.116, 0.2, 0.01); g.fillStyle = '#38bdf8'; g.fill();
+      g.fillStyle = '#e0f2fe'; g.fillRect(-0.042, -0.115, 0.084, 0.022); g.fillRect(-0.042, -0.072, 0.062, 0.018);
+    });
+  }
+  if (kind === 'clipboard') {
+    return mk('hp:clipboard', 0.32, 0.4, 0.16, 0.26, 900, (g) => {
+      g.beginPath(); g.roundRect(-0.11, -0.22, 0.22, 0.3, 0.015); fillInk(g, '#8a5229', 0.009);
+      g.beginPath(); g.rect(-0.085, -0.185, 0.17, 0.235); fillInk(g, '#fbf5e6', 0.006);
+      g.beginPath(); g.roundRect(-0.045, -0.235, 0.09, 0.04, 0.01); fillInk(g, '#94a3b8', 0.006);
+      g.fillStyle = '#dc2626'; g.fillRect(-0.065, -0.14, 0.13, 0.024);
+      g.fillStyle = '#475569'; for (const y of [-0.09, -0.045, 0.0]) g.fillRect(-0.065, y, 0.12, 0.016);
+    });
+  }
+  if (kind === 'magnifier') {
+    return mk('hp:magnifier', 0.32, 0.44, 0.16, 0.32, 900, (g) => {
+      g.beginPath(); g.roundRect(-0.022, -0.06, 0.044, 0.16, 0.014); fillInk(g, '#7c3f1d', 0.009);
+      g.beginPath(); g.arc(0, -0.15, 0.095, 0, 7); fillInk(g, '#f59e0b', 0.01);
+      g.beginPath(); g.arc(0, -0.15, 0.068, 0, 7); g.fillStyle = '#bae6fd'; g.fill();
+      g.beginPath(); g.arc(-0.022, -0.172, 0.02, 0, 7); g.fillStyle = '#ffffff'; g.fill();
+    });
+  }
+  if (kind === 'wrench') {
+    return mk('hp:wrench', 0.3, 0.54, 0.15, 0.38, 900, (g) => {
+      g.beginPath(); g.roundRect(-0.024, -0.26, 0.048, 0.34, 0.014); fillInk(g, '#94a3b8', 0.009);
+      g.beginPath(); g.arc(0, -0.28, 0.075, 0.55, Math.PI * 2 - 0.55); g.lineTo(0.03, -0.26); g.lineTo(-0.03, -0.26); g.closePath(); fillInk(g, '#cbd5e1', 0.009);
+    });
+  }
+  if (kind === 'rock') {
+    return mk('hp:rock', 0.28, 0.28, 0.14, 0.16, 900, (g) => {
+      g.beginPath(); g.moveTo(-0.09, 0.04); g.lineTo(-0.11, -0.06); g.lineTo(-0.02, -0.12); g.lineTo(0.09, -0.07); g.lineTo(0.1, 0.04); g.closePath(); fillInk(g, '#57534e', 0.009);
+      g.beginPath(); g.moveTo(-0.04, -0.08); g.lineTo(0.02, -0.01); g.lineTo(-0.01, 0.03); g.lineWidth = 0.014; g.strokeStyle = '#f97316'; g.stroke();
+    });
+  }
+  if (kind === 'test_tube') {
+    return mk('hp:test_tube', 0.2, 0.38, 0.1, 0.24, 900, (g) => {
+      g.beginPath(); g.roundRect(-0.032, -0.18, 0.064, 0.24, 0.026); fillInk(g, '#e0f2fe', 0.008);
+      g.beginPath(); g.roundRect(-0.024, -0.07, 0.048, 0.12, 0.02); g.fillStyle = '#22c55e'; g.fill();
+      g.beginPath(); g.rect(-0.038, -0.195, 0.076, 0.025); fillInk(g, '#f59e0b', 0.007);
+    });
+  }
+  if (kind === 'book') {
+    return mk('hp:book', 0.34, 0.38, 0.17, 0.24, 900, (g) => {
+      g.beginPath(); g.roundRect(-0.12, -0.2, 0.24, 0.28, 0.014); fillInk(g, '#b91c1c', 0.01);
+      g.fillStyle = '#fbf4df'; g.fillRect(-0.09, -0.17, 0.18, 0.22);
+      g.fillStyle = '#f59e0b'; g.fillRect(-0.055, -0.11, 0.11, 0.04);
+    });
+  }
+  if (kind === 'cash') {
+    return mk('hp:cash', 0.3, 0.24, 0.15, 0.14, 900, (g) => {
+      g.beginPath(); g.roundRect(-0.11, -0.08, 0.22, 0.13, 0.01); fillInk(g, '#16a34a', 0.009);
+      g.fillStyle = '#fef08a'; g.fillRect(-0.025, -0.08, 0.05, 0.13);
+      g.fillStyle = '#052e16'; g.font = '900 0.08px sans-serif';
+    });
+  }
+  if (kind === 'flashlight') {
+    return mk('hp:flashlight', 0.36, 0.22, 0.1, 0.11, 900, (g) => {
+      g.beginPath(); g.roundRect(-0.06, -0.035, 0.18, 0.07, 0.015); fillInk(g, '#334155', 0.009);
+      g.beginPath(); g.moveTo(0.11, -0.04); g.lineTo(0.18, -0.065); g.lineTo(0.18, 0.065); g.lineTo(0.11, 0.04); g.closePath(); fillInk(g, '#facc15', 0.008);
+    });
+  }
+  if (kind === 'mug') {
+    return mk('hp:mug', 0.24, 0.24, 0.12, 0.14, 900, (g) => {
+      g.beginPath(); g.arc(0.065, -0.02, 0.04, -1.3, 1.3); g.lineWidth = 0.018; g.strokeStyle = INK; g.stroke();
+      g.beginPath(); g.roundRect(-0.065, -0.09, 0.13, 0.14, 0.015); fillInk(g, '#f8fafc', 0.009);
+      g.beginPath(); ell(g, 0, -0.085, 0.052, 0.018); g.fillStyle = '#78350f'; g.fill();
+    });
+  }
+  if (kind === 'briefcase') {
+    return mk('hp:briefcase', 0.42, 0.36, 0.21, 0.04, 900, (g) => {
+      g.beginPath(); g.arc(0, 0.06, 0.055, Math.PI, 0); g.lineWidth = 0.022; g.strokeStyle = INK; g.stroke();
+      g.beginPath(); g.roundRect(-0.16, 0.06, 0.32, 0.22, 0.018); fillInk(g, '#7c3f1d', 0.01);
+      g.fillStyle = '#facc15'; g.fillRect(-0.09, 0.1, 0.035, 0.03); g.fillRect(0.055, 0.1, 0.035, 0.03);
+    });
+  }
+  // paper / notice fallback
+  return mk('hp:paper', 0.3, 0.34, 0.15, 0.22, 900, (g) => {
+    g.beginPath(); g.rect(-0.1, -0.18, 0.2, 0.25); fillInk(g, '#fbf5e6', 0.008);
+    g.fillStyle = '#dc2626'; g.fillRect(-0.075, -0.145, 0.15, 0.035);
+    g.fillStyle = '#64748b'; for (const y of [-0.08, -0.035, 0.01]) g.fillRect(-0.075, y, 0.14, 0.018);
+  });
+}

@@ -1118,7 +1118,8 @@ def test_preferred_publish_time_utc_and_queue_reschedule(tmp_path: Path, monkeyp
     jstore.create_job("q-time-1", "Tiny Humans", job_dir, AspectRatio.SHORTS)
     jstore.update_status("q-time-1", JobStatus.QA_PASSED, output_video_path=str(job_dir / "final_video.mp4"))
 
-    custom_iso = "2026-12-08T16:45:00Z"
+    future_dt = (datetime.now(timezone.utc) + timedelta(days=2)).replace(hour=16, minute=45, second=0, microsecond=0)
+    custom_iso = future_dt.strftime("%Y-%m-%dT16:45:00Z")
     q_res = client.post(
         "/api/jobs/q-time-1/queue-schedule",
         json={"privacy_status": "scheduled", "desired_publish_at": custom_iso},
@@ -1126,7 +1127,7 @@ def test_preferred_publish_time_utc_and_queue_reschedule(tmp_path: Path, monkeyp
     assert q_res.status_code == 200
     q_items = q_res.json()["queue"]
     assert any(
-        item["job_id"] == "q-time-1" and item["projected_publish_at"].startswith("2026-12-08T16:45")
+        item["job_id"] == "q-time-1" and item["projected_publish_at"].startswith(future_dt.strftime("%Y-%m-%dT16:45"))
         for item in q_items
     )
 

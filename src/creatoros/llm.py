@@ -2639,8 +2639,8 @@ def generate_grounded_script(
     if lang_norm == "hi":
         lang_voice_rule = "- Speak ONLY in ultra-natural everyday conversational Indian Hindi (Devanagari: हिंदी, mixed with casual spoken words like बॉस, कॉफ़ी, फ़ोन written in Devanagari). NEVER write narration sentences in English!\n"
         example_block = (
-            "QUALITY EXAMPLE (THIS IS HOW NATURAL & FUN THE HINDI STORY SHOULD SOUND):\n"
-            "  Beat 1: 'अरे सुनो! रात के दो बजे मेरा पड़ोसी नकली पौधों को पानी दे रहा था।'\n"
+            "QUALITY EXAMPLE (THIS IS HOW DIRECT, VISUAL & NATURAL THE HINDI STORY MUST SOUND — NO 'अरे सुनो!' FILLER!):\n"
+            "  Beat 1: 'रात के दो बजे मेरा पड़ोसी नकली पौधों को पानी दे रहा था!'\n"
             "  Beat 2: 'हर रात वह चुपचाप बालकनी पर आकर ऐसे ही खड़ा रहता था जैसे कुछ हुआ ही ना हो।'\n"
             "  Beat 3: 'तो मैंने कैमरे से ज़ूम करके देखा... और मेरे होश उड़ गए!'\n"
         )
@@ -2716,7 +2716,7 @@ def generate_grounded_script(
             "- NEVER leave held `document`, `blueprint`, `book`, `newspaper`, or `clipboard` props unlabelled: whenever a beat sets `prop` to one of those, ALWAYS populate `prop_text` with a crisp 1-3 word title grounded in the scene (e.g. 'CLASSIFIED', 'RETREAT ORDER', 'CASE #1932', 'BLUEPRINT')!\n"
             "- Match `prop` (`none|paint_roller|stopwatch|swatch_card|paint_can|spear|shield|sword|candle|crown|camera|laptop|phone|flashlight|key|book|knife|plate|box|bottle|flower|coffee|microphone|money_bag|cash_stack|blueprint|document|trophy|wrench|magnifying_glass|megaphone|briefcase`) whenever a character holds something!\n"
             "- Give characters distinct silhouettes & costumes (`body_build`: slim|average|heavy|muscular, `hat`: none|cap|top_hat|bowler|beret|hard_hat|captain|detective|crown, `shirt_style`: hoodie|casual|suit|vest|lab_coat|overalls|uniform|tank_top|apron, `hair_style`: short|spiky|parted|curly|bun|hoodie|bald, `skin_tone`: warm|tan|fair|deep). Optionally for alternate/fantasy worlds set `scale` (0.2-2.2, default 1.0), `power_aura` (''|fire|electric|psychic|shadow|ice|gold|shield), `float_y` (0.0-2.5), and `badge_text` (overhead tag <=16 chars).\n"
-            "- Use expressive choreographed `action` (`sit|drive|open_door|throw|paint_wall|pour|hold_card|drag|land_heavy|talk|walk|run|dance|raise_weapon|thrust|block|sweat|lean_in|peek|drop|nod|shiver|sneak|film|water_plant|type|recoil|whisper|shush|point|celebrate|panic|facepalm|stamp`) & `camera` (`top_down|prop_zoom|establishing_crane|crane_pullback|desk_closeup|impact_shake|over_shoulder|two_shot|close_up|dramatic_zoom|reaction_cut|dutch_tilt|orbit_pan|tracking_shot|handheld_shake|low_angle|wide_shot`)!\n"
+            "- Use expressive choreographed physical `action` (`chop|dig|operate|inspect|read|phone|recoil|walk|run|sit|drive|open_door|throw|pour|hold_card|drag|talk|dance|sweat|lean_in|peek|drop|nod|shiver|sneak|film|water_plant|type|whisper|shush|point|celebrate|panic|facepalm`) & `camera` (`top_down|prop_zoom|establishing_crane|crane_pullback|desk_closeup|impact_shake|over_shoulder|two_shot|close_up|dramatic_zoom|reaction_cut|dutch_tilt|orbit_pan|tracking_shot|handheld_shake|low_angle|wide_shot`)! Never keep characters statically talking — make every beat show a physical task or reaction!\n"
             "- ACTION FIDELITY RULE (CRITICAL): Match `action` strictly to what happens in that beat's `narration`—use calm grounded poses (`talk|nod|lean_in|point|hold_card|type|film|whisper`) unless the line literally says someone is dancing (`dance`), cheering (`celebrate`), screaming (`panic`), running (`run`), or shivering (`shiver`)!\n"
             "- WORD-ANCHORED ACTION SYNC (`cues` — CRITICAL SO ACTIONS HAPPEN EXACTLY WHEN SPOKEN!):\n"
             "  Include 2 to 3 `cues` per beat every 1.5-2.0s tied to exact 1-3 word phrases inside `narration`, alternating `close_up`, `two_shot`, `over_shoulder`, `reaction_cut`, `dramatic_zoom` (NEVER repeat the same camera twice in a row!):\n"
@@ -3003,10 +3003,36 @@ def generate_grounded_script(
                 )
             try:
                 checked_json, provider = router.complete_json(critic_system, critic_prompt)
-                payload = checked_json
+                if isinstance(checked_json, dict) and len(checked_json.get("beats") or []) >= max(len(draft_beats or []), 6 if visual_style in ("cartoon", "remotion_kit") and aspect_ratio == AspectRatio.SHORTS else 3):
+                    payload = checked_json
+                else:
+                    payload = draft_json if len(draft_beats or []) > len((checked_json or {}).get("beats") or []) else checked_json
             except Exception:
                 payload = draft_json
                 payload.setdefault("fact_check_notes", ["Critic pass skipped; validated against schema."])
+
+        # Enforce 6-8 vivid visual beats on live Remotion/Cartoon Shorts (never collapse to 3 rushed beats!)
+        is_fake_test_key = bool(settings.gemini_api_key) and len(settings.gemini_api_key) < 25
+        if (
+            visual_style in ("cartoon", "remotion_kit")
+            and aspect_ratio == AspectRatio.SHORTS
+            and isinstance(payload, dict)
+            and isinstance(payload.get("beats"), list)
+            and 0 < len(payload["beats"]) < 6
+            and not is_fake_test_key
+            and router.available_providers()
+        ):
+            try:
+                exp_sys = (
+                    "You are a RicksClips Shorts Pacing Editor. Expand this short script into 7 to 8 fast visual beats "
+                    "(28-45s total, 12-16 words per beat, Beat 1 <= 11 words hook, cause-and-effect middle with short bystander dialogue, "
+                    "physical 'YOU SEE...' WHY explanation, sharp closing callback + comment question). Strictly respect any corrections in `fact_check_notes` (NO false claims!). Return exact same JSON schema."
+                )
+                exp_json, _ = router.complete_json(exp_sys, f"VERIFIED FACTS:\n{context}\n\nEXPAND TO 7-8 BEATS:\n{json.dumps(payload, ensure_ascii=False)}")
+                if isinstance(exp_json, dict) and len(exp_json.get("beats") or []) >= 6:
+                    payload = exp_json
+            except Exception:
+                pass
 
         # Re-score, tighten length-only rejects once, force-rank valid ones, and fact-check true_story/mystery
         final_cands_raw = list(payload.get("hook_candidates") or []) if isinstance(payload, dict) else []

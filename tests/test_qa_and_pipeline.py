@@ -1110,6 +1110,108 @@ def test_story_formula_topics_exclude_surreal_fridge_slop() -> None:
             assert "talking toaster" not in joined
 
 
+def test_forest_zone_actor_waypoints_and_hand_prop_codegen(tmp_path: Path) -> None:
+    from creatoros.models import AlignedBeat, CharacterSpec, SceneType, StoryboardBeat, VideoScript
+    from creatoros.remotion_renderer import RemotionKitRenderer, _resolve_zone
+    from creatoros.scene_architect import build_deterministic_actor_plans
+
+    sb1 = StoryboardBeat(
+        beat_id="beat_1",
+        narration="He picked up his axe and cut down the tallest forest tree!",
+        caption="Usne kulhadi uthayi aur forest ka sabse bada pedh kaat diya!",
+        scene_type=SceneType.HOOK_CARD,
+        setting="forest_woods",
+        action="chop",
+        mood="angry",
+        story_objects=["tall_tree", "axe", "sawdust"],
+        cast=[CharacterSpec(name="Lumberjack", hat="cap", shirt_style="overalls")],
+    )
+    sb2 = StoryboardBeat(
+        beat_id="beat_2",
+        narration="Then he grabbed a shovel and planted a green sapling right there!",
+        caption="Phir usne shovel se ek naya sapling laga diya!",
+        scene_type=SceneType.TIMELINE_CARD,
+        setting="forest_woods",
+        action="dig",
+        mood="happy",
+        story_objects=["sapling", "shovel"],
+        cast=[CharacterSpec(name="Lumberjack", hat="cap", shirt_style="overalls")],
+    )
+    sb3 = StoryboardBeat(
+        beat_id="beat_3",
+        narration="Three years later the tiny green sapling saved the entire village!",
+        caption="Teen saal baad wohi sapling poore village ka hero bana!",
+        scene_type=SceneType.OUTRO_LOOP,
+        setting="forest_woods",
+        action="celebrate",
+        mood="happy",
+        story_objects=["sapling", "forest"],
+        cast=[CharacterSpec(name="Lumberjack", hat="cap", shirt_style="overalls")],
+    )
+    script = VideoScript(
+        topic="He cut one tree and planted two saplings",
+        title_candidates=["Cut Tree Planted Sapling"],
+        description="desc",
+        hook_summary="Cut tree then plant",
+        beats=[sb1, sb2, sb3],
+    )
+    z1 = _resolve_zone(sb1, script.topic)
+    assert z1["zone"] == "outdoor" and z1["outdoorKind"] == "forest"
+
+    zones = {"beat_1": z1, "beat_2": _resolve_zone(sb2, script.topic), "beat_3": _resolve_zone(sb3, script.topic)}
+    plans = build_deterministic_actor_plans(script, zones)
+    assert plans["beat_1"][0]["hand_prop"] == "axe"
+    assert plans["beat_1"][0]["seq"][0][1] == "walk"
+    assert plans["beat_1"][0]["seq"][1][1] == "chop"
+    assert plans["beat_2"][0]["hand_prop"] == "shovel"
+    assert plans["beat_2"][0]["seq"][1][1] == "dig"
+
+    cfg = Settings(workspace_dir=tmp_path, db_path=tmp_path / "c.db", cache_dir=tmp_path / ".c", GEMINI_API_KEY="", GROQ_API_KEY="")
+    renderer = RemotionKitRenderer(kit_dir=Path("animated-shorts-kit/code"), settings=cfg)
+    vid_dir = renderer.prepare_project(
+        script,
+        [
+            AlignedBeat(beat_id="beat_1", start_sec=0.0, end_sec=2.5, duration_sec=2.5, audio_path="a.wav"),
+            AlignedBeat(beat_id="beat_2", start_sec=2.5, end_sec=5.0, duration_sec=2.5, audio_path="b.wav"),
+            AlignedBeat(beat_id="beat_3", start_sec=5.0, end_sec=7.5, duration_sec=2.5, audio_path="c.wav"),
+        ],
+        language="hinglish",
+        job_name="auto_job_test",
+    )
+    try:
+        stage_ts = (vid_dir / "stage.ts").read_text(encoding="utf-8")
+        set_tsx = (vid_dir / "set.tsx").read_text(encoding="utf-8")
+        story_set_tsx = (vid_dir / "StorySet.tsx").read_text(encoding="utf-8")
+        assert "pathAt" in stage_ts and 'handProp: "axe"' in stage_ts and 'handProp: "shovel"' in stage_ts
+        assert "lf={s.lf}" in set_tsx
+        assert "AnimTreeProp" in story_set_tsx and "BurstParticles" in story_set_tsx
+    finally:
+        import shutil
+        shutil.rmtree(vid_dir, ignore_errors=True)
+        shutil.rmtree(Path("animated-shorts-kit/code/public/auto_job_test"), ignore_errors=True)
+
+
+def test_shorts_fast_tts_cadence() -> None:
+    from creatoros.models import SceneType, StoryboardBeat, VideoScript
+    from creatoros.tts import resolve_story_voice
+
+    script = VideoScript(
+        topic="Why airplanes have tiny window holes",
+        title_candidates=["Window Hole Secret"],
+        description="desc",
+        hook_summary="hook",
+        beats=[
+            StoryboardBeat(beat_id="b1", narration="Every airplane window has a tiny hole!", scene_type=SceneType.HOOK_CARD),
+            StoryboardBeat(beat_id="b2", narration="Cabin pressure climbs fast at 35,000 feet!", scene_type=SceneType.STAT_CALLOUT),
+            StoryboardBeat(beat_id="b3", narration="That pinhole balances pressure so glass never shatters!", scene_type=SceneType.OUTRO_LOOP),
+        ],
+    )
+    prof = resolve_story_voice(script, story_mode="true_story", language="hi")
+    rate_val = int(str(prof["edge_rate"]).replace("%", "").replace("+", ""))
+    assert rate_val >= 14
+
+
+
 
 
 

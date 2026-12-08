@@ -103,37 +103,37 @@ def resolve_story_voice(
         "suspense": {
             "gemini_voice": "Charon",
             "edge_voice": "hi-IN-MadhurNeural" if lang in ("hi", "hinglish") else "en-US-SteffanNeural",
-            "edge_rate": "+4%",
+            "edge_rate": "+14%",
             "edge_pitch": "-8Hz" if lang in ("hi", "hinglish") else "-2Hz",
             "bass_db": 6.5,
             "kokoro_voice": "bm_fable",
-            "kokoro_speed": 1.05,
+            "kokoro_speed": 1.12,
             "cue": (
                 "Voice direction (MYSTERY / CINEMA): Perform with deep cinematic bass, gripping dramatic tension, sharp curiosity on clues, "
-                "lower hushed stakes during confrontation, and strong authority."
+                "lower hushed stakes during confrontation, and crisp brisk Shorts pacing."
             ),
         },
         "documentary": {
             "gemini_voice": "Orus",
             "edge_voice": "hi-IN-MadhurNeural" if lang in ("hi", "hinglish") else "en-US-AndrewMultilingualNeural",
-            "edge_rate": "+5%",
+            "edge_rate": "+16%",
             "edge_pitch": "-6Hz" if lang in ("hi", "hinglish") else "+0Hz",
             "bass_db": 6.5,
             "kokoro_voice": "bm_fable",
-            "kokoro_speed": 1.05,
+            "kokoro_speed": 1.14,
             "cue": (
-                "Voice direction (WILD TRUE STORY): Perform like a deep, charismatic storytelling host—rich warm low-end, clear, dynamic, "
-                "incredulous on absurd true facts, never flat or thin."
+                "Voice direction (WILD TRUE STORY): Perform like a deep, charismatic storytelling host—rich warm low-end, crisp fast Shorts cadence, "
+                "incredulous on absurd true facts, never flat or slow."
             ),
         },
         "lively_story": {
             "gemini_voice": "Puck",
             "edge_voice": "hi-IN-MadhurNeural" if lang in ("hi", "hinglish") else "en-US-RogerNeural",
-            "edge_rate": "+8%" if lang in ("hi", "hinglish") else "+6%",
+            "edge_rate": "+17%" if lang in ("hi", "hinglish") else "+14%",
             "edge_pitch": "-4Hz" if lang in ("hi", "hinglish") else "+2Hz",
             "bass_db": 5.5,
             "kokoro_voice": "am_puck",
-            "kokoro_speed": 1.09,
+            "kokoro_speed": 1.15,
             "cue": (
                 "Voice direction (LIVELY VIRAL STORYTELLER): Perform with warm rich bass and animated human charisma like a top Indian YouTube Shorts narrator—"
                 "urgent punchy hook on sentence 1, playful shifts in cadence, natural whispers on secrets, genuine shock on twists, NEVER robotic or thin."
@@ -325,24 +325,24 @@ def _beat_edge_prosody(
     act = (getattr(beat, "action", "talk") or "talk").lower()
     spk_mode = (getattr(beat, "speak_mode", "narrator") or "narrator").lower()
     txt = beat.narration or ""
-    pause_after = 0.10
+    pause_after = 0.06
 
     if idx == 0 or mood == "excited":
-        r += 4
-        p += 2 if base_p <= -8 else 3
-        pause_after = 0.11
-    if mood in ("shocked", "panic", "wide_eyed") or act in ("panic", "recoil", "land_heavy") or "!" in txt:
         r += 5
+        p += 2 if base_p <= -8 else 3
+        pause_after = 0.06
+    if mood in ("shocked", "panic", "wide_eyed") or act in ("panic", "recoil", "land_heavy") or "!" in txt:
+        r += 6
         p += 3 if base_p <= -8 else 4
-        pause_after = 0.12
+        pause_after = 0.07
     elif mood in ("worried", "scheming") or act in ("whisper", "sneak", "shiver"):
-        r -= 11
+        r -= 3
         p -= 6
-        pause_after = 0.16
+        pause_after = 0.09
     elif mood in ("smug", "embarrassed", "deadpan") or act in ("facepalm", "shush"):
-        r -= 2
+        r += 0
         p -= 2
-        pause_after = 0.14
+        pause_after = 0.08
 
     if spk_mode == "dialogue":
         p += 3 if (getattr(beat, "active_speaker", 0) % 2 == 1) else -3
@@ -350,7 +350,7 @@ def _beat_edge_prosody(
         pause_after = max(pause_after, 0.15)
     if idx == max(0, total - 2):
         # Dramatic beat pause right before final payoff line
-        pause_after = 0.18
+        pause_after = max(pause_after, 0.18)
 
     r = max(-22, min(28, r))
     p = max(-20, min(16 if base_p > -8 else 2, p))

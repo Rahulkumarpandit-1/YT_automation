@@ -427,8 +427,11 @@ def evaluate_rendered_keyframes(
                 raw_b64 = base64.b64encode(kf_path.read_bytes()).decode("ascii")
                 parts.append({"inlineData": {"mimeType": "image/jpeg", "data": raw_b64}})
                 early_path = kf_path.with_name(f"{bid}_kf_early.jpg")
-                if len(keyframes) <= 6 and early_path.exists():
+                if early_path.exists():
                     parts.append({"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(early_path.read_bytes()).decode("ascii")}})
+                end_path = kf_path.with_name(f"{bid}_kf_end.jpg")
+                if end_path.exists():
+                    parts.append({"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(end_path.read_bytes()).decode("ascii")}})
                 beat_summary.append({
                     "beat_id": bid,
                     "narration": b_obj.narration[:120],
@@ -440,12 +443,12 @@ def evaluate_rendered_keyframes(
                 })
             parts.append({
                 "text": (
-                    "You are a STRICT 3D Animation Visual Judge comparing rendered Remotion/Three.js video frames against each beat's narration:\n"
+                    "You are a STRICT 3D Animation Visual Judge comparing rendered Remotion/Three.js progression frames (early/mid/end) against each beat's narration:\n"
                     f"{json.dumps(beat_summary, ensure_ascii=False)}\n"
                     "Reject & flag (< 72) ANY beat where:\n"
-                    "(1) Background/Environment mismatch: e.g. a library scene shows a white kitchen fridge or bedroom sofa, or an underground/earth-crust beat shows an empty office.\n"
-                    "(2) Spoken object missing or illegible: spoken objects/books/gauges/phones/pipes aren't clearly depicted as recognizable 3D props/signs/boards, or primitive blocks overlap behind heads.\n"
-                    "(3) Stiff acting or obstructed view: characters block hero boards/books, wear mismatched period costumes, or stand motionless instead of matching the spoken emotion/action.\n"
+                    "(1) Background/Environment mismatch: e.g. a library beat shows a kitchen fridge, or a forest/tree beat shows downtown sidewalk.\n"
+                    "(2) Spoken object/action missing: characters merely stand motionless waving limbs when narration describes cutting, digging, operating a lever/drill, reading, or inspecting—props/tools should be held or visibly changing state across early->mid->end frames.\n"
+                    "(3) Clipped text, primitive blocks behind heads, or blocked faces/boards.\n"
                     "Never recommend wide_shot for the first beat.\n"
                     "If a spoken object/environment is missing or generic, you may also synthesize `recommended_custom_props` (flat list of 2-8 primitive objects `{shape: box|sphere|cylinder|cone|torus|glow_halo, color, x, y, z, sx, sy, sz, motion, label}`, NO placeholder labels like body/torso/head/part/item).\n"
                     'Return ONLY valid JSON: {"visual_score": 0-100, "critique": "1-2 concise sentences", '

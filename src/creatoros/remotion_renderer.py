@@ -65,17 +65,31 @@ def _map_act(action: str) -> str:
     a = (action or "").strip().lower()
     if a in ("walk", "run", "sneak", "chase", "drive"):
         return "walk"
+    if a in ("chop", "cut", "axe", "hack"):
+        return "chop"
+    if a in ("dig", "plant", "shovel", "bury"):
+        return "dig"
+    if a in ("operate", "switch", "lever", "machine"):
+        return "operate"
+    if a in ("inspect", "examine", "search", "zoom"):
+        return "inspect"
+    if a in ("read",):
+        return "read"
+    if a in ("phone", "call", "text", "film", "type"):
+        return "phone" if a in ("phone", "call", "text") else "inspect"
     if a in ("celebrate", "dance", "cheer"):
         return "cheer"
     if a in ("wave",):
         return "wave"
     if a in ("point", "show"):
         return "point"
-    if a in ("think", "inspect", "film", "type", "read"):
+    if a in ("think",):
         return "think"
     if a in ("shrug", "facepalm", "confused", "doubt"):
         return "shrug"
-    if a in ("recoil", "panic", "shock", "jump", "bounce"):
+    if a in ("recoil",):
+        return "recoil"
+    if a in ("panic", "shock", "jump", "bounce"):
         return "bounce"
     if a in ("sweat", "tired", "shiver"):
         return "tired"
@@ -95,7 +109,7 @@ def _map_act(action: str) -> str:
         return "lookSide"
     if a in ("pull", "drag", "push"):
         return "pull" if a in ("pull", "drag") else "push"
-    return "talk"
+    return "present"
 
 
 def _match_cue_frame(ab: AlignedBeat, sb: StoryboardBeat | None, trigger_phrase: str, fallback_frac: float = 0.45) -> int:
@@ -112,15 +126,22 @@ def _match_cue_frame(ab: AlignedBeat, sb: StoryboardBeat | None, trigger_phrase:
 def _default_react_pair(open_act: str, open_expr: str) -> tuple[str, str]:
     """Guarantee every beat has a natural 2-stage animated action progression (never a frozen statue!)."""
     nxt = {
-        "think": ("eureka", "surprised"),
         "walk": ("present", "proud"),
+        "chop": ("recoil", "grin"),
+        "dig": ("proud", "happy"),
+        "operate": ("recoil", "shock"),
+        "inspect": ("eureka", "surprised"),
+        "read": ("recoil", "shock"),
+        "phone": ("point", "shock"),
+        "recoil": ("shrug", "worried"),
+        "think": ("eureka", "surprised"),
         "talk": ("point", "proud" if open_expr in ("smug", "happy") else open_expr),
-        "present": ("talk", open_expr),
+        "present": ("point", open_expr),
         "bounce": ("tired", "worried"),
         "shrug": ("point", "shock"),
         "tired": ("shrug", "worried"),
-        "point": ("talk", open_expr),
-        "lookSide": ("bounce", "shock"),
+        "point": ("present", open_expr),
+        "lookSide": ("recoil", "shock"),
         "pull": ("slump", "tired"),
         "push": ("flex", "proud"),
         "cross": ("shrug", "angry"),
@@ -155,6 +176,10 @@ def _resolve_zone(sb: StoryboardBeat | None, topic: str) -> dict[str, Any]:
         return {"zone": "outdoor", "roomKind": "none", "outdoorKind": "earth_crust", "origin": _OUTDOOR_ORIG}
     if setting == "desert_pipeline" or any(k in beat_txt for k in ("pipeline", "crude oil", "omega loop", "desert pipe")):
         return {"zone": "outdoor", "roomKind": "none", "outdoorKind": "desert", "origin": _OUTDOOR_ORIG}
+    if setting in ("forest_woods", "forest", "woods", "garden", "park") or any(
+        k in beat_txt for k in ("tree", "pedh", "ped", "sapling", "forest", "jungle", "woodcut", "lumberjack")
+    ):
+        return {"zone": "outdoor", "roomKind": "none", "outdoorKind": "forest", "origin": _OUTDOOR_ORIG}
     if setting == "airfield_sky" or any(k in beat_txt for k in ("biplane", "triplane", "cockpit", "hangar", "runway")):
         return {"zone": "outdoor", "roomKind": "none", "outdoorKind": "airfield", "origin": _OUTDOOR_ORIG}
     if setting in ("ocean_ship",):
@@ -389,12 +414,45 @@ class RemotionKitRenderer:
             encoding="utf-8",
         )
 
-        from creatoros.scene_architect import build_custom_looks_for_script, generate_story_set_tsx
+        from creatoros.scene_architect import (
+            build_custom_looks_for_script,
+            build_deterministic_actor_plans,
+            generate_story_plan_and_tsx,
+            sanitize_actor_plans,
+        )
 
         custom_looks, char_name_map = build_custom_looks_for_script(script)
 
-        # 2. Build dynamic SHOT_META, Stage choreography, Props, Takes, Look
-        zones_by_beat: dict[str, dict[str, Any]] = {}
+        # 2. Pre-resolve zones and co-design StorySet.tsx + active actor waypoint/handProp plans
+        zones_by_beat: dict[str, dict[str, Any]] = {
+            ab.beat_id: _resolve_zone(beat_map.get(ab.beat_id), script.topic)
+            for ab in aligned_beats
+        }
+        story_set_path = vid_dir / "StorySet.tsx"
+        plans_path = vid_dir / "actor_plans.json"
+        fb_plans = build_deterministic_actor_plans(script, zones_by_beat)
+
+        if story_set_tsx_override is not None:
+            tsx_code = story_set_tsx_override
+            if plans_path.exists():
+                try:
+                    actor_plans = sanitize_actor_plans(json.loads(plans_path.read_text(encoding="utf-8")), script, fb_plans)
+                except Exception:
+                    actor_plans = fb_plans
+            else:
+                actor_plans = fb_plans
+        elif reuse_story_set and story_set_path.exists() and plans_path.exists():
+            tsx_code = story_set_path.read_text(encoding="utf-8")
+            try:
+                actor_plans = sanitize_actor_plans(json.loads(plans_path.read_text(encoding="utf-8")), script, fb_plans)
+            except Exception:
+                actor_plans = fb_plans
+        else:
+            tsx_code, actor_plans = generate_story_plan_and_tsx(script, zones_by_beat, settings=self.settings)
+
+        plans_path.write_text(json.dumps(actor_plans, ensure_ascii=False, indent=2), encoding="utf-8")
+        story_set_path.write_text(tsx_code, encoding="utf-8")
+
         shot_meta_map: dict[str, dict[str, Any]] = {}
         stage_cases: list[str] = []
         extra_cases: list[str] = []
@@ -412,15 +470,14 @@ class RemotionKitRenderer:
 
         for idx, ab in enumerate(aligned_beats):
             sb = beat_map.get(ab.beat_id)
-            zone_info = _resolve_zone(sb, script.topic)
-            zones_by_beat[ab.beat_id] = zone_info
+            zone_info = zones_by_beat[ab.beat_id]
             ox, oy, oz = zone_info["origin"]
             if zone_info["zone"] == "room":
                 interior_shots.append(ab.beat_id)
                 first_room_origin = zone_info["origin"]
 
-            # Place hero focal bounding box cleanly above center backdrop (`y = 2.05, z = oz - 1.45`) so StorySet props frame cleanly!
-            hero_box: tuple[str, list[float], float] = (f"hero_{ab.beat_id}", [round(ox, 3), round(oy + 2.05, 3), round(oz - 1.45, 3)], 0.52)
+            # Place hero focal bounding box cleanly framing both backdrop signs and interactive side props!
+            hero_box: tuple[str, list[float], float] = (f"hero_{ab.beat_id}", [round(ox, 3), round(oy + 1.55, 3), round(oz - 0.85, 3)], 0.72)
             props_dict[hero_box[0]] = [hero_box[1], hero_box[2]]
 
             shot_meta_map[ab.beat_id] = {
@@ -498,27 +555,52 @@ class RemotionKitRenderer:
             )
             is_pt_up = ("point" in act) or ("lookup" in nar_low) or any(w in nar_low for w in ("sky", "plane", "drill", "depth"))
 
-            # Walking velocity when action is walk/run/chase
-            walk_dx = "0"
-            if act == "walk":
-                walk_dx = f"((s.t - 0.5) * {1.25 if (sb and 'run' in (sb.action or '').lower()) else 0.78:.2f})"
+            beat_actor_plans = actor_plans.get(ab.beat_id) or []
+            p0_plan = next((ap for ap in beat_actor_plans if ap.get("actor_idx") == 0), None)
+            p1_plan = next((ap for ap in beat_actor_plans if ap.get("actor_idx") == 1), None)
 
-            base_x0 = ox - 0.58 if partner_who else ox
-            base_x1 = ox + 0.58
-            p_z0 = oz + 0.25
-            p_z1 = oz - 0.05
+            if p0_plan:
+                seq_lead = list(p0_plan.get("seq") or seq_lead)
+                path0 = p0_plan.get("path") or [[0, -0.58 if partner_who else 0.0, 0.25]]
+                hp0 = str(p0_plan.get("hand_prop") or "none")
+                gaze0_mode = str(p0_plan.get("gaze") or "cam")
+            else:
+                path0 = [[0, -0.9 if act == "walk" else (-0.58 if partner_who else 0.0), 0.25], [18, -0.35 if partner_who else 0.0, 0.22]]
+                hp0 = "none"
+                gaze0_mode = "cam"
+
+            if partner_who and p1_plan:
+                seq_partner = list(p1_plan.get("seq") or seq_partner)
+                path1 = p1_plan.get("path") or [[0, 0.58, -0.05]]
+                hp1 = str(p1_plan.get("hand_prop") or "none")
+                gaze1_mode = str(p1_plan.get("gaze") or "partner")
+            else:
+                path1 = [[0, 0.72, -0.05], [20, 0.55, -0.05]]
+                hp1 = "none"
+                gaze1_mode = "partner"
+
+            last_x1 = path1[-1][1] if path1 else 0.58
+            last_z1 = path1[-1][2] if path1 else -0.05
+            last_x0 = path0[-1][1] if path0 else (-0.58 if partner_who else 0.0)
+            last_z0 = path0[-1][2] if path0 else 0.25
 
             if partner_who:
-                gaze0 = f"[{round(base_x1, 2)}, 1.1, {round(p_z1, 2)}]" if spk_idx == 1 else f"[{round(ox, 2)}, 1.85, {round(oz - 1.35, 2)}]"
-                gaze1 = f"[{round(base_x0, 2)}, 1.1, {round(p_z0, 2)}]" if spk_idx == 0 else "'cam'"
+                gaze0 = f"[{round(ox + last_x1, 2)}, 1.1, {round(oz + last_z1, 2)}]" if gaze0_mode == "partner" else (
+                    f"[{round(ox + 0.25, 2)}, 0.85, {round(oz - 0.35, 2)}]" if gaze0_mode == "prop" else "'cam'"
+                )
+                gaze1 = f"[{round(ox + last_x0, 2)}, 1.1, {round(oz + last_z0, 2)}]" if gaze1_mode == "partner" else (
+                    f"[{round(ox + 0.25, 2)}, 0.85, {round(oz - 0.35, 2)}]" if gaze1_mode == "prop" else "'cam'"
+                )
                 talk0 = "true" if (is_diag and spk_idx == 0) else "false"
                 talk1 = "true" if (is_diag and spk_idx == 1) else "false"
                 p1_push = (
-                    f" P.push({{who: {json.dumps(partner_who)}, p: [{round(base_x1, 3)}, 0, {round(p_z1, 3)}], "
-                    f"...seq(s.lf, {json.dumps(seq_partner)}), talk: {talk1}, gaze: {gaze1}, sweat: {'true' if is_sweat else 'false'}, pointUp: {'true' if is_pt_up else 'false'}}});"
+                    f" P.push({{who: {json.dumps(partner_who)}, p: wp({round(ox, 3)}, {round(oz, 3)}, {json.dumps(path1)}), "
+                    f"...seq(s.lf, {json.dumps(seq_partner)}), handProp: {json.dumps(hp1)}, talk: {talk1}, gaze: {gaze1}, sweat: {'true' if is_sweat else 'false'}, pointUp: {'true' if is_pt_up else 'false'}}});"
                 )
             else:
-                gaze0 = f"{json.dumps(hero_box[1])}" if idx % 2 == 1 else "'cam'"
+                gaze0 = f"[{round(ox + 0.25, 2)}, 0.85, {round(oz - 0.35, 2)}]" if gaze0_mode == "prop" else (
+                    f"{json.dumps(hero_box[1])}" if idx % 2 == 1 else "'cam'"
+                )
                 talk0 = "true" if is_diag else "false"
                 p1_push = ""
 
@@ -529,15 +611,16 @@ class RemotionKitRenderer:
 
             stage_cases.append(
                 f"    case {json.dumps(ab.beat_id)}: "
-                f"P.push({{who: {json.dumps(lead_who)}, p: [{round(base_x0, 3)} + {walk_dx}, 0, {round(p_z0, 3)}], "
-                f"...seq(s.lf, {json.dumps(seq_lead)}), talk: {talk0}, gaze: {gaze0}, sweat: {'true' if is_sweat else 'false'}, pointUp: {'true' if is_pt_up else 'false'}}});"
+                f"P.push({{who: {json.dumps(lead_who)}, p: wp({round(ox, 3)}, {round(oz, 3)}, {json.dumps(path0)}), "
+                f"...seq(s.lf, {json.dumps(seq_lead)}), handProp: {json.dumps(hp0)}, talk: {talk0}, gaze: {gaze0}, sweat: {'true' if is_sweat else 'false'}, pointUp: {'true' if is_pt_up else 'false'}}});"
                 f"{p1_push}{cart_push} break;"
             )
 
             # 3. Continuous 03_CAMERA_GRAMMAR.md Take per beat + word-synced cue pushes!
             safe_wide = overrides.get(ab.beat_id) == "wide"
             subj_pair = [lead_who, partner_who] if partner_who else [lead_who]
-            sz_open = "WS" if safe_wide else ("FS" if partner_who else "MS")
+            has_interactive_tool = (hp0 != "none") or any(s_item[1] in ("chop", "dig", "operate", "inspect", "walk", "recoil") for s_item in seq_lead)
+            sz_open = "WS" if safe_wide else ("FS" if (partner_who or has_interactive_tool) else "MS")
             az_open = 11 if idx % 2 == 0 else -11
             t_start = round(ab.start_sec, 3)
             keys_code = [
@@ -575,7 +658,7 @@ class RemotionKitRenderer:
 
         (vid_dir / "stage.ts").write_text(
             "import {TOTAL, shotAt} from '../../engine/core/clock';\n"
-            "import {autoGaze} from '../../engine/core/staging';\n"
+            "import {autoGaze, pathAt, type Key} from '../../engine/core/staging';\n"
             "import {PersonP, seq} from '../../engine/chars/rig';\n"
             "import {registerCustomLooks, type Look} from '../../engine/chars/charparts';\n"
             "import type {CarP, MeterP, Things} from '../../engine/kits/downtown/street';\n"
@@ -588,6 +671,7 @@ class RemotionKitRenderer:
             "export type Stage = {people: PersonP[]; carts: CartP[]; extra: string[]; cars: CarP[]; meters: MeterP[]; things: Things; clock: number; nStoryCars: number};\n"
             "export function stage(f: number): Stage {\n"
             "  const s = shotAt(f), P: PersonP[] = [], C: CartP[] = [], K: CarP[] = [], Mt: MeterP[] = [], E: string[] = [];\n"
+            "  const wp = (ox0: number, oz0: number, keys: Key[]): [number, number, number] => { const [dx, dz] = pathAt(keys, s.lf); return [ox0 + dx, 0, oz0 + dz]; };\n"
             "  const cx = ((f / 30) * 3.8) % 64;\n"
             "  K.push({p: [-28 + cx, 0, 11.7], ry: 0, col: '#1e3a5f'}, {p: [28 - cx, 0, 14.4], ry: Math.PI, col: '#7f1d1d'});\n"
             "  switch (s.name) {\n" + "\n".join(stage_cases) + "\n  }\n"
@@ -598,13 +682,9 @@ class RemotionKitRenderer:
             encoding="utf-8",
         )
 
-        # Generate bespoke StorySet.tsx via Scene Architect unless caller asked to preserve existing StorySet.tsx (e.g. gate widening pass)
-        story_set_path = vid_dir / "StorySet.tsx"
-        if story_set_tsx_override is not None:
-            story_set_path.write_text(story_set_tsx_override, encoding="utf-8")
-        elif not reuse_story_set or not story_set_path.exists():
-            tsx_code = generate_story_set_tsx(script, zones_by_beat, settings=self.settings)
-            story_set_path.write_text(tsx_code, encoding="utf-8")
+        # Invalidate prebuilt bundle whenever scene files change
+        bundle_marker = self.kit_dir / "out" / f"{job_name}_bundle" / ".ready"
+        bundle_marker.unlink(missing_ok=True)
 
         (vid_dir / "set.tsx").write_text(
             "import React from 'react';\n"
@@ -625,7 +705,7 @@ class RemotionKitRenderer:
             "    {(meta.zone === 'downtown' || meta.zone === 'grocery') && <><Set m={d} f={f} /><Town tod={tod} /><StreetClock hours={st.clock} />{st.cars.map((c, i) => <Car key={i} c={c} />)}{st.carts.map((ct, i) => <Cart key={i} m={d} c={ct} f={f} />)}</>}\n"
             "    {meta.zone === 'room' && <DynamicRoomSet kind={meta.roomKind} f={f} />}\n"
             "    {meta.zone === 'outdoor' && <DynamicOutdoorSet kind={meta.outdoorKind} f={f} />}\n"
-            "    <StorySet f={f} shot={s.name} ox={meta.ox} oz={meta.oz} tod={tod} />\n"
+            "    <StorySet f={f} lf={s.lf} shot={s.name} ox={meta.ox} oz={meta.oz} tod={tod} />\n"
             "    {meta.customProps.length > 0 && <DynamicCustomProps items={meta.customProps} f={f} />}\n"
             "  </>);\n"
             "};\n"
@@ -814,6 +894,29 @@ class RemotionKitRenderer:
             return {"passed": res2.returncode == 0, "repaired": list(bad_shots.keys()), "output": out2[-600:]}
         return {"passed": False, "repaired": [], "output": out_txt[-600:]}
 
+    def _ensure_bundle(self, *, job_name: str = "auto_job") -> str:
+        """Build Remotion Webpack bundle once per scene revision to accelerate still/video renders."""
+        bundle_dir = self.kit_dir / "out" / f"{job_name}_bundle"
+        marker = bundle_dir / ".ready"
+        if marker.exists() and (bundle_dir / "index.html").exists():
+            return str(bundle_dir.resolve())
+        npx = _npx_bin()
+        env = dict(os.environ)
+        env["VIDEO"] = job_name
+        env["REMOTION_LOOK"] = "full"
+        res = subprocess.run(
+            [npx, "remotion", "bundle", "src/index.ts", "--out-dir", str(bundle_dir.resolve())],
+            cwd=str(self.kit_dir),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode == 0 and (bundle_dir / "index.html").exists():
+            marker.write_text("ok", encoding="utf-8")
+            return str(bundle_dir.resolve())
+        return "src/index.ts"
+
     def render_keyframes_preview(
         self,
         script: VideoScript,
@@ -824,44 +927,35 @@ class RemotionKitRenderer:
         job_name: str = "auto_job",
         reuse_story_set: bool = False,
     ) -> dict[str, Any]:
-        """Render mid-beat Remotion stills per beat for fast Vision Judge inspection BEFORE full MP4 encode."""
+        """Render start/mid/end Remotion stills from a single prebuilt bundle for active-motion Vision Judge QA."""
         visuals_dir.mkdir(parents=True, exist_ok=True)
         self.prepare_project(script, aligned_beats, language=language, job_name=job_name, reuse_story_set=reuse_story_set)
         gate_info = self.run_gates_and_auto_heal(script, aligned_beats, language=language, job_name=job_name)
         exe = _playwright_browser_exe()
         npx = _npx_bin()
+        serve_target = self._ensure_bundle(job_name=job_name)
         env = dict(os.environ)
         env["VIDEO"] = job_name
         env["REMOTION_LOOK"] = "full"
 
         rendered: list[str] = []
+        n_beats = len(aligned_beats)
         for idx, ab in enumerate(aligned_beats):
             mid_f = max(0, int(round((ab.start_sec + ab.duration_sec * 0.5) * 30)))
-            out_jpg = visuals_dir / f"{ab.beat_id}_keyframe.jpg"
-            res = subprocess.run(
-                [
-                    npx, "remotion", "still", "src/index.ts", "Video",
-                    str(out_jpg.resolve()),
-                    f"--frame={mid_f}",
-                    "--image-format=jpeg",
-                    f"--browser-executable={exe}",
-                ],
-                cwd=str(self.kit_dir),
-                env=env,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            if res.returncode == 0 and out_jpg.exists():
-                rendered.append(ab.beat_id)
-            if idx == 0:
-                early_f = max(0, int(round((ab.start_sec + min(0.35, ab.duration_sec * 0.18)) * 30)))
-                early_jpg = visuals_dir / f"{ab.beat_id}_kf_early.jpg"
-                subprocess.run(
+            targets: list[tuple[int, Path, bool]] = [(mid_f, visuals_dir / f"{ab.beat_id}_keyframe.jpg", True)]
+            # Sample early + end action frames for hook + primary action beats so Vision Judge sees real movement/state change
+            if idx == 0 or idx == 1 or idx == n_beats - 1:
+                early_f = max(0, int(round((ab.start_sec + min(0.28, ab.duration_sec * 0.14)) * 30)))
+                end_f = max(early_f + 4, int(round((ab.start_sec + ab.duration_sec * 0.85) * 30)))
+                targets.append((early_f, visuals_dir / f"{ab.beat_id}_kf_early.jpg", False))
+                targets.append((end_f, visuals_dir / f"{ab.beat_id}_kf_end.jpg", False))
+
+            for frame_i, jpg_path, is_primary in targets:
+                res = subprocess.run(
                     [
-                        npx, "remotion", "still", "src/index.ts", "Video",
-                        str(early_jpg.resolve()),
-                        f"--frame={early_f}",
+                        npx, "remotion", "still", serve_target, "Video",
+                        str(jpg_path.resolve()),
+                        f"--frame={frame_i}",
                         "--image-format=jpeg",
                         f"--browser-executable={exe}",
                     ],
@@ -871,6 +965,8 @@ class RemotionKitRenderer:
                     text=True,
                     check=False,
                 )
+                if is_primary and res.returncode == 0 and jpg_path.exists():
+                    rendered.append(ab.beat_id)
         return {"gates": gate_info, "rendered_keyframes": rendered}
 
     def render_video(
@@ -894,12 +990,13 @@ class RemotionKitRenderer:
 
         exe = _playwright_browser_exe()
         npx = _npx_bin()
+        serve_target = self._ensure_bundle(job_name=job_name)
         raw_mp4 = out_mp4 if raw_only else out_mp4.with_name(f"{out_mp4.stem}_raw.mp4")
         env = dict(os.environ)
         env["VIDEO"] = job_name
         env["REMOTION_LOOK"] = "full"
         subprocess.run(
-            [npx, "remotion", "render", "src/index.ts", "Video", str(raw_mp4.resolve()), f"--browser-executable={exe}"],
+            [npx, "remotion", "render", serve_target, "Video", str(raw_mp4.resolve()), f"--browser-executable={exe}"],
             cwd=str(self.kit_dir),
             env=env,
             check=True,

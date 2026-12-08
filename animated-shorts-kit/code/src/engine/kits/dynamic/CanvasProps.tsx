@@ -340,3 +340,85 @@ export const ScreenProp: React.FC<{
     </group>
   );
 };
+
+/** Interactive Animated Tree: supports cutting (`cutProgress` 0->1 tilts & fells trunk off stump) or sprouting (`growProgress` 0.05->1.0). */
+export const AnimTreeProp: React.FC<{
+  position?: V3;
+  scale?: number;
+  cutProgress?: number;
+  growProgress?: number;
+  leafColor?: string;
+}> = ({position = [0, 0, 0], scale = 1, cutProgress = 0, growProgress = 1, leafColor = '#16a34a'}) => {
+  const cut = Math.max(0, Math.min(1, cutProgress));
+  const gr = Math.max(0.05, Math.min(1, growProgress));
+  const fallAngle = cut > 0 ? Math.pow(cut, 1.4) * (-Math.PI * 0.48) : 0;
+  return (
+    <group position={position} scale={[scale, scale, scale]}>
+      {/* Ground stump stays anchored cleanly */}
+      <ToonPart shape="cyl" color="#5c3318" position={[0, 0.24, 0]} scale={[0.42, 0.48, 0.42]} />
+      <ToonPart shape="cyl" color="#fde68a" position={[0, 0.485, 0]} scale={[0.37, 0.03, 0.37]} inkScale={1.01} />
+      {/* Upper trunk + canopy tilts smoothly during cut or scales up during planting/growth */}
+      <group position={[0, 0.48, 0]} rotation={[0, 0, fallAngle]} scale={[gr, gr, gr]}>
+        <ToonPart shape="cyl" color="#5c3318" position={[0, 0.78, 0]} scale={[0.34, 1.56, 0.34]} />
+        <ToonPart shape="sph" color={leafColor} position={[0, 1.82, 0]} scale={[1.38, 1.18, 1.38]} />
+        <ToonPart shape="sph" color="#22c55e" position={[-0.48, 1.56, 0.14]} scale={[0.85, 0.78, 0.85]} />
+        <ToonPart shape="sph" color="#15803d" position={[0.48, 1.6, -0.1]} scale={[0.88, 0.82, 0.88]} />
+      </group>
+    </group>
+  );
+};
+
+/** Interactive Lever Console: handle rotates `pullProgress` 0->1 and switches beacon green -> red/amber. */
+export const AnimLeverProp: React.FC<{
+  position?: V3;
+  pullProgress?: number;
+  labelColor?: string;
+}> = ({position = [0, 0, 0], pullProgress = 0, labelColor = '#ef4444'}) => {
+  const p = Math.max(0, Math.min(1, pullProgress));
+  const armTilt = -0.55 + p * 1.15;
+  const activeCol = p > 0.5 ? labelColor : '#22c55e';
+  return (
+    <group position={position}>
+      <ToonPart shape="box" color="#334155" position={[0, 0.48, 0]} scale={[0.64, 0.96, 0.48]} />
+      <ToonPart shape="cyl" color={activeCol} emissive={activeCol} emissiveIntensity={0.85} position={[0.18, 1.05, 0.06]} scale={[0.14, 0.16, 0.14]} />
+      <group position={[0, 0.94, 0]} rotation={[armTilt, 0, 0]}>
+        <ToonPart shape="cyl" color="#94a3b8" position={[0, 0.28, 0]} scale={[0.07, 0.56, 0.07]} />
+        <ToonPart shape="sph" color="#dc2626" position={[0, 0.58, 0]} scale={[0.18, 0.18, 0.18]} />
+      </group>
+    </group>
+  );
+};
+
+/** Dynamic Burst Particles (sawdust, dirt clods, steam, sparks, or water droplets) driven by local beat time `progress` 0..1. */
+export const BurstParticles: React.FC<{
+  position?: V3;
+  progress: number;
+  color?: string;
+  emissive?: string;
+  count?: number;
+  spread?: number;
+}> = ({position = [0, 0.8, 0], progress, color = '#fbbf24', emissive = '', count = 6, spread = 0.75}) => {
+  const u = Math.max(0, Math.min(1, progress));
+  if (u <= 0.01 || u >= 0.99) return null;
+  const sScale = Math.sin(u * Math.PI) * 0.16;
+  return (
+    <group position={position}>
+      {Array.from({length: count}).map((_, i) => {
+        const a = (i / Math.max(1, count)) * Math.PI * 2 + 0.4;
+        const r = u * spread * (0.65 + (i % 3) * 0.25);
+        const py = Math.sin(u * Math.PI) * (0.42 + (i % 2) * 0.25);
+        return (
+          <ToonPart
+            key={i}
+            shape="sph"
+            color={color}
+            emissive={emissive || undefined}
+            emissiveIntensity={emissive ? 0.9 : 0}
+            position={[Math.cos(a) * r, py, Math.sin(a) * r * 0.4]}
+            scale={[sScale, sScale, sScale]}
+          />
+        );
+      })}
+    </group>
+  );
+};

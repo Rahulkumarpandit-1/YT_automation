@@ -29,7 +29,7 @@ export type DynamicPropSpec = {
 };
 
 export type RoomKind = 'none' | 'office' | 'apartment' | 'lab' | 'court' | 'vault' | 'library';
-export type OutdoorKind = 'none' | 'earth_crust' | 'ocean' | 'snow' | 'village' | 'space' | 'desert' | 'airfield';
+export type OutdoorKind = 'none' | 'earth_crust' | 'ocean' | 'snow' | 'village' | 'space' | 'desert' | 'airfield' | 'forest';
 
 export const ROOM_ORIGIN: V3 = [92, 0, 8];
 export const OUTDOOR_ORIGIN: V3 = [142, 0, 8];
@@ -232,6 +232,18 @@ export const DynamicOutdoorSet: React.FC<{kind: OutdoorKind; f: number}> = ({kin
           <ToonMesh geo={BOX} color="#78350f" position={[-1.4, 1.6, -3.4]} scale={[4.5, 3.2, 2.4]} />
           <ToonMesh geo={CYL} color="#dc2626" position={[1.4, 0.72, -2.1]} rotation={[0, -0.45, Math.PI / 2]} scale={[0.42, 2.2, 0.42]} />
           <ToonMesh geo={BOX} color="#dc2626" position={[1.4, 1.05, -2.1]} rotation={[0, -0.45, 0]} scale={[0.55, 0.08, 2.6]} />
+        </group>
+      ) : kind === 'forest' ? (
+        <group>
+          {/* Lush meadow clearing + layered dark/bright forest hills behind characters */}
+          <ToonMesh geo={BOX} color="#3f7d3a" position={[0, -0.12, 1.5]} scale={[24, 0.24, 16]} inkScale={1.01} />
+          <ToonMesh geo={BOX} color="#92744a" position={[0, 0.02, 1.4]} scale={[5.8, 0.05, 11]} inkScale={1.01} />
+          {[-4.4, -2.5, 2.5, 4.4].map((tx, ti) => (
+            <group key={ti} position={[tx, 0, -2.8 - (ti % 2) * 0.8]}>
+              <ToonMesh geo={CYL} color="#6b4226" position={[0, 1.15, 0]} scale={[0.34, 2.3, 0.34]} />
+              <ToonMesh geo={SPH} color={ti % 2 === 0 ? '#15803d' : '#166534'} position={[0, 2.55, 0]} scale={[1.95, 1.75, 1.95]} />
+            </group>
+          ))}
         </group>
       ) : (
         <group>

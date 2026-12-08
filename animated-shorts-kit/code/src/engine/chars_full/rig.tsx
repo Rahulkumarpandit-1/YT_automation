@@ -5,17 +5,19 @@
 import React from 'react';
 import * as THREE from 'three';
 import {faceMaterial, type FaceDims} from './faceLight';   // FACE-AGENT
-import {CART_K, SHAPES, SK, LOOKS, FACE, Who, View, Expr, Vis, HandK, EXPR, PartTex, InkFill, limbTex, handTex, footTex, bodyTex, headTex, hatTex, eyesTex, browsTex, mouthTex, accTex, basketTex, sweatTex, setInkFlip} from './charparts';   // LINE-AGENT: setInkFlip
+import {CART_K, SHAPES, SK, LOOKS, FACE, Who, View, Expr, Vis, HandK, EXPR, PartTex, InkFill, limbTex, handTex, footTex, bodyTex, headTex, hatTex, eyesTex, browsTex, mouthTex, accTex, basketTex, sweatTex, setInkFlip, handPropTex, GRAVITY_HAND_PROPS, type HandPropKind} from './charparts';   // LINE-AGENT: setInkFlip
 
 type V3 = [number, number, number];
 export type ActName = 'idle' | 'walk' | 'talk' | 'push' | 'point' | 'cross' | 'flex' | 'shrug' | 'slump' | 'bounce' | 'cheer' | 'tired' | 'tiredWalk'
-  | 'wink' | 'lookSide' | 'think' | 'present' | 'proud' | 'eureka' | 'pull' | 'wave';
+  | 'wink' | 'lookSide' | 'think' | 'present' | 'proud' | 'eureka' | 'pull' | 'wave'
+  | 'chop' | 'dig' | 'operate' | 'inspect' | 'read' | 'phone' | 'recoil';
 export type PersonP = {
   who: Who; p: V3; act?: ActName; expr?: Expr;
   from?: {act: ActName; expr?: Expr}; k?: number;     // cross-fade from a previous action (k: 0 = from, 1 = act)
   lf?: number;                                         // frames since `act` started (pop-in gestures)
   talk?: boolean; view?: View | 'auto'; dir?: 1 | -1; look?: number; turn?: number; pace?: number; seed?: number;
   basket?: boolean; sweat?: boolean; pointUp?: boolean;
+  handProp?: HandPropKind; handPropL?: HandPropKind;
   /** seated on a chair (front: thighs foreshortened; side: thighs forward), hip at ~0.5 m */
   sit?: boolean;
   /** background extra (culled far from camera) / sitting inside a car (checker: exempt from person-car overlap) */
@@ -70,7 +72,7 @@ function blend(a: Pose, b: Pose, k: number): Pose {
   return o;
 }
 
-type Ctx = {f: number; t: number; lf: number; s: number; view: View; pace: number; dir: number; pointUp: boolean; scale: number};
+type Ctx = {f: number; t: number; lf: number; s: number; view: View; pace: number; dir: number; pointUp: boolean; scale: number; hasProp?: boolean};
 const blinkAt = (f: number, s: number) => {
   const per = 78 + Math.floor(hash(s * 3.1) * 64), ph = (f + Math.floor(hash(s + 9) * per)) % per, cyc = Math.floor((f + Math.floor(hash(s + 9) * per)) / per);
   return ph < 3 || (hash(cyc * 1.7 + s) > 0.65 && ph >= 6 && ph < 8);
@@ -128,8 +130,13 @@ const ACTS: Record<ActName, (c: Ctx) => Pose> = {
     const p = idle(c), B = 16, q = c.f + c.s * 7, bi = Math.floor(q / B), bt = (q % B) / B;
     const G: [number, number][] = [[0.35, 1.3], [0.65, 1.75], [0.25, 0.8], [0.5, 1.05], [0.8, 2.0], [0.4, 1.55]];
     const g0 = G[Math.floor(hash(bi - 1 + c.s) * G.length)], g1 = G[Math.floor(hash(bi + c.s) * G.length)], e = backOut(bt * 2.4);
-    p.aR = [lerp(g0[0], g1[0], e), lerp(g0[1], g1[1], e), 0.25]; p.hR = 'open';
-    const h2 = Math.sin(q * 0.11); p.aL = h2 > 0.3 ? HIP_HAND : [0.2 + 0.15 * pos(Math.sin(q * 0.17)), 0.6 + 0.6 * pos(Math.sin(q * 0.17)), 0]; p.hL = h2 > 0.3 ? 'fist' : 'open';
+    if (c.hasProp) {
+      p.aR = [0.62 + 0.04 * Math.sin(q * 0.14), 1.15, 0.08]; p.hR = 'fist';
+      p.aL = [lerp(g0[0], g1[0], e), lerp(g0[1], g1[1], e), 0.2]; p.hL = 'open';
+    } else {
+      p.aR = [lerp(g0[0], g1[0], e), lerp(g0[1], g1[1], e), 0.25]; p.hR = 'open';
+      const h2 = Math.sin(q * 0.11); p.aL = h2 > 0.3 ? HIP_HAND : [0.2 + 0.15 * pos(Math.sin(q * 0.17)), 0.6 + 0.6 * pos(Math.sin(q * 0.17)), 0]; p.hL = h2 > 0.3 ? 'fist' : 'open';
+    }
     p.lean = 0; p.tilt += 0.02 * Math.sin(q * 0.09);
     return p;
   },
@@ -236,6 +243,51 @@ const ACTS: Record<ActName, (c: Ctx) => Pose> = {
     return p;
   },
   wave: (c) => { const p = idle(c), e = backOut(c.lf / 8); p.aR = blendArm(p.aR, [2.3, 0.35 + 0.4 * Math.sin(c.f * 0.55), 0], e); p.hR = 'open'; p.hd = 0.05; return p; },
+  chop: (c) => {
+    const p = idle(c), u = (c.lf % 20) / 20;
+    const sw = u < 0.45 ? lerp(2.55, 2.95, sm(u / 0.45)) : lerp(2.95, 0.72, backOut((u - 0.45) / 0.55));
+    p.aR = [sw, 0.38 + 0.35 * (1 - u), 0.12]; p.hR = 'fist'; p.aL = [0.62, 0.85, 0]; p.hL = 'fist';
+    p.lean = u > 0.45 ? 0.14 : -0.06; p.y = u > 0.5 ? -0.015 : 0.02; p.hd = u > 0.45 ? 0.08 : -0.04;
+    return p;
+  },
+  dig: (c) => {
+    const p = idle(c), ph = c.t * 4.6;
+    p.aR = [0.75 + 0.48 * Math.sin(ph), 0.55 + 0.32 * Math.cos(ph), -0.15];
+    p.aL = [0.55 + 0.35 * Math.sin(ph), 0.9, 0.1]; p.hR = p.hL = 'fist';
+    p.lean = 0.15 + 0.05 * Math.sin(ph); p.y = -0.015 * pos(-Math.sin(ph)); p.hd = 0.09;
+    return p;
+  },
+  operate: (c) => {
+    const p = idle(c), ph = c.f * 0.25;
+    p.aR = [1.05 + 0.32 * Math.sin(ph), 0.38, 0]; p.aL = [0.88 - 0.25 * Math.sin(ph), 0.55, 0];
+    p.hR = p.hL = 'fist'; p.lean = 0.09; p.look = 0.65; p.hd = 0.04;
+    return p;
+  },
+  inspect: (c) => {
+    const p = idle(c), e = sm(c.lf / 7);
+    p.aR = blendArm(p.aR, [1.22, 1.45, 0.1], e); p.aL = HIP_HAND; p.hR = 'fist';
+    p.lean = 0.08; p.hd = 0.08 + 0.02 * Math.sin(c.f * 0.18); p.look = 0.55;
+    return p;
+  },
+  read: (c) => {
+    const p = idle(c), e = sm(c.lf / 7);
+    p.aR = blendArm(p.aR, [0.68, 1.15, 0], e); p.aL = blendArm(p.aL, [0.62, 1.08, 0], e);
+    p.hR = p.hL = 'open'; p.hd = 0.12; p.lookY = -0.018;
+    return p;
+  },
+  phone: (c) => {
+    const p = idle(c), e = sm(c.lf / 6);
+    p.aR = blendArm(p.aR, [0.95, 1.55, 0], e); p.aL = [0.22, 0.38 + 0.1 * Math.sin(c.f * 0.32), 0];
+    p.hR = 'open'; p.hd = 0.11; p.lookY = -0.015;
+    return p;
+  },
+  recoil: (c) => {
+    const p = idle(c), e = backOut(c.lf / 6);
+    p.aL = blendArm(p.aL, [2.15, 0.4, 0], e); p.aR = blendArm(p.aR, [2.15, 0.4, 0], e);
+    p.hL = p.hR = 'open'; p.x = -0.06 * e; p.lean = -0.14 * e;
+    p.y = 0.05 * Math.sin(Math.PI * cl(c.lf / 8)) * (c.lf < 8 ? 1 : 0);
+    return p;
+  },
 };
 function blendArm(a: Arm, b: Arm, k: number): Arm { return [lerp(a[0], b[0], k), lerp(a[1], b[1], k), lerp(a[2], b[2], k)]; }
 
@@ -296,7 +348,7 @@ function viseme(f: number, s: number): Vis {
 }
 export function computePose(c: PersonP, f: number, view: View, dir: number, cam?: THREE.Vector3): Pose {
   const L = LOOKS[c.who], s = c.seed ?? (c.who.length * 1.37 + c.p[0] * 3.1 + c.p[2] * 1.7);
-  const ctx: Ctx = {f, t: f / 30, lf: c.lf ?? f, s, view, pace: c.pace ?? 1.45, dir, pointUp: !!c.pointUp, scale: L.scale ?? 1};
+  const ctx: Ctx = {f, t: f / 30, lf: c.lf ?? f, s, view, pace: c.pace ?? 1.45, dir, pointUp: !!c.pointUp, scale: L.scale ?? 1, hasProp: !!(c.handProp && c.handProp !== 'none')};
   let p = ACTS[c.act ?? 'idle'](ctx); p.expr = c.expr ?? 'neutral';
   if (c.from && (c.k ?? 1) < 1) {
     const q = ACTS[c.from.act]({...ctx, lf: 999}); q.expr = c.from.expr ?? p.expr;
@@ -399,8 +451,9 @@ export const Character: React.FC<{c: PersonP; f: number; cam: THREE.Vector3; vel
         <group position={[0, -SK.S, 0]} rotation={[0, 0, -s * (l[0] + l[1]) + s * l[2]]}><IF t={foot} far={far} z={0.0002} /></group>
       </group>
     </group>);
-  const arm = (a: Arm, s: number, x: number, z: number, far: boolean, st: number, hand: HandK, basket: boolean) => {
+  const arm = (a: Arm, s: number, x: number, z: number, far: boolean, st: number, hand: HandK, basket: boolean, handProp?: HandPropKind) => {
     const ht = handTex(hand, big, FACE), comp = -(torsoRot + s * (a[0] + a[1] + a[2]));
+    const hp = handProp ? handPropTex(handProp) : null;
     return (
       <group position={[x, SK.SY * p.tsy + p.sh, z]} rotation={[0, 0, s * a[0]]}>
         <IF t={ua} sy={st} far={far} />
@@ -409,6 +462,7 @@ export const Character: React.FC<{c: PersonP; f: number; cam: THREE.Vector3; vel
           <group position={[0, -SK.FA * st, 0]} rotation={[0, 0, s * a[2]]}>
             <IF t={ht} far={far} z={0.0004} />
             {basket && <group rotation={[0, 0, comp + p.swing]}><Part p={basketTex()} z={-0.0012} far={far} /></group>}
+            {hp && <group rotation={[0, 0, GRAVITY_HAND_PROPS.has(handProp!) ? comp : 0.15]}><Part p={hp} z={-0.0006} far={far} /></group>}
           </group>
         </group>
       </group>);
@@ -426,8 +480,8 @@ export const Character: React.FC<{c: PersonP; f: number; cam: THREE.Vector3; vel
           {leg(p.lR, 1, hipx[1], Z.lR, false)}
           <group position={[p.x, 0, 0]} rotation={[0, 0, torsoRot]}>
             <Part p={bodyTex(c.who, view)} z={Z.body} sy={p.tsy} />
-            {arm(p.aL, sg, shx[0], Z.aL, side, p.stL, p.hL, false)}
-            {arm(p.aR, 1, shx[1], Z.aR, false, p.stR, p.hR, !!c.basket)}
+            {arm(p.aL, sg, shx[0], Z.aL, side, p.stL, p.hL, false, c.handPropL)}
+            {arm(p.aR, 1, shx[1], Z.aR, false, p.stR, p.hR, !!c.basket, c.handProp)}
             <group position={[0, SK.NECK * p.tsy + p.sh * 0.6 + p.hy, Z.head]} rotation={[0, 0, p.hd]}>
               <group position={[0, SK.HC * hk, 0]}>
                 <Part p={headTex(c.who, view)} />
