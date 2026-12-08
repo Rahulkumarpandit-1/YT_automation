@@ -1531,6 +1531,19 @@ def _sanitize_storyboard_payload(
     def _map_setting(raw: str) -> str:
         s = (raw or "").strip().lower()
         toks = set(re.findall(r"[a-z0-9]+", s))
+        if visual_style == "remotion_kit":
+            if s in {"library_hall", "earth_crust", "desert_pipeline", "airfield_sky", "grocery_store"}:
+                return s
+            if toks & {"library", "archive", "bookstore", "study", "reading"}:
+                return "library_hall"
+            if toks & {"crust", "borehole", "magma", "mantle", "tectonic", "drill", "underground", "volcano"}:
+                return "earth_crust"
+            if toks & {"pipeline", "oilfield", "refinery"} or ("desert" in toks and "pipe" in s):
+                return "desert_pipeline"
+            if toks & {"airfield", "runway", "cockpit", "hangar", "biplane", "triplane", "aviation"}:
+                return "airfield_sky"
+            if toks & {"grocery", "supermarket", "checkout", "mart"}:
+                return "grocery_store"
         exact_known = {
             "blacksmith_shop", "royal_tent", "medieval_bridge", "space_cosmos", "snowy_rails",
             "train_car", "village_square", "cafe_street", "apartment_room", "office_desk",
@@ -2511,6 +2524,64 @@ def audit_script_with_groq(
     return payload, report, False
 
 
+_DEVA_RE = re.compile(r"[\u0900-\u097f]")
+
+_DEVA_MAP = {
+    "अ": "a", "आ": "aa", "इ": "i", "ई": "ee", "उ": "u", "ऊ": "oo", "ए": "e", "ऐ": "ai", "ओ": "o", "औ": "au",
+    "क": "k", "ख": "kh", "ग": "g", "घ": "gh", "च": "ch", "छ": "chh", "ज": "j", "झ": "jh", "ट": "t", "ठ": "th",
+    "ड": "d", "ढ": "dh", "ण": "n", "त": "t", "थ": "th", "द": "d", "ध": "dh", "न": "n", "प": "p", "फ": "ph",
+    "ब": "b", "भ": "bh", "म": "m", "य": "y", "र": "r", "ल": "l", "व": "v", "श": "sh", "ष": "sh", "स": "s",
+    "ह": "h", "ड़": "d", "ढ़": "rh", "ज़": "z", "फ़": "f", "ख़": "kh", "ग़": "gh",
+    "ा": "a", "ि": "i", "ी": "ee", "ु": "u", "ू": "oo", "े": "e", "ै": "ai", "ो": "o", "ौ": "au",
+    "ं": "n", "ँ": "n", "ः": "h", "्": "", "़": "", "।": ".",
+}
+
+
+def _phonetic_romanize(text: str) -> str:
+    out: list[str] = []
+    for ch in text:
+        out.append(_DEVA_MAP.get(ch, ch))
+    return re.sub(r"\s+", " ", "".join(out)).strip()
+
+
+def _ensure_roman_hinglish_captions(payload: dict[str, Any], router: LLMRouter) -> None:
+    """Guarantee Hinglish `title_candidates`, `caption`, and `headline` fields stay 100% Roman Latin script."""
+    if not isinstance(payload, dict):
+        return
+    needs_fix = any(_DEVA_RE.search(str(t or "")) for t in (payload.get("title_candidates") or []))
+    for b in (payload.get("beats") or []):
+        if isinstance(b, dict) and (_DEVA_RE.search(str(b.get("caption") or "")) or _DEVA_RE.search(str(b.get("headline") or ""))):
+            needs_fix = True
+            break
+    if needs_fix and router.available_providers():
+        try:
+            sys_m = "Transliterate Hindi/Devanagari strings into natural, crisp Roman Hinglish Latin script (no Devanagari characters). Keep English words intact. Return STRICT JSON."
+            titles_in = list(payload.get("title_candidates") or [])
+            caps_in = {str(b.get("beat_id") or i): str(b.get("caption") or b.get("narration") or "") for i, b in enumerate(payload.get("beats") or []) if isinstance(b, dict)}
+            usr_m = json.dumps({"title_candidates": titles_in, "beat_captions": caps_in}, ensure_ascii=False)
+            res, _ = router.complete_json(sys_m, f"Convert to natural Roman Hinglish JSON (`title_candidates` list, `beat_captions` dict):\n{usr_m}")
+            if isinstance(res, dict):
+                if isinstance(res.get("title_candidates"), list) and res["title_candidates"]:
+                    payload["title_candidates"] = [str(x).strip() for x in res["title_candidates"] if str(x).strip()][:5]
+                bc = res.get("beat_captions") if isinstance(res.get("beat_captions"), dict) else {}
+                for i, b in enumerate(payload.get("beats") or []):
+                    if isinstance(b, dict):
+                        bid = str(b.get("beat_id") or i)
+                        if bid in bc and str(bc[bid]).strip():
+                            b["caption"] = str(bc[bid]).strip()
+        except Exception:
+            pass
+    # Deterministic safety net so zero Devanagari ever leaks into Hinglish captions/titles
+    if isinstance(payload.get("title_candidates"), list):
+        payload["title_candidates"] = [_phonetic_romanize(str(t)) if _DEVA_RE.search(str(t or "")) else str(t) for t in payload["title_candidates"]]
+    for b in (payload.get("beats") or []):
+        if isinstance(b, dict):
+            if _DEVA_RE.search(str(b.get("caption") or "")):
+                b["caption"] = _phonetic_romanize(str(b["caption"]))
+            if _DEVA_RE.search(str(b.get("headline") or "")):
+                b["headline"] = _phonetic_romanize(str(b["headline"]))[:70]
+
+
 def generate_grounded_script(
     dossier: ResearchDossier,
     settings: Settings,
@@ -2653,7 +2724,7 @@ def generate_grounded_script(
             "  Use `prop_fx` (`sparkle|flash|shake|speed_lines|web|nest|sweat|dust|glow`) for visual comedy/impact moments!\n"
             "- Pick `weather` matching scenario: `snow` (blizzard/winter), `rain` (storm), `night_stars` (outdoor night), `embers` (danger/fire), `clouds` (daytime outdoor sky only — NEVER clouds inside rooms!), `clear`, or `none`.\n"
             "- Pick `staging` matching what actually happens (SHOW, DON'T TELL): use `sky_flyover` (aerial flyovers/birds/sky objects), `vehicle_move` (moving cars/trucks/trains/ships), `crowd_march` (groups walking/marching), `chase` (running/fleeing), `dramatic_reveal` (center reveal), `center_object`, `spy_balcony`, `bed_danger`, `desk_work`, `money_harvest`, `hero_solo`, or `dialogue_pair` (ONLY when two characters converse!).\n"
-            "- Vary `setting` across **3–4 matching story locations** (`medieval_bridge|blacksmith_shop|royal_tent|train_car|snowy_rails|apartment_room|city_avenue|cafe_street|village_square|office_desk|grand_hall|courtroom|workshop_lab|outback_plains|ocean_ship|vault_bank|space_cosmos`) cleanly aligned to story progression!\n"
+            "- Vary `setting` across **matching story locations** (`library_hall|earth_crust|desert_pipeline|airfield_sky|grocery_store|medieval_bridge|blacksmith_shop|royal_tent|train_car|snowy_rails|apartment_room|city_avenue|cafe_street|village_square|office_desk|grand_hall|courtroom|workshop_lab|outback_plains|ocean_ship|vault_bank|space_cosmos`) cleanly aligned to story progression! Include numeric `stat_value` + `stat_label` on key reveal beats (e.g. `12km`, `180°C`, `80 BAR`).\n"
             "- NEVER repeat the exact same `camera` on two consecutive beats!\n"
             "- Vary `scene_palette` (warm_day|sunset_gold|noir_night|tension_red|royal_interior|ocean_breeze), `transition` (iris_pop|whip_left|whip_right|zoom_punch|fade_black|cut), `bg_crowd` (0 to 6), and `mood` (deadpan|smug|shocked|wide_eyed|sweating|worried|excited|scheming|embarrassed).\n"
             "Set `requires_citation`: false and `source_fact_ids`: [] on beats.\n"
@@ -2712,27 +2783,28 @@ def generate_grounded_script(
             "}"
         )
     elif visual_style in ("cartoon", "remotion_kit") and aspect_ratio == AspectRatio.SHORTS:
-        target_words = "85 to 118 words total (28-40 seconds spoken)"
-        beat_count = "8 to 11 fast visual beats (1.8-3.8 seconds per beat!)"
+        target_words = "90 to 125 words total (35-48 seconds spoken)"
+        beat_count = "6 to 8 fast visual beats (10-16 words per beat, 2.5-5s continuous takes)"
         draft_system = (
-            "You are an original comedy & curiosity YouTube Shorts creator. Write punchy, witty, slightly absurd, "
-            "conversational true-story narration that makes viewers laugh or say 'wait, seriously?!'. "
-            "CRITICAL: Never copy scripts or phrasings from other YouTube channels. Write 100% fresh comedic rhythm, "
-            "sharp setups, and deadpan punchlines. Every factual claim MUST come strictly from VERIFIED FACTS provided "
-            "(never invent dates, names, or numbers) and list valid source_fact_ids.\n"
+            "You are a master SegmentZero / Haze's Clips style curiosity YouTube Shorts storyteller. Write gripping, witty, "
+            "conversational true-story narration following the 5-step retention arc (Contradiction Hook -> Skeptics Laugh -> "
+            "Escalate in Threes -> Logical Physics/Engineering Turn -> Payoff & Loop). Every beat MUST translate directly "
+            "into concrete visible 3D objects, gauges, thermometers, blueprints, or actions (SHOW, DON'T TELL!). "
+            "Every factual claim MUST stay grounded in VERIFIED FACTS (never invent fake dates/names) and list valid source_fact_ids.\n"
             f"{lang_block}"
         )
         draft_prompt = (
             f"Create a fast-cut 3D cartoon storytelling JSON storyboard for aspect_ratio={aspect_ratio.value}.\n"
             f"{lang_block}"
-            f"Length constraint: {target_words}, split across {beat_count}.\n"
-            "STORYTELLING RULES (IN MEDIAS RES RETENTION ARCHITECTURE):\n"
-            "- Beat 1 MUST open IN MEDIAS RES at the single craziest anomaly/irony (<12 words) — STRICTLY BAN dry chronological setup ('At age 8 he dropped out', 'Born in 1747', 'Today we look at', 'आठ साल की उम्र में'). Hook with the unbelievable paradox FIRST, then rewind/explain WHY!\n"
-            "- Write clean natural language — NEVER glue English + Devanagari letters inside one word (e.g. write 'चमड़े के कारीगर', NEVER 'तanner'!).\n"
-            "- Write every middle beat with escalating 'wait, how did that even work?!' curiosity gaps, ending beats on comedic contrast or irony.\n"
-            "- Final beat MUST deliver a hilarious closing twist/realization that loops cleanly back into Beat 1.\n\n"
+            f"Length constraint: {target_words}, split across {beat_count} (STRICTLY AT LEAST 6 BEATS!).\n"
+            "STORYTELLING RULES (SEGMENT ZERO / HAZE'S CLIPS FORMULA):\n"
+            "- Beat 1 MUST open IN MEDIAS RES at the core paradox/contradiction (<12 words) — BAN dates/years or dry setup! Immediately follow with Beat 2 ('You see...') setting the high stakes.\n"
+            "- Include 2+ short quoted character dialogue lines (`speak_mode: 'dialogue'` with `active_speaker`) showing skeptics mocking or reacting!\n"
+            "- Write clean natural language — NEVER glue English + Devanagari inside one word. When Hinglish: `caption` & `title_candidates` MUST be pure Roman Latin Hinglish (ZERO Devanagari characters!).\n"
+            "- Escalate sequentially (e.g. step 1 -> step 2 -> step 3 crisis) and reveal the logical cause-and-effect science/human trick before looping back to Beat 1.\n\n"
             "VISUAL VARIETY & STORY-MATCHED SCENE RULES (CRITICAL — NEVER USE UNRELATED BACKDROPS OR PROPS!):\n"
-            "- STORY-MATCHED LOCATIONS: Pick ONLY `setting` matching the real story era & events (`medieval_bridge|blacksmith_shop|royal_tent|village_square|grand_hall|courtroom|train_car|snowy_rails|apartment_room|city_avenue|cafe_street|office_desk|workshop_lab|outback_plains|ocean_ship|vault_bank|space_cosmos`). If the story stays in a historical town or single place (e.g. a 1518 village square), keep the setting consistent and vary `camera`, `staging`, `world_spec`, `story_objects`, and `shot_type` — NEVER teleport to an unrelated `cafe_street`, `candy_jar`, or modern `office_desk`!\n"
+            "- STORY-MATCHED LOCATIONS: Pick exact `setting` matching THIS story (`library_hall|earth_crust|desert_pipeline|airfield_sky|grocery_store|medieval_bridge|blacksmith_shop|royal_tent|village_square|grand_hall|courtroom|train_car|snowy_rails|apartment_room|city_avenue|cafe_street|office_desk|workshop_lab|outback_plains|ocean_ship|vault_bank|space_cosmos`). NEVER default a library or borehole to `apartment_room` or `cafe_street` unless they actually walk out onto a street!\n"
+            "- Set `stat_value` + `stat_label` on key numeric/temperature/pressure/depth beats (e.g. `stat_value: '180°C'`, `stat_label: 'CORE HEAT'`) AND specify clear 3D `story_objects` (gauges, open books, pipes, planes, thermometers, monitors) matching that beat!\n"
             "- Design a custom `world_spec` object whenever a beat takes place in a specific historical or indoor environment (`room_type`: enclosed_room|hallway_catwalk|shop_counter|outdoor_street|lab_stage, `wall_color`, `wall_pattern`: brick|tile|wood|concrete|plaster, `floor_color`, `floor_pattern`: cobble|wood|concrete|tile|grass|grid, `sign_text`) + `story_objects` matching the real items mentioned in that beat (e.g. `emu`, `wheat_crop`, `army_truck`, `stage`, `fountain`, `television`, `doorbell_camera`, `lottery_ticket`, `projector`, `delivery_bag`, `smartphone`, `document`, `desk`)!\n"
             "- NEVER use `cutaway_tag` or `cutaway_sign` flat posters! Use `shot_type: 'character_scene'` with live characters (`cast`) + 3D `story_objects` on every story beat (reserve `cutaway_newspaper` or `cutaway_document` strictly for at most 1 beat when reading an actual newspaper/order), and NEVER repeat the same `camera` on two consecutive beats.\n"
             "- On `character_scene` beats, keep `cast` names & outfits consistent across beats with 2 or 3 distinct characters wearing era-appropriate `hat` (none|top_hat|bowler|beret|hard_hat|captain|detective|crown), `outfit_color` (distinct vibrant hex), `shirt_style` (casual|suit|vest|stripes|lab_coat|overalls|apron|hoodie), and `accessory` (none|mustache|glasses|monocle|beard).\n"
@@ -2917,10 +2989,12 @@ def generate_grounded_script(
                 )
             else:
                 critic_system = (
-                    "You are a strict fact-checker and comedy pacing editor. Verify every date, number, and causal claim in the draft "
-                    "against VERIFIED FACTS. Ensure `hook_candidates` has 5 distinct <=10-word openers scored 1-10 across curiosity, specificity, clarity, emotional_pull with `visual_element`, "
-                    "and Beat 1 opens with the strongest compliant hook (never a date or calm setup). Keep the narration funny, witty, and original while removing any unsupported claim. "
-                    "Preserve all visual direction fields (cast, setting, camera, transition, bg_crowd, mood, action, prop, shot_type, prop_text, scene_palette, active_speaker).\n"
+                    "You are a strict fact-checker and SegmentZero / Haze's Clips visual pacing editor. Verify every date, number, and causal claim in the draft "
+                    "against VERIFIED FACTS. Ensure `hook_candidates` has 5 distinct <=10-word openers scored 1-10 with `visual_element`, "
+                    "and Beat 1 opens with the strongest compliant hook (never a date or calm setup). Keep AT LEAST 6 to 8 vivid chronological visual beats "
+                    "(NEVER collapse a story into 3 rushed summary beats!), mixing narrator progression with short quoted character dialogue reactions (`speak_mode: 'dialogue'`), "
+                    "setting exact visual `setting` (`library_hall|earth_crust|desert_pipeline|airfield_sky|...`), `story_objects`, and `cues`. "
+                    "If language is Hinglish, ensure EVERY `caption` and `title_candidates` is 100% Roman Latin script (ZERO Devanagari characters in captions/titles!).\n"
                     f"{lang_block}"
                 )
                 critic_prompt = (
@@ -3044,6 +3118,8 @@ def generate_grounded_script(
         from creatoros.asset_library import resolve_and_cache_missing_assets
 
         resolve_and_cache_missing_assets(payload, settings, router=router)
+        if str(language or "").strip().lower() == "hinglish":
+            _ensure_roman_hinglish_captions(payload, router)
 
         script_out = VideoScript.model_validate(payload)
         return apply_style_profile_to_script(script_out, active_profile)

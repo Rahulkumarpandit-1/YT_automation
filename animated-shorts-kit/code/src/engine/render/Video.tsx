@@ -201,6 +201,19 @@ const Inner: React.FC<{f: number; rt: number; width: number; height: number}> = 
       </ThreeCanvas>
       </div>
       {fl > 0 && <AbsoluteFill style={{backgroundColor: '#fff', opacity: fl}} />}
+      {(() => {
+        const badge = (st.extra || []).find((x) => x.startsWith('badge:'));
+        if (!badge) return null;
+        const txt = badge.slice(6).trim();
+        const k2 = width / 1080;
+        return (
+          <div style={{position: 'absolute', left: 0, right: 0, top: height * 0.024, display: 'flex', justifyContent: 'center', pointerEvents: 'none'}}>
+            <div style={{background: 'rgba(15, 23, 42, 0.9)', border: `${4 * k2}px solid #facc15`, borderRadius: 16 * k2, padding: `${8 * k2}px ${20 * k2}px`,
+              fontFamily: '"Archivo Black", "Nirmala UI", "Noto Sans Devanagari", Impact, sans-serif', fontSize: 27 * k2, color: '#fef08a', letterSpacing: 1 * k2,
+              boxShadow: `0 ${6 * k2}px 0 #241726`}}>{txt}</div>
+          </div>
+        );
+      })()}
       <Caption f={f} width={width} height={height} />
     </AbsoluteFill>
   );

@@ -25,12 +25,13 @@ const INK_DX = 0.005, INK_DY = 0.007;   // SHAPE: brush weight - ink is heavier 
 const LIMB = '#3a2a2c';                 // stick limbs (reference: dark sticks + ball hands)
 const LIMB_INK = 0.0105;                // limb/hand/foot outline (was 9 mm)
 
-export type Who = 'goldman' | 'woman' | 'man' | 'grandma' | 'youngman' | 'youngwoman' | 'shopper' | 'shopper2' | 'kid' | 'magee' | 'preacher' | 'rancher' | 'cop'
+export type BaseWho = 'goldman' | 'woman' | 'man' | 'grandma' | 'youngman' | 'youngwoman' | 'shopper' | 'shopper2' | 'kid' | 'magee' | 'preacher' | 'rancher' | 'cop'
   | 'nurse' | 'teacher' | 'banker' | 'oldman' | 'paperboy' | 'mechanic' | 'baker' | 'mary';
+export type Who = string;
 export type View = 'front' | 'side' | 'back';
 type HairStyle = 'part' | 'bob' | 'bun' | 'slick' | 'kid' | 'wave';
-type HatKind = 'fedora' | 'cloche' | 'cap' | 'boater';
-type Outfit = 'suit' | 'vest' | 'overalls' | 'dress' | 'kid';
+type HatKind = 'fedora' | 'cloche' | 'cap' | 'boater' | 'hard_hat' | 'aviator' | 'crown';
+type Outfit = 'suit' | 'vest' | 'overalls' | 'dress' | 'kid' | 'hoodie' | 'lab_coat';
 export type Look = {
   skin: string; hair: string; hairStyle: HairStyle; hat?: HatKind; hatCol?: string; hatBand?: string;
   outfit: Outfit; main: string; second: string; accent: string; pants?: string; apron?: boolean; dots?: string; lace?: boolean;
@@ -65,7 +66,7 @@ export const LOOKS: Record<Who, Look> = {
 /** head: w/h = width/height factor, jaw = widening toward the chin (+) or egg-narrowing (-), sq = superellipse exponent (2 = ellipse,
  *  >2 = squarer jaw), sk = shear (head leans, asymmetry). body: lean = top shift (front view), belly = front bulge (side view).
  *  hat: tilt (rad, front view; + = clockwise on screen). */
-type Shape = {w: number; h: number; jaw: number; sq: number; sk: number; lean: number; tilt: number};
+export type Shape = {w: number; h: number; jaw: number; sq: number; sk: number; lean: number; tilt: number};
 export const SHAPES: Record<Who, Shape> = {   // FACES: all heads are balls now (h:w 0.95-1.0, sq 2.0-2.45, widest at the cheeks)
   goldman:    {w: 1.03, h: 0.97, jaw: 0.1, sq: 2.2, sk: 0.03, lean: 0.018, tilt: 0.1},       // dumpling, proud
   woman:      {w: 1.0, h: 0.98, jaw: -0.04, sq: 2.05, sk: -0.03, lean: -0.014, tilt: 0.18},  // round egg, pert cloche
@@ -89,6 +90,14 @@ export const SHAPES: Record<Who, Shape> = {   // FACES: all heads are balls now 
   baker:      {w: 1.02, h: 0.98, jaw: 0.02, sq: 2.05, sk: 0.03, lean: 0.01, tilt: 0.0},
   mary:       {w: 1.0, h: 0.99, jaw: -0.05, sq: 2.05, sk: -0.02, lean: -0.018, tilt: -0.12},
 };
+/** Merge dynamically generated story character costumes/silhouettes into LOOKS/SHAPES at module load. */
+export function registerCustomLooks(extraLooks: Record<string, Look>, extraShapes?: Record<string, Partial<Shape>>) {
+  for (const [k, v] of Object.entries(extraLooks)) {
+    LOOKS[k] = v;
+    const baseShape: Shape = {w: 1.01, h: 0.99, jaw: 0.02, sq: 2.18, sk: 0.01, lean: 0.0, tilt: 0.0};
+    SHAPES[k] = {...baseShape, ...(extraShapes?.[k] || {})};
+  }
+}
 type Pt = [number, number];
 /** filled brush stroke along a quadratic curve p0-c-p1 with width w0 -> wm (middle) -> w1 (pointed or blunt ends) */
 function brush(g: G, p0: Pt, c: Pt, p1: Pt, w0: number, wm: number, w1: number, col = INK) {
@@ -351,6 +360,8 @@ export function sackFor(who: Who, view: View): Sack {
     case 'dress': return {t: wt / 2 * 0.88, m: wb / 2 * 0.98, my: 0.97, b: wb / 2, us: 0.24, ub: 0.03, hem: 0.016, lean: ln, fr: side ? 0.06 : 0, bk: side ? 0.05 : 0};
     case 'overalls': return {t: wt / 2 * 1.04, m: wb / 2 * 1.05, my: 0.45, b: wb / 2 * 0.9, us: 0.17, ub: 0.14, hem: 0.004, lean: ln, fr: side ? 0.12 : 0, bk};
     case 'vest': return {t: wt / 2 * 0.98, m: wb / 2 * 1.02, my: 0.58, b: wb / 2 * 0.9, us: 0.26, ub: 0.16, hem: 0.004, lean: ln, fr, bk};
+    case 'hoodie': return {t: wt / 2 * 1.02, m: wb / 2 * 1.06, my: 0.52, b: wb / 2 * 0.92, us: 0.28, ub: 0.14, hem: 0.005, lean: ln, fr, bk};
+    case 'lab_coat': return {t: wt / 2, m: wb / 2 * 1.05, my: 0.68, b: wb / 2 * 1.02, us: 0.22, ub: 0.06, hem: 0.008, lean: ln, fr, bk};
     default: return {t: wt / 2, m: wb / 2 * 1.06, my: 0.55, b: wb / 2 * 0.88, us: 0.32, ub: 0.2, hem: 0.0, lean: ln, fr, bk};
   }
 }
@@ -458,6 +469,25 @@ export function bodyTex(who: Who, view: View): PartTex {
       if (back) { sus(-0.12, 0.08); sus(0.12, -0.08); }
       else if (side) sus(0.0, 0.07);
       else { sus(-0.1, -0.085); sus(0.1, 0.085); for (const x of [-0.085, 0.085]) { g.beginPath(); g.arc(x, -0.12, 0.012, 0, 7); fillInk(g, '#f2e3c0', 0.004); } }
+    } else if (L.outfit === 'hoodie') {
+      band(-0.08, bot + 0.1, L.pants ?? '#1e293b');
+      if (!back) {
+        const cx = side ? 0.08 : 0;
+        g.beginPath(); g.ellipse(cx, top + 0.035, 0.095, 0.045, 0, 0, Math.PI * 2); fillInk(g, L.second, 0.006);
+        lineP([[cx - 0.025, top + 0.055], [cx - 0.035, top + 0.18]], 0.008, '#f8fafc');
+        lineP([[cx + 0.025, top + 0.055], [cx + 0.035, top + 0.18]], 0.008, '#f8fafc');
+        if (!side) { g.beginPath(); g.moveTo(-0.11, -0.19); g.lineTo(0.11, -0.19); g.lineTo(0.14, -0.1); g.lineTo(-0.14, -0.1); g.closePath(); fillInk(g, L.second, 0.006); }
+      }
+    } else if (L.outfit === 'lab_coat') {
+      band(bot - 0.085, bot + 0.1, L.pants ?? '#334155');
+      if (!back) {
+        const cx = side ? 0.08 : 0, vw = side ? 0.038 : 0.072;
+        g.beginPath(); g.moveTo(cx - vw, top + 0.015); g.lineTo(cx, top + 0.18); g.lineTo(cx + vw, top + 0.015); g.closePath(); fillInk(g, L.second, thin);
+        lineP([[cx - vw, top + 0.015], [cx - 0.015, top + 0.19]], thin);
+        if (!side) { lineP([[cx + vw, top + 0.015], [cx + 0.015, top + 0.19]], thin); lineP([[0, top + 0.19], [0, bot - 0.085]], 0.005, 'rgba(36,23,38,.45)'); }
+        for (const y of [top + 0.25, top + 0.34, top + 0.43]) { g.beginPath(); g.arc(side ? 0.11 : 0.014, y, 0.009, 0, 7); fillInk(g, '#cbd5e1', 0.004); }
+        if (!side) { g.beginPath(); g.rect(-0.12, top + 0.15, 0.07, 0.075); g.lineWidth = 0.005; g.strokeStyle = INK; g.stroke(); lineP([[-0.095, top + 0.12], [-0.095, top + 0.16]], 0.008, L.accent); }
+      }
     }
     g.restore();
     celBand(g, P, 0.035, -0.02);
@@ -614,6 +644,23 @@ export function hatTex(who: Who, view: View): PartTex | null {
       if (sd) { g.moveTo(rx * 0.2, by + 0.015); g.lineTo(rx * 1.5, by + 0.07); g.quadraticCurveTo(rx * 1.0, by + 0.075, rx * 0.25, by + 0.05); g.closePath(); }
       else { g.moveTo(-rx * 0.8, by + 0.02); g.quadraticCurveTo(0, by - 0.005, rx * 0.8, by + 0.02); g.lineTo(rx * 0.66, by + 0.06); g.quadraticCurveTo(0, by + 0.09, -rx * 0.66, by + 0.06); g.closePath(); }
       fillInk(g, col);
+    } else if (L.hat === 'hard_hat') {
+      const C = () => { g.moveTo(-rx * 1.08, by + 0.01); g.bezierCurveTo(-rx * 1.12, by - 0.23, rx * 1.12, by - 0.23, rx * 1.08, by + 0.01); g.closePath(); };
+      inkUnder(g, C, 0.6); g.beginPath(); C(); g.fillStyle = col; g.fill(); celBand(g, C, 0.04, 0.02, '#c8bccf'); g.beginPath(); C(); inkS(g);
+      // center safety ridge + visor brim
+      g.beginPath(); g.rect(-0.032, by - 0.175, 0.064, 0.155); fillInk(g, col, 0.006);
+      lens(sd * 0.04, rx * 1.24, 0.028, 0.01, false);
+    } else if (L.hat === 'aviator') {
+      const C = () => { g.moveTo(-rx * 1.06, by + 0.09); g.bezierCurveTo(-rx * 1.12, by - 0.23, rx * 1.12, by - 0.23, rx * 1.06, by + 0.09); g.closePath(); };
+      inkUnder(g, C, 0.6); g.beginPath(); C(); g.fillStyle = col; g.fill(); celBand(g, C, 0.04, 0.02, '#c8bccf'); g.beginPath(); C(); inkS(g);
+      // brass-rimmed forehead goggles!
+      for (const gx of [-rx * 0.34, rx * 0.34]) {
+        g.beginPath(); g.arc(gx + sd * 0.05, by - 0.055, 0.042, 0, 7); fillInk(g, '#b45309', 0.008);
+        g.beginPath(); g.arc(gx + sd * 0.05, by - 0.055, 0.028, 0, 7); fillInk(g, '#dbeafe', 0.004);
+      }
+    } else if (L.hat === 'crown') {
+      const C = () => { g.moveTo(-rx * 0.65, by + 0.02); g.lineTo(-rx * 0.72, by - 0.16); g.lineTo(-rx * 0.32, by - 0.06); g.lineTo(0, by - 0.21); g.lineTo(rx * 0.32, by - 0.06); g.lineTo(rx * 0.72, by - 0.16); g.lineTo(rx * 0.65, by + 0.02); g.closePath(); };
+      inkUnder(g, C, 0.6); g.beginPath(); C(); g.fillStyle = col || '#facc15'; g.fill(); celBand(g, C, 0.03, 0.02, '#c8bccf'); g.beginPath(); C(); inkS(g);
     }
   });
 }

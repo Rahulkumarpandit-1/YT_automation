@@ -176,7 +176,7 @@ class VideoFactoryPipeline:
         vis_dir.mkdir(parents=True, exist_ok=True)
         kit = RemotionKitRenderer(settings=self.settings)
 
-        emit("render_3d", 45, f"Running Remotion framing gates & contact-sheet preview ({len(aligned_beats)} scenes)...")
+        emit("render_3d", 45, f"Compiling StorySet TSX & contact-sheet preview ({len(aligned_beats)} scenes)...")
         pre_info = kit.render_keyframes_preview(script, aligned_beats, vis_dir, language=effective_lang)
         (work_dir / "remotion_gates.json").write_text(json.dumps(pre_info, indent=2), encoding="utf-8")
 
@@ -186,19 +186,29 @@ class VideoFactoryPipeline:
             settings=self.settings,
             use_vision=use_vision,
         )
-        repairs = _apply_visual_critique_fixes(
-            script,
-            aligned_beats,
-            vis_crit,
-            settings=self.settings,
-            score_threshold=78,
-            max_beats=3,
-        )
-        if repairs:
-            emit("render_3d", 52, f"Vision QA refining {len(repairs)} scene(s) before Remotion 3D render...")
+        # Visual Match Judge Loop (up to 2 automatic StorySet.tsx + script setting/prop repair cycles BEFORE full MP4 encode!)
+        for _judge_round in range(2):
+            repairs = _apply_visual_critique_fixes(
+                script,
+                aligned_beats,
+                vis_crit,
+                settings=self.settings,
+                score_threshold=82,
+                max_beats=4,
+            )
+            low_score = int(vis_crit.get("overall_visual_score", 88) or 88) < 82 or bool(vis_crit.get("flagged_beats"))
+            if not repairs and not (use_vision and low_score):
+                break
+            emit("render_3d", 52 + _judge_round * 4, f"Visual Judge repairing scenes & StorySet.tsx (round {_judge_round + 1})...")
             script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
-            kit.render_keyframes_preview(script, aligned_beats, vis_dir, language=effective_lang)
-            vis_crit = evaluate_rendered_keyframes(script, vis_dir, settings=self.settings, use_vision=False)
+            kit.repair_story_set_from_critique(script, aligned_beats, vis_crit, language=effective_lang)
+            kit.render_keyframes_preview(script, aligned_beats, vis_dir, language=effective_lang, reuse_story_set=True)
+            vis_crit = evaluate_rendered_keyframes(
+                script,
+                vis_dir,
+                settings=self.settings,
+                use_vision=bool(use_vision and _judge_round == 0),
+            )
         (work_dir / "visual_critique.json").write_text(json.dumps(vis_crit, indent=2), encoding="utf-8")
         try:
             record_qa_learning(script, vis_crit, self.settings)
@@ -215,6 +225,7 @@ class VideoFactoryPipeline:
             aspect_ratio=aspect_ratio,
             language=effective_lang,
             raw_only=True,
+            reuse_prepared=True,
         )
 
         emit("compose", 88, "Mastering narration, SFX, ambient music & -14 LUFS loudness...")

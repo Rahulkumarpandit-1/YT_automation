@@ -440,10 +440,13 @@ def evaluate_rendered_keyframes(
                 })
             parts.append({
                 "text": (
-                    "You are a 3D Animation Visual QA Director. Inspect these rendered video keyframes matching each beat below:\n"
+                    "You are a STRICT 3D Animation Visual Judge comparing rendered Remotion/Three.js video frames against each beat's narration:\n"
                     f"{json.dumps(beat_summary, ensure_ascii=False)}\n"
-                    "Check EVERY beat for: (1) Object & Background Match: are the spoken `story_objects` / `custom_props` actually visible in the right place and does `setting` match `narration` (e.g., underground strata for earth crust, ocean waves for flood)? "
-                    "(2) Scene Clarity: is anything cluttering/blocking the character's face, or is the character cropped awkwardly or standing in an empty road? Never recommend wide_shot for the first beat.\n"
+                    "Reject & flag (< 72) ANY beat where:\n"
+                    "(1) Background/Environment mismatch: e.g. a library scene shows a white kitchen fridge or bedroom sofa, or an underground/earth-crust beat shows an empty office.\n"
+                    "(2) Spoken object missing or illegible: spoken objects/books/gauges/phones/pipes aren't clearly depicted as recognizable 3D props/signs/boards, or primitive blocks overlap behind heads.\n"
+                    "(3) Stiff acting or obstructed view: characters block hero boards/books, wear mismatched period costumes, or stand motionless instead of matching the spoken emotion/action.\n"
+                    "Never recommend wide_shot for the first beat.\n"
                     "If a spoken object/environment is missing or generic, you may also synthesize `recommended_custom_props` (flat list of 2-8 primitive objects `{shape: box|sphere|cylinder|cone|torus|glow_halo, color, x, y, z, sx, sy, sz, motion, label}`, NO placeholder labels like body/torso/head/part/item).\n"
                     'Return ONLY valid JSON: {"visual_score": 0-100, "critique": "1-2 concise sentences", '
                     '"flagged_beats": [{"beat_id": "...", "issue": "...", "recommended_camera": "wide_shot|close_up|dramatic_zoom|prop_zoom|orbit_pan|low_angle", '
@@ -459,7 +462,7 @@ def evaluate_rendered_keyframes(
                 ])
             )
             resp = None
-            with httpx.Client(timeout=45.0) as client:
+            with httpx.Client(timeout=60.0) as client:
                 for v_mod in vision_models:
                     url = (
                         "https://generativelanguage.googleapis.com/v1beta/models/"

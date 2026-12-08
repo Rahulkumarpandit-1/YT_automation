@@ -3,6 +3,7 @@ import React, {useMemo} from 'react';
 import * as THREE from 'three';
 import {LOOK_RAMP as ramp, lookToon} from '../../look/look';
 import {type V3} from '../../core/clock';
+import {BookshelfWall} from './CanvasProps';
 
 const INK = '#241726';
 const inkMat = new THREE.MeshBasicMaterial({color: INK, side: THREE.BackSide});
@@ -27,8 +28,8 @@ export type DynamicPropSpec = {
   motion?: string;
 };
 
-export type RoomKind = 'none' | 'office' | 'apartment' | 'lab' | 'court' | 'vault';
-export type OutdoorKind = 'none' | 'earth_crust' | 'ocean' | 'snow' | 'village' | 'space';
+export type RoomKind = 'none' | 'office' | 'apartment' | 'lab' | 'court' | 'vault' | 'library';
+export type OutdoorKind = 'none' | 'earth_crust' | 'ocean' | 'snow' | 'village' | 'space' | 'desert' | 'airfield';
 
 export const ROOM_ORIGIN: V3 = [92, 0, 8];
 export const OUTDOOR_ORIGIN: V3 = [142, 0, 8];
@@ -77,8 +78,8 @@ const TOR = new THREE.TorusGeometry(0.45, 0.14, 10, 24);
 export const DynamicRoomSet: React.FC<{kind: RoomKind; f: number}> = ({kind, f}) => {
   if (kind === 'none') return null;
   const [ox, , oz] = ROOM_ORIGIN;
-  const wallCol = kind === 'lab' ? '#dce7ee' : (kind === 'vault' ? '#6b7280' : (kind === 'court' ? '#9a6842' : '#dfd2b8'));
-  const floorCol = kind === 'lab' ? '#cad8e3' : (kind === 'vault' ? '#4b5563' : '#8d5b36');
+  const wallCol = kind === 'lab' ? '#dce7ee' : (kind === 'vault' ? '#6b7280' : (kind === 'library' ? '#4a3525' : (kind === 'court' ? '#9a6842' : '#dfd2b8')));
+  const floorCol = kind === 'lab' ? '#cad8e3' : (kind === 'vault' ? '#4b5563' : (kind === 'library' ? '#5c3318' : '#8d5b36'));
   const t = f / 30;
   return (
     <group position={[ox, 0, oz]}>
@@ -105,9 +106,17 @@ export const DynamicRoomSet: React.FC<{kind: RoomKind; f: number}> = ({kind, f})
           <ToonMesh geo={BOX} color={kind === 'lab' ? '#cbd5e1' : '#7a4526'} position={[0, 0.78, 0]} scale={[2.3, 0.12, 1.0]} />
           <ToonMesh geo={BOX} color="#4a2b18" position={[-0.95, 0.38, 0]} scale={[0.16, 0.76, 0.86]} />
           <ToonMesh geo={BOX} color="#4a2b18" position={[0.95, 0.38, 0]} scale={[0.16, 0.76, 0.86]} />
-          {/* Monitor / lab panel */}
+          {/* Monitor / lab oscilloscope + side test tubes */}
           <ToonMesh geo={BOX} color="#334155" position={[0.0, 1.2, -0.05]} scale={[0.95, 0.62, 0.08]} />
-          <ToonMesh geo={BOX} color="#38bdf8" emissive="#0ea5e9" emissiveIntensity={0.65} position={[0.0, 1.2, 0.0]} scale={[0.82, 0.48, 0.03]} inkScale={1.01} />
+          <ToonMesh geo={BOX} color={kind === 'lab' ? '#f97316' : '#38bdf8'} emissive={kind === 'lab' ? '#ea580c' : '#0ea5e9'} emissiveIntensity={0.65} position={[0.0, 1.2, 0.0]} scale={[0.82, 0.48, 0.03]} inkScale={1.01} />
+          {kind === 'lab' && (
+            <>
+              <ToonMesh geo={BOX} color="#1e293b" position={[1.45, 2.55, -1.2]} scale={[2.0, 1.45, 0.1]} />
+              <ToonMesh geo={BOX} color="#0f766e" position={[1.45, 2.55, -1.14]} scale={[1.82, 1.25, 0.04]} inkScale={1.01} />
+              <ToonMesh geo={CYL} color="#38bdf8" emissive="#0284c7" emissiveIntensity={0.5} position={[-0.85, 1.02, 0.12]} scale={[0.12, 0.38, 0.12]} />
+              <ToonMesh geo={CYL} color="#ef4444" emissive="#dc2626" emissiveIntensity={0.5} position={[-0.68, 1.02, 0.12]} scale={[0.12, 0.38, 0.12]} />
+            </>
+          )}
         </group>
       )}
       {kind === 'apartment' && (
@@ -125,6 +134,18 @@ export const DynamicRoomSet: React.FC<{kind: RoomKind; f: number}> = ({kind, f})
           <ToonMesh geo={TOR} color="#eab308" position={[0, 0, 0.18]} scale={[0.9, 0.9, 0.9]} />
         </group>
       )}
+      {kind === 'library' && (
+        <group>
+          <BookshelfWall position={[-1.4, 0, -2.65]} width={2.8} height={3.5} shelves={4} />
+          <BookshelfWall position={[1.55, 0, -2.65]} width={2.8} height={3.5} shelves={4} />
+          {/* Warm antique reading table & glowing brass desk lamp */}
+          <ToonMesh geo={BOX} color="#6b3e22" position={[0, 0.78, -1.2]} scale={[2.2, 0.12, 0.95]} />
+          <ToonMesh geo={BOX} color="#4a2b18" position={[-0.9, 0.38, -1.2]} scale={[0.16, 0.76, 0.8]} />
+          <ToonMesh geo={BOX} color="#4a2b18" position={[0.9, 0.38, -1.2]} scale={[0.16, 0.76, 0.8]} />
+          <ToonMesh geo={CYL} color="#b45309" position={[-0.78, 1.05, -1.3]} scale={[0.08, 0.45, 0.08]} />
+          <ToonMesh geo={CONE} color="#15803d" emissive="#fde047" emissiveIntensity={0.45} position={[-0.78, 1.32, -1.3]} scale={[0.42, 0.25, 0.42]} />
+        </group>
+      )}
     </group>
   );
 };
@@ -139,20 +160,36 @@ export const DynamicOutdoorSet: React.FC<{kind: OutdoorKind; f: number}> = ({kin
     <group position={[ox, 0, oz]}>
       {kind === 'earth_crust' ? (
         <group>
-          {/* Surface soil deck + cut-away geological cross-section behind characters */}
-          <ToonMesh geo={BOX} color="#785334" position={[0, -0.15, 1.5]} scale={[18, 0.3, 12]} inkScale={1.01} />
-          {/* Glowing borehole fissure & core pit center-stage */}
-          <ToonMesh geo={CYL} color="#dc2626" emissive="#f97316" emissiveIntensity={0.95 + 0.35 * Math.sin(t * 5)} position={[0, 0.03, -0.55]} scale={[1.25, 0.08, 1.25]} />
-          {/* Background cutaway rock wall */}
+          {/* Surface crust deck + cut-away geological rock strata behind characters */}
+          <ToonMesh geo={BOX} color="#5c3d28" position={[0, -0.15, 1.5]} scale={[18, 0.3, 12]} inkScale={1.01} />
+          {/* Glowing magma borehole pit slightly left behind cast so center hero gauges/boards stay unobstructed */}
+          <ToonMesh geo={CYL} color="#991b1b" emissive="#ea580c" emissiveIntensity={1.05 + 0.35 * Math.sin(t * 6)} position={[-1.25, 0.03, -1.35]} scale={[1.25, 0.09, 1.25]} />
+          <ToonMesh geo={TOR} color="#44403c" position={[-1.25, 0.08, -1.35]} rotation={[Math.PI / 2, 0, 0]} scale={[1.38, 1.38, 0.35]} />
+          {/* Rising glowing heat embers out of the borehole */}
+          {[-1.48, -1.25, -1.02].map((ex, ei) => (
+            <ToonMesh
+              key={ei}
+              geo={SPH}
+              color="#fbbf24"
+              emissive="#f97316"
+              emissiveIntensity={1.1}
+              position={[ex + Math.sin(t * 3 + ei) * 0.08, 0.25 + ((t * 1.1 + ei * 0.33) % 1.2), -1.35]}
+              scale={[0.14, 0.14, 0.14]}
+            />
+          ))}
+          {/* Stratified Earth Crust walls + flanking rock cliffs */}
           <ToonMesh geo={BOX} color="#4d7c0f" position={[0, 3.85, -3.2]} scale={[15, 0.55, 1.8]} />
           <ToonMesh geo={BOX} color="#7c4a26" position={[0, 2.7, -3.2]} scale={[15, 1.75, 1.7]} />
           <ToonMesh geo={BOX} color="#57534e" position={[0, 1.35, -3.2]} scale={[15, 1.0, 1.7]} />
-          <ToonMesh geo={BOX} color="#ea580c" emissive="#dc2626" emissiveIntensity={0.85 + 0.25 * Math.sin(t * 4)} position={[0, 0.4, -3.1]} scale={[15, 0.95, 1.8]} />
-          {/* Spinning Geothermal Drill Rig centered behind cast for 9:16 visibility */}
-          <group position={[0.05, 0, -1.75]}>
-            <ToonMesh geo={BOX} color="#facc15" position={[0, 2.45, 0]} scale={[1.1, 0.72, 0.9]} />
-            <ToonMesh geo={CYL} color="#94a3b8" position={[0, 1.4, 0]} rotation={[0, t * 8, 0]} scale={[0.38, 1.8, 0.38]} />
-            <ToonMesh geo={CONE} color="#cbd5e1" position={[0, 0.38, 0]} rotation={[Math.PI, t * 10, 0]} scale={[0.56, 0.9, 0.56]} />
+          <ToonMesh geo={BOX} color="#ea580c" emissive="#dc2626" emissiveIntensity={0.9 + 0.25 * Math.sin(t * 4)} position={[0, 0.4, -3.1]} scale={[15, 0.95, 1.8]} />
+          <ToonMesh geo={SPH} color="#44403c" position={[-2.15, 0.55, -2.0]} scale={[1.4, 1.15, 1.2]} />
+          <ToonMesh geo={SPH} color="#57534e" position={[2.15, 0.65, -2.05]} scale={[1.45, 1.25, 1.25]} />
+          {/* Vibrating Spinning Geothermal Drill Rig offset cleanly left so center gauges/boards never collide */}
+          <group position={[-1.25, Math.sin(t * 28) * 0.03, -1.35]}>
+            <ToonMesh geo={BOX} color="#facc15" position={[0, 2.5, 0]} scale={[0.92, 0.62, 0.78]} />
+            <ToonMesh geo={BOX} color="#dc2626" emissive="#ef4444" emissiveIntensity={0.6 + 0.5 * Math.sin(t * 8)} position={[0, 2.92, 0.28]} scale={[0.26, 0.2, 0.26]} />
+            <ToonMesh geo={CYL} color="#94a3b8" position={[0, 1.45, 0]} rotation={[0, t * 10, 0]} scale={[0.34, 1.8, 0.34]} />
+            <ToonMesh geo={CONE} color="#cbd5e1" position={[0, 0.42, 0]} rotation={[Math.PI, t * 14, 0]} scale={[0.52, 0.9, 0.52]} />
           </group>
         </group>
       ) : kind === 'ocean' ? (
@@ -177,6 +214,24 @@ export const DynamicOutdoorSet: React.FC<{kind: OutdoorKind; f: number}> = ({kin
           {[-5, -2, 2.5, 5.5].map((hx, hi) => (
             <ToonMesh key={hi} geo={CONE} color={hi % 2 === 0 ? '#f1f5f9' : '#334155'} position={[hx, 1.7 + (hi % 2) * 0.6, -5.0]} scale={[3.4, 3.6, 3.4]} />
           ))}
+        </group>
+      ) : kind === 'desert' ? (
+        <group>
+          {/* Warm sandy desert terrain + rocks + distant dunes */}
+          <ToonMesh geo={BOX} color="#d9a86c" position={[0, -0.12, 1.5]} scale={[26, 0.24, 18]} inkScale={1.01} />
+          <ToonMesh geo={SPH} color="#c28e52" position={[-3.2, 0.2, -5.0]} scale={[4.8, 1.6, 3.2]} />
+          <ToonMesh geo={SPH} color="#c28e52" position={[3.4, 0.3, -5.4]} scale={[5.4, 1.9, 3.4]} />
+          <ToonMesh geo={CYL} color="#0f766e" position={[0, 0.52, -1.75]} rotation={[0, 0, Math.PI / 2]} scale={[0.38, 6.2, 0.38]} />
+          <ToonMesh geo={TOR} color="#0f766e" position={[0, 0.52, -1.75]} rotation={[0, 0, 0]} scale={[1.35, 1.35, 0.45]} />
+        </group>
+      ) : kind === 'airfield' ? (
+        <group>
+          <ToonMesh geo={BOX} color="#4d7c4f" position={[0, -0.12, 1.5]} scale={[24, 0.24, 18]} inkScale={1.01} />
+          <ToonMesh geo={BOX} color="#64748b" position={[0, 0.02, 0.5]} scale={[5.2, 0.05, 14]} inkScale={1.01} />
+          {/* Wooden Hangar silhouette + red triplane tail */}
+          <ToonMesh geo={BOX} color="#78350f" position={[-1.4, 1.6, -3.4]} scale={[4.5, 3.2, 2.4]} />
+          <ToonMesh geo={CYL} color="#dc2626" position={[1.4, 0.72, -2.1]} rotation={[0, -0.45, Math.PI / 2]} scale={[0.42, 2.2, 0.42]} />
+          <ToonMesh geo={BOX} color="#dc2626" position={[1.4, 1.05, -2.1]} rotation={[0, -0.45, 0]} scale={[0.55, 0.08, 2.6]} />
         </group>
       ) : (
         <group>

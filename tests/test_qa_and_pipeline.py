@@ -1018,6 +1018,35 @@ def test_remotion_kit_prepare_project_multi_zone_and_word_sync(tmp_path: Path) -
     # Grounded cafe table synthesized cleanly + continuous multi-key takes generated
     assert '31.4' in tk
     assert 'move: "arc"' in tk or 'move: "dolly"' in tk
+    assert "registerCustomLooks(CUSTOM_LOOKS)" in st
+    assert "...seq(s.lf," in st
+    assert (vid_dir_en / "StorySet.tsx").exists()
+    tsx_txt = (vid_dir_en / "StorySet.tsx").read_text(encoding="utf-8")
+    assert "export const StorySet" in tsx_txt
+
+
+def test_library_zone_and_hinglish_caption_romanizer() -> None:
+    from creatoros.llm import _ensure_roman_hinglish_captions, LLMRouter
+    from creatoros.remotion_renderer import _resolve_zone
+
+    sb_lib = StoryboardBeat(
+        beat_id="b1",
+        narration="The librarian opened the ancient glowing book on the oak table.",
+        scene_type=SceneType.HOOK_CARD,
+        setting="library_hall",
+        story_objects=["ancient_book"],
+        source_fact_ids=[],
+    )
+    assert _resolve_zone(sb_lib, "Mystery Library")["roomKind"] == "library"
+
+    payload = {
+        "title_candidates": ["12km तक ड्रिल की"],
+        "beats": [{"beat_id": "b1", "caption": "5km पर 180°C, drill fail हो गया", "headline": "गहराई"}],
+    }
+    router = LLMRouter(Settings(GEMINI_API_KEY="", GROQ_API_KEY="", OPENROUTER_API_KEY=""))
+    _ensure_roman_hinglish_captions(payload, router)
+    assert not any("\u0900" <= ch <= "\u097f" for ch in payload["title_candidates"][0])
+    assert not any("\u0900" <= ch <= "\u097f" for ch in payload["beats"][0]["caption"])
 
 
 def test_composer_stitched_video_override_skips_burn_subtitles(monkeypatch, tmp_path: Path) -> None:
