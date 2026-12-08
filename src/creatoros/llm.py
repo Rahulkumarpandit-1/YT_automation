@@ -1531,7 +1531,7 @@ def _sanitize_storyboard_payload(
     def _map_setting(raw: str) -> str:
         s = (raw or "").strip().lower()
         toks = set(re.findall(r"[a-z0-9]+", s))
-        if visual_style == "remotion_kit":
+        if visual_style in ("remotion_kit", "ricks_v11"):
             if s in {"library_hall", "earth_crust", "desert_pipeline", "airfield_sky", "grocery_store"}:
                 return s
             if toks & {"library", "archive", "bookstore", "study", "reading"}:
@@ -2151,7 +2151,7 @@ def _sanitize_storyboard_payload(
         if mid not in valid_media_set:
             mid = None
         if beat.get("scene_type") == SceneType.HOOK_CARD.value:
-            if mid is None and valid_media and visual_style not in ("cartoon", "remotion_kit"):
+            if mid is None and valid_media and visual_style not in ("cartoon", "remotion_kit", "ricks_v11"):
                 mid = valid_media[0]
         elif beat.get("scene_type") in (SceneType.ARCHIVAL_MEDIA.value, SceneType.STOCK_CLIP.value):
             if mid is None:
@@ -2174,7 +2174,7 @@ def _sanitize_storyboard_payload(
         )
 
     # Auto-split overly long (>= 18 words) creative animated beats only at natural clause/punctuation boundaries
-    if is_creative and visual_style in ("cartoon", "remotion_kit"):
+    if is_creative and visual_style in ("cartoon", "remotion_kit", "ricks_v11"):
         raw_beats = list(payload.get("beats") or [])
         if 3 <= len(raw_beats) <= 8:
             alt_cams = ["close_up", "over_shoulder", "dramatic_zoom", "dutch_tilt", "reaction_cut", "two_shot"]
@@ -2257,7 +2257,7 @@ def _ensure_distinct_adjacent_cameras(beats: list[dict[str, Any]], cam_pool: lis
 def enrich_locations_and_secondary_cast(payload: dict[str, Any], *, visual_style: str = "cartoon") -> None:
     """Enforce 3-4 distinct story locations (>= 5 beats) and visually distinct secondary cast styling."""
     final_beats = payload.get("beats") or []
-    if visual_style in ("cartoon", "remotion_kit") and isinstance(final_beats, list) and len(final_beats) >= 5:
+    if visual_style in ("cartoon", "remotion_kit", "ricks_v11") and isinstance(final_beats, list) and len(final_beats) >= 5:
         companion_map = {
             "apartment_room": ["city_avenue", "cafe_street", "office_desk"],
             "office_desk": ["city_avenue", "cafe_street", "courtroom"],
@@ -2617,7 +2617,7 @@ def generate_grounded_script(
     is_creative = resolved_genre in _CREATIVE_STORY_MODES
     hook_word_limit = _resolve_hook_word_limit(language, settings=settings)
     hook_schema_block = ""
-    if visual_style in ("cartoon", "remotion_kit") and aspect_ratio == AspectRatio.SHORTS:
+    if visual_style in ("cartoon", "remotion_kit", "ricks_v11") and aspect_ratio == AspectRatio.SHORTS:
         script_rule = (
             "In HINGLISH/HINDI: EVERY spoken `opener` MUST be written strictly in DEVANAGARI HINDI SCRIPT (देवनागरी हिंदी e.g. 'रात के 3 बजे फ्रिज अपने आप खुला!'), "
             "NEVER Roman Latin script like 'Raat ke 3 baje...', while `caption` stays Roman Hinglish! "
@@ -2669,7 +2669,7 @@ def generate_grounded_script(
             "  AVOID BAD STIFF WRITING LIKE: 'I ate a forbidden mint and saw history erased. The flavor remains.'\n"
         )
 
-    if is_creative and visual_style in ("cartoon", "remotion_kit") and aspect_ratio == AspectRatio.SHORTS:
+    if is_creative and visual_style in ("cartoon", "remotion_kit", "ricks_v11") and aspect_ratio == AspectRatio.SHORTS:
         target_words = "85 to 125 words total STRICTLY (35-52 seconds spoken — tight RicksClips curiosity arc!)"
         beat_count = "7 to 10 crisp punchy scenes (10-15 words per beat, 2.5-4.5s continuous visual takes!)"
         genre_guide = _STORY_STYLE_GUIDES.get(resolved_genre, _STORY_STYLE_GUIDES["twist_story"]) + (
@@ -2782,7 +2782,7 @@ def generate_grounded_script(
             "  ]\n"
             "}"
         )
-    elif visual_style in ("cartoon", "remotion_kit") and aspect_ratio == AspectRatio.SHORTS:
+    elif visual_style in ("cartoon", "remotion_kit", "ricks_v11") and aspect_ratio == AspectRatio.SHORTS:
         target_words = "90 to 125 words total (35-48 seconds spoken)"
         beat_count = "6 to 8 fast visual beats (10-16 words per beat, 2.5-5s continuous takes)"
         draft_system = (
@@ -3014,7 +3014,7 @@ def generate_grounded_script(
         # Enforce 6-8 vivid visual beats on live Remotion/Cartoon Shorts (never collapse to 3 rushed beats!)
         is_fake_test_key = bool(settings.gemini_api_key) and len(settings.gemini_api_key) < 25
         if (
-            visual_style in ("cartoon", "remotion_kit")
+            visual_style in ("cartoon", "remotion_kit", "ricks_v11")
             and aspect_ratio == AspectRatio.SHORTS
             and isinstance(payload, dict)
             and isinstance(payload.get("beats"), list)
@@ -3046,9 +3046,9 @@ def generate_grounded_script(
             router=router,
             lang_block=lang_block,
             settings=settings,
-            allow_llm_refinements=bool(visual_style in ("cartoon", "remotion_kit") and aspect_ratio == AspectRatio.SHORTS),
+            allow_llm_refinements=bool(visual_style in ("cartoon", "remotion_kit", "ricks_v11") and aspect_ratio == AspectRatio.SHORTS),
         )
-        if chosen_final and visual_style in ("cartoon", "remotion_kit") and aspect_ratio == AspectRatio.SHORTS:
+        if chosen_final and visual_style in ("cartoon", "remotion_kit", "ricks_v11") and aspect_ratio == AspectRatio.SHORTS:
             chosen_final = _verify_hook_claims_against_sources(
                 router,
                 chosen_hook=chosen_final,
@@ -3068,7 +3068,7 @@ def generate_grounded_script(
                     if chosen_final.get("rank_reason"):
                         c_item["rank_reason"] = chosen_final["rank_reason"]
         if (
-            visual_style in ("cartoon", "remotion_kit")
+            visual_style in ("cartoon", "remotion_kit", "ricks_v11")
             and aspect_ratio == AspectRatio.SHORTS
             and scored_final
             and not any(c.get("valid") for c in scored_final)
@@ -3120,7 +3120,7 @@ def generate_grounded_script(
             is_creative=is_creative,
             fallback_facts=fallback_facts,
         )
-        if visual_style in ("cartoon", "remotion_kit"):
+        if visual_style in ("cartoon", "remotion_kit", "ricks_v11"):
             payload, vis_report, upgraded_by_groq = audit_script_with_groq(
                 payload,
                 settings,

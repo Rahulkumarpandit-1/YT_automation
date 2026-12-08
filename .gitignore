@@ -21,8 +21,13 @@ output/
 *.onnx
 *.bin
 
-# Remotion Studio dependencies & ephemeral auto_job build files
+# Remotion Studio & RicksClips V1.1 dependencies & ephemeral builds
 animated-shorts-kit/code/node_modules/
 animated-shorts-kit/code/out/
 animated-shorts-kit/code/src/videos/auto_job/
 animated-shorts-kit/code/public/auto_job/
+ricksclips-v11-kit/templates/threejs_film/node_modules/
+ricksclips-v11-kit/episodes/
+ricksclips-v11-kit/templates/vector2d_characters/views_golden/
+ricksclips-v11-kit/templates/vector2d_characters/sheets_png/
+ricksclips-v11-kit/templates/vector2d_characters/faces_png/

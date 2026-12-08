@@ -104,7 +104,7 @@ class Settings(BaseSettings):
 
     # Video defaults
     default_aspect_ratio: Literal["9:16", "16:9"] = "9:16"
-    default_visual_style: Literal["cartoon", "documentary"] = "cartoon"
+    default_visual_style: Literal["ricks_v11", "cartoon", "remotion_kit", "documentary"] = "ricks_v11"
     default_fps: int = 30
     animate_on_twos: bool = True
     render_quality: Literal["fast", "balanced", "rich"] = Field(default="balanced", alias="CREATOROS_RENDER_QUALITY")

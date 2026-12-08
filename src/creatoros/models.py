@@ -18,6 +18,7 @@ class VisualStyle(StrEnum):
     CARTOON = "cartoon"
     DOCUMENTARY = "documentary"
     REMOTION_KIT = "remotion_kit"
+    RICKS_V11 = "ricks_v11"
 
 
 class StoryMode(StrEnum):
@@ -496,7 +497,7 @@ class SchedulerSettings(BaseModel):
     preferred_publish_times_utc: list[str] = Field(default_factory=list)
     videos_per_run: int = Field(default=1, ge=1, le=5)
     aspect_ratio: AspectRatio = AspectRatio.SHORTS
-    visual_style: VisualStyle = VisualStyle.REMOTION_KIT
+    visual_style: VisualStyle = VisualStyle.RICKS_V11
     story_mode: StoryMode = StoryMode.AUTO
     language: Language = Language.HINGLISH
     voice: str = Field(default="Puck", max_length=32)

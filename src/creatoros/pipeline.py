@@ -256,6 +256,108 @@ class VideoFactoryPipeline:
         )
         return script, aligned_beats, vis_crit
 
+    def _render_ricks_v11(
+        self,
+        *,
+        script: VideoScript,
+        aligned_beats: list[AlignedBeat],
+        narration_wav: Path,
+        final_mp4: Path,
+        work_dir: Path,
+        script_path: Path,
+        aligned_path: Path,
+        ass_path: Path,
+        aspect_ratio: AspectRatio,
+        effective_lang: str,
+        emit: Callable[[str, int, str], None],
+        use_vision: bool = True,
+    ) -> tuple[VideoScript, list[AlignedBeat], dict[str, Any]]:
+        """Render RicksClips V1.1 video: PBR look3d sets + 150-cast vector2d puppets + 42 film_plan gates + Vision QA."""
+        from creatoros.ricks_v11_renderer import RicksV11Renderer
+
+        vis_dir = work_dir / "visuals"
+        vis_dir.mkdir(parents=True, exist_ok=True)
+        v11 = RicksV11Renderer(settings=self.settings)
+
+        emit("render_3d", 44, f"Building RicksClips V1.1 PBR sets & baking 42-gate plan ({len(aligned_beats)} scenes)...")
+        pre_info = v11.render_keyframes_preview(script, aligned_beats, vis_dir)
+        (work_dir / "ricks_v11_gates.json").write_text(json.dumps(pre_info, indent=2), encoding="utf-8")
+
+        vis_crit = evaluate_rendered_keyframes(
+            script,
+            vis_dir,
+            settings=self.settings,
+            use_vision=use_vision,
+        )
+        for _judge_round in range(2):
+            repairs = _apply_visual_critique_fixes(
+                script,
+                aligned_beats,
+                vis_crit,
+                settings=self.settings,
+                score_threshold=82,
+                max_beats=4,
+            )
+            low_score = int(vis_crit.get("overall_visual_score", 88) or 88) < 82 or bool(vis_crit.get("flagged_beats"))
+            if not repairs and not (use_vision and low_score):
+                break
+            emit("render_3d", 52 + _judge_round * 4, f"Vision Judge upgrading V1.1 sets & acting (round {_judge_round + 1})...")
+            script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
+            repaired_sets = v11.repair_sets_from_critique(script, aligned_beats, vis_crit)
+            v11.prepare_project(script, aligned_beats, set_overrides=repaired_sets)
+            v11.render_keyframes_preview(script, aligned_beats, vis_dir, reuse_sets=True)
+            vis_crit = evaluate_rendered_keyframes(
+                script,
+                vis_dir,
+                settings=self.settings,
+                use_vision=bool(use_vision and _judge_round == 0),
+            )
+        (work_dir / "visual_critique.json").write_text(json.dumps(vis_crit, indent=2), encoding="utf-8")
+        try:
+            record_qa_learning(script, vis_crit, self.settings)
+        except Exception:
+            pass
+
+        emit("render_3d", 64, "Rendering full 1080x1920 30fps RicksClips V1.1 animation...")
+        v11_raw_mp4 = work_dir / "ricks_v11_raw.mp4"
+        v11.render_video(
+            script,
+            aligned_beats,
+            narration_wav,
+            v11_raw_mp4,
+            aspect_ratio=aspect_ratio,
+            raw_only=True,
+            reuse_prepared=True,
+        )
+
+        emit("compose", 88, "Mastering narration, SFX, ambient music, -14 LUFS & kinetic subtitles...")
+        composer = VideoComposer(self.settings)
+        composer.compose(
+            script=script,
+            aligned_beats=aligned_beats,
+            narration_wav=narration_wav,
+            ass_path=ass_path,
+            out_video_path=final_mp4,
+            work_dir=work_dir,
+            stitched_video_override=v11_raw_mp4,
+            burn_subtitles=True,
+        )
+
+        for ab in aligned_beats:
+            ab.visual_path = str(final_mp4)
+        aligned_path.write_text(json.dumps([ab.model_dump() for ab in aligned_beats], indent=2), encoding="utf-8")
+
+        thumb_png = work_dir / "thumbnail.png"
+        subprocess_mod = __import__("subprocess")
+        subprocess_mod.run(
+            [
+                str(self.settings.resolve_ffmpeg()), "-y", "-loglevel", "error",
+                "-ss", "0.5", "-i", str(final_mp4), "-frames:v", "1", str(thumb_png),
+            ],
+            check=False,
+        )
+        return script, aligned_beats, vis_crit
+
     def run(
         self,
         topic: str,
@@ -306,10 +408,10 @@ class VideoFactoryPipeline:
             try:
                 effective_style = VisualStyle(str(raw_vs))
             except ValueError:
-                effective_style = VisualStyle.REMOTION_KIT
+                effective_style = VisualStyle.RICKS_V11
         else:
-            effective_style = VisualStyle.REMOTION_KIT if job.aspect_ratio == AspectRatio.SHORTS else VisualStyle.DOCUMENTARY
-        is_story_anim = effective_style in (VisualStyle.CARTOON, VisualStyle.REMOTION_KIT)
+            effective_style = VisualStyle.RICKS_V11 if job.aspect_ratio == AspectRatio.SHORTS else VisualStyle.DOCUMENTARY
+        is_story_anim = effective_style in (VisualStyle.CARTOON, VisualStyle.REMOTION_KIT, VisualStyle.RICKS_V11)
         has_custom_script = bool(custom_script and custom_script.strip())
         use_exact_custom_lines = has_custom_script and preserve_exact_script
 
@@ -553,7 +655,27 @@ class VideoFactoryPipeline:
                         words_per_chunk=2,
                         caption_colors=resolved_profile.caption_colors,
                     )
-                    if effective_style == VisualStyle.REMOTION_KIT:
+                    if effective_style == VisualStyle.RICKS_V11:
+                        script, aligned_beats, _vis_crit = self._render_ricks_v11(
+                            script=script,
+                            aligned_beats=aligned_beats,
+                            narration_wav=narration_wav,
+                            final_mp4=final_mp4,
+                            work_dir=work_dir,
+                            script_path=script_path,
+                            aligned_path=aligned_path,
+                            ass_path=ass_path,
+                            aspect_ratio=job.aspect_ratio,
+                            effective_lang=effective_lang,
+                            emit=_emit,
+                            use_vision=bool(self.settings.gemini_api_key),
+                        )
+                        job = self.store.update_status(
+                            job.job_id,
+                            JobStatus.RENDERED,
+                            output_video_path=str(final_mp4),
+                        )
+                    elif effective_style == VisualStyle.REMOTION_KIT:
                         script, aligned_beats, _vis_crit = self._render_remotion_kit(
                             script=script,
                             aligned_beats=aligned_beats,
@@ -715,7 +837,22 @@ class VideoFactoryPipeline:
                 if is_story_anim and job.aspect_ratio == AspectRatio.SHORTS:
                     missing_vis = any(not ab.visual_path or not Path(ab.visual_path).exists() for ab in aligned_beats)
                     if missing_vis:
-                        if effective_style == VisualStyle.REMOTION_KIT:
+                        if effective_style == VisualStyle.RICKS_V11:
+                            script, aligned_beats, _ = self._render_ricks_v11(
+                                script=script,
+                                aligned_beats=aligned_beats,
+                                narration_wav=narration_wav,
+                                final_mp4=final_mp4,
+                                work_dir=work_dir,
+                                script_path=script_path,
+                                aligned_path=aligned_path,
+                                ass_path=ass_path,
+                                aspect_ratio=job.aspect_ratio,
+                                effective_lang=effective_lang,
+                                emit=_emit,
+                                use_vision=bool(self.settings.gemini_api_key),
+                            )
+                        elif effective_style == VisualStyle.REMOTION_KIT:
                             script, aligned_beats, _ = self._render_remotion_kit(
                                 script=script,
                                 aligned_beats=aligned_beats,
@@ -851,7 +988,22 @@ class VideoFactoryPipeline:
                             words_per_chunk=2,
                             caption_colors=resolved_profile.caption_colors,
                         )
-                        if effective_style == VisualStyle.REMOTION_KIT:
+                        if effective_style == VisualStyle.RICKS_V11:
+                            script, aligned_beats, _ = self._render_ricks_v11(
+                                script=script,
+                                aligned_beats=aligned_beats,
+                                narration_wav=narration_wav,
+                                final_mp4=final_mp4,
+                                work_dir=work_dir,
+                                script_path=script_path,
+                                aligned_path=aligned_path,
+                                ass_path=ass_path,
+                                aspect_ratio=job.aspect_ratio,
+                                effective_lang=effective_lang,
+                                emit=_emit,
+                                use_vision=False,
+                            )
+                        elif effective_style == VisualStyle.REMOTION_KIT:
                             script, aligned_beats, _ = self._render_remotion_kit(
                                 script=script,
                                 aligned_beats=aligned_beats,
@@ -875,7 +1027,7 @@ class VideoFactoryPipeline:
                         write_kinetic_ass_subtitles(aligned_beats, ass_path, width=width, height=height, aspect_ratio=job.aspect_ratio)
                         aligned_beats = VisualRenderer(self.settings).render_beats(script, aligned_beats, dossier.media_candidates, work_dir / "visuals", aspect_ratio=job.aspect_ratio)
 
-                    if not (effective_style == VisualStyle.REMOTION_KIT and final_mp4.exists()):
+                    if not (effective_style in (VisualStyle.REMOTION_KIT, VisualStyle.RICKS_V11) and final_mp4.exists()):
                         aligned_path.write_text(json.dumps([ab.model_dump() for ab in aligned_beats], indent=2), encoding="utf-8")
                         composer2 = VideoComposer(self.settings)
                         composer2.compose(script=script, aligned_beats=aligned_beats, narration_wav=narration_wav, ass_path=ass_path, out_video_path=final_mp4, work_dir=work_dir)
