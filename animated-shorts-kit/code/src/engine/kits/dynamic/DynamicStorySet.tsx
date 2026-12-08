@@ -3,7 +3,7 @@ import React, {useMemo} from 'react';
 import * as THREE from 'three';
 import {LOOK_RAMP as ramp, lookToon} from '../../look/look';
 import {type V3} from '../../core/clock';
-import {BookshelfWall} from './CanvasProps';
+import {AnimTreeProp, BookshelfWall} from './CanvasProps';
 
 const INK = '#241726';
 const inkMat = new THREE.MeshBasicMaterial({color: INK, side: THREE.BackSide});
@@ -44,7 +44,8 @@ const ToonMesh: React.FC<{
   emissiveIntensity?: number;
   opacity?: number;
   inkScale?: number;
-}> = ({geo, color, position = [0, 0, 0], rotation = [0, 0, 0], scale = [1, 1, 1], emissive, emissiveIntensity = 0.6, opacity = 1, inkScale = 1.035}) => {
+  gloss?: number;
+}> = ({geo, color, position = [0, 0, 0], rotation = [0, 0, 0], scale = [1, 1, 1], emissive, emissiveIntensity = 0.6, opacity = 1, inkScale = 1.035, gloss = 0.06}) => {
   const mat = useMemo(() => {
     const opts: any = {color};
     if (emissive && emissive !== '#000000') {
@@ -55,8 +56,8 @@ const ToonMesh: React.FC<{
       opts.transparent = true;
       opts.opacity = opacity;
     }
-    return opacity < 1 ? new THREE.MeshToonMaterial({gradientMap: ramp, ...opts}) : lookToon(opts, 0.5);
-  }, [color, emissive, emissiveIntensity, opacity]);
+    return opacity < 1 ? new THREE.MeshToonMaterial({gradientMap: ramp, ...opts}) : lookToon(opts, gloss);
+  }, [color, emissive, emissiveIntensity, opacity, gloss]);
 
   return (
     <group position={position} rotation={rotation} scale={scale}>
@@ -84,21 +85,42 @@ export const DynamicRoomSet: React.FC<{kind: RoomKind; f: number}> = ({kind, f})
   return (
     <group position={[ox, 0, oz]}>
       {/* Floor & base trim */}
-      <ToonMesh geo={BOX} color={floorCol} position={[0, -0.1, 1.5]} scale={[14, 0.2, 10]} inkScale={1.01} />
+      <ToonMesh geo={BOX} color={floorCol} position={[0, -0.1, 1.5]} scale={[14, 0.2, 10]} inkScale={1.01} gloss={0} />
+      {/* Woven area rug + framed wall art + potted corner greenery */}
+      <ToonMesh geo={BOX} color={kind === 'lab' ? '#64748b' : (kind === 'vault' ? '#7f1d1d' : '#9a3412')} position={[0, 0.008, 0.2]} scale={[3.8, 0.02, 2.5]} inkScale={1.01} gloss={0} />
+      <ToonMesh geo={BOX} color="#fed7aa" position={[0, 0.012, 0.2]} scale={[3.4, 0.016, 2.15]} inkScale={1.005} gloss={0} />
+      {kind !== 'vault' && (
+        <group position={[1.95, 0, -2.35]}>
+          <ToonMesh geo={CYL} color="#92400e" position={[0, 0.28, 0]} scale={[0.42, 0.56, 0.42]} gloss={0} />
+          <ToonMesh geo={SPH} color="#15803d" position={[0, 0.78, 0]} scale={[0.68, 0.74, 0.68]} gloss={0} />
+          <ToonMesh geo={SPH} color="#22c55e" position={[0.16, 0.96, 0.08]} scale={[0.45, 0.48, 0.45]} gloss={0} />
+        </group>
+      )}
+      {kind !== 'lab' && kind !== 'library' && (
+        <group position={[1.85, 2.75, -3.02]}>
+          <ToonMesh geo={BOX} color="#451a03" position={[0, 0, 0]} scale={[1.45, 1.05, 0.08]} gloss={0} />
+          <ToonMesh geo={BOX} color="#fef3c7" position={[0, 0, 0.04]} scale={[1.22, 0.82, 0.03]} inkScale={1.01} gloss={0} />
+          <ToonMesh geo={SPH} color="#0284c7" position={[-0.2, 0.05, 0.06]} scale={[0.42, 0.32, 0.02]} inkScale={1.0} gloss={0} />
+        </group>
+      )}
       {/* Back wall & side wings */}
-      <ToonMesh geo={BOX} color={wallCol} position={[0, 3.2, -3.2]} scale={[14, 6.6, 0.25]} inkScale={1.01} />
-      <ToonMesh geo={BOX} color={wallCol} position={[-6.8, 3.2, 1.5]} scale={[0.25, 6.6, 10]} inkScale={1.01} />
-      <ToonMesh geo={BOX} color={wallCol} position={[6.8, 3.2, 1.5]} scale={[0.25, 6.6, 10]} inkScale={1.01} />
+      <ToonMesh geo={BOX} color={wallCol} position={[0, 3.2, -3.2]} scale={[14, 6.6, 0.25]} inkScale={1.01} gloss={0} />
+      <ToonMesh geo={BOX} color={wallCol} position={[-6.8, 3.2, 1.5]} scale={[0.25, 6.6, 10]} inkScale={1.01} gloss={0} />
+      <ToonMesh geo={BOX} color={wallCol} position={[6.8, 3.2, 1.5]} scale={[0.25, 6.6, 10]} inkScale={1.01} gloss={0} />
       {/* Baseboard */}
-      <ToonMesh geo={BOX} color="#4a2e1d" position={[0, 0.18, -3.02]} scale={[13.5, 0.36, 0.12]} />
-      {/* Large Window with warm sky tint */}
-      <ToonMesh geo={BOX} color="#5a3c26" position={[-2.2, 2.75, -3.0]} scale={[3.0, 2.3, 0.16]} />
+      <ToonMesh geo={BOX} color="#4a2e1d" position={[0, 0.18, -3.02]} scale={[13.5, 0.36, 0.12]} gloss={0} />
+      {/* Large Window with warm sky tint & warm window beam */}
+      <ToonMesh geo={BOX} color="#5a3c26" position={[-2.2, 2.75, -3.0]} scale={[3.0, 2.3, 0.16]} gloss={0} />
       <mesh position={[-2.2, 2.75, -2.9]}>
         <boxGeometry args={[2.65, 1.95, 0.06]} />
-        <meshBasicMaterial color="#bfe0f7" />
+        <meshBasicMaterial color="#cde7fa" />
       </mesh>
-      <ToonMesh geo={BOX} color="#5a3c26" position={[-2.2, 2.75, -2.85]} scale={[0.1, 2.0, 0.08]} />
-      <ToonMesh geo={BOX} color="#5a3c26" position={[-2.2, 2.75, -2.85]} scale={[2.7, 0.1, 0.08]} />
+      <mesh position={[-1.4, 1.6, -1.6]} rotation={[0.42, 0.18, -0.22]}>
+        <planeGeometry args={[2.2, 3.4]} />
+        <meshBasicMaterial color="#fef08a" transparent opacity={0.14} depthWrite={false} side={THREE.DoubleSide} />
+      </mesh>
+      <ToonMesh geo={BOX} color="#5a3c26" position={[-2.2, 2.75, -2.85]} scale={[0.1, 2.0, 0.08]} gloss={0} />
+      <ToonMesh geo={BOX} color="#5a3c26" position={[-2.2, 2.75, -2.85]} scale={[2.7, 0.1, 0.08]} gloss={0} />
 
       {/* Hero interior furniture pushed cleanly behind cast z (~ -1.6 to -0.7 local, actors at z = 0..1.4) */}
       {(kind === 'office' || kind === 'court' || kind === 'lab') && (
@@ -158,6 +180,65 @@ export const DynamicOutdoorSet: React.FC<{kind: OutdoorKind; f: number}> = ({kin
 
   return (
     <group position={[ox, 0, oz]}>
+      {/* Sky dome backdrop, sun halo, drifting clouds & rolling horizon ridges so every outdoor scene has rich depth */}
+      {kind !== 'space' && (
+        <group>
+          <mesh position={[0, 6.5, -15.5]}>
+            <planeGeometry args={[46, 20]} />
+            <meshBasicMaterial color={kind === 'desert' ? '#93c5fd' : (kind === 'snow' ? '#bae6fd' : '#7dd3fc')} />
+          </mesh>
+          <mesh position={[0, 1.9, -15.2]}>
+            <planeGeometry args={[46, 7.5]} />
+            <meshBasicMaterial color={kind === 'desert' ? '#fde68a' : '#dbeafe'} transparent opacity={0.62} />
+          </mesh>
+          {/* Warm golden sun disc */}
+          <mesh position={[3.6, 5.7, -14.2]}>
+            <circleGeometry args={[0.92, 24]} />
+            <meshBasicMaterial color="#fef08a" />
+          </mesh>
+          <mesh position={[3.6, 5.7, -14.15]}>
+            <circleGeometry args={[0.56, 24]} />
+            <meshBasicMaterial color="#fffbeb" />
+          </mesh>
+          {/* Drifting sunlit fluffy clouds */}
+          {[
+            {x: -5.4, y: 5.5, z: -12.4, s: 1.05},
+            {x: -1.4, y: 6.1, z: -13.2, s: 0.92},
+            {x: 2.1, y: 5.1, z: -12.0, s: 0.85},
+            {x: 5.8, y: 5.8, z: -12.8, s: 1.0},
+          ].map((cl, ci) => {
+            const cx = cl.x + Math.sin(t * 0.25 + ci * 1.7) * 0.45;
+            return (
+              <group key={ci} position={[cx, cl.y, cl.z]} scale={[cl.s, cl.s, 0.35]}>
+                <mesh position={[0, 0, 0]}>
+                  <sphereGeometry args={[0.92, 12, 10]} />
+                  <meshBasicMaterial color="#ffffff" />
+                </mesh>
+                <mesh position={[-0.75, -0.14, 0]}>
+                  <sphereGeometry args={[0.68, 12, 10]} />
+                  <meshBasicMaterial color="#f8fafc" />
+                </mesh>
+                <mesh position={[0.78, -0.12, 0]}>
+                  <sphereGeometry args={[0.72, 12, 10]} />
+                  <meshBasicMaterial color="#f8fafc" />
+                </mesh>
+              </group>
+            );
+          })}
+          {/* Multi-layer hazy distant mountain/forest hills */}
+          {[-7.5, -2.5, 2.8, 7.6].map((hx, hi) => (
+            <ToonMesh
+              key={'mh' + hi}
+              geo={SPH}
+              color={kind === 'desert' ? (hi % 2 === 0 ? '#c28e52' : '#a16207') : (kind === 'snow' ? '#94a3b8' : (hi % 2 === 0 ? '#2b5e46' : '#1e4633'))}
+              position={[hx, 0.9 + (hi % 2) * 0.45, -10.4]}
+              scale={[8.8, 3.8 + (hi % 2) * 0.9, 2.8]}
+              inkScale={1.01}
+              gloss={0}
+            />
+          ))}
+        </group>
+      )}
       {kind === 'earth_crust' ? (
         <group>
           {/* Surface crust deck + cut-away geological rock strata behind characters */}
@@ -217,47 +298,115 @@ export const DynamicOutdoorSet: React.FC<{kind: OutdoorKind; f: number}> = ({kin
         </group>
       ) : kind === 'desert' ? (
         <group>
-          {/* Warm sandy desert terrain + rocks + distant dunes */}
-          <ToonMesh geo={BOX} color="#d9a86c" position={[0, -0.12, 1.5]} scale={[26, 0.24, 18]} inkScale={1.01} />
-          <ToonMesh geo={SPH} color="#c28e52" position={[-3.2, 0.2, -5.0]} scale={[4.8, 1.6, 3.2]} />
-          <ToonMesh geo={SPH} color="#c28e52" position={[3.4, 0.3, -5.4]} scale={[5.4, 1.9, 3.4]} />
-          <ToonMesh geo={CYL} color="#0f766e" position={[0, 0.52, -1.75]} rotation={[0, 0, Math.PI / 2]} scale={[0.38, 6.2, 0.38]} />
-          <ToonMesh geo={TOR} color="#0f766e" position={[0, 0.52, -1.75]} rotation={[0, 0, 0]} scale={[1.35, 1.35, 0.45]} />
+          {/* Warm sandy desert terrain + matte boulders + cacti + distant dunes */}
+          <ToonMesh geo={BOX} color="#d9a86c" position={[0, -0.12, 1.5]} scale={[26, 0.24, 18]} inkScale={1.01} gloss={0} />
+          <ToonMesh geo={SPH} color="#c28e52" position={[-3.2, 0.2, -5.0]} scale={[4.8, 1.6, 3.2]} gloss={0} />
+          <ToonMesh geo={SPH} color="#c28e52" position={[3.4, 0.3, -5.4]} scale={[5.4, 1.9, 3.4]} gloss={0} />
+          {[-2.8, 2.95].map((cx, ci) => (
+            <group key={ci} position={[cx, 0, -2.4 - ci * 0.4]} scale={[0.9, 0.9, 0.9]}>
+              <ToonMesh geo={CYL} color="#15803d" position={[0, 0.85, 0]} scale={[0.32, 1.7, 0.32]} gloss={0} />
+              <ToonMesh geo={CYL} color="#15803d" position={[-0.28, 0.95, 0]} scale={[0.18, 0.55, 0.18]} gloss={0} />
+              <ToonMesh geo={BOX} color="#15803d" position={[-0.14, 0.72, 0]} scale={[0.28, 0.16, 0.16]} gloss={0} />
+              <ToonMesh geo={CYL} color="#15803d" position={[0.28, 1.1, 0]} scale={[0.18, 0.5, 0.18]} gloss={0} />
+              <ToonMesh geo={BOX} color="#15803d" position={[0.14, 0.88, 0]} scale={[0.28, 0.16, 0.16]} gloss={0} />
+            </group>
+          ))}
+          <ToonMesh geo={SPH} color="#a16207" position={[-1.9, 0.25, -2.1]} scale={[0.95, 0.52, 0.75]} gloss={0} />
+          <ToonMesh geo={CYL} color="#0f766e" position={[0, 0.52, -1.75]} rotation={[0, 0, Math.PI / 2]} scale={[0.38, 6.2, 0.38]} gloss={0.1} />
+          <ToonMesh geo={TOR} color="#0f766e" position={[0, 0.52, -1.75]} rotation={[0, 0, 0]} scale={[1.35, 1.35, 0.45]} gloss={0.1} />
         </group>
       ) : kind === 'airfield' ? (
         <group>
-          <ToonMesh geo={BOX} color="#4d7c4f" position={[0, -0.12, 1.5]} scale={[24, 0.24, 18]} inkScale={1.01} />
-          <ToonMesh geo={BOX} color="#64748b" position={[0, 0.02, 0.5]} scale={[5.2, 0.05, 14]} inkScale={1.01} />
-          {/* Wooden Hangar silhouette + red triplane tail */}
-          <ToonMesh geo={BOX} color="#78350f" position={[-1.4, 1.6, -3.4]} scale={[4.5, 3.2, 2.4]} />
-          <ToonMesh geo={CYL} color="#dc2626" position={[1.4, 0.72, -2.1]} rotation={[0, -0.45, Math.PI / 2]} scale={[0.42, 2.2, 0.42]} />
-          <ToonMesh geo={BOX} color="#dc2626" position={[1.4, 1.05, -2.1]} rotation={[0, -0.45, 0]} scale={[0.55, 0.08, 2.6]} />
+          <ToonMesh geo={BOX} color="#3a6e3e" position={[0, -0.12, 1.5]} scale={[24, 0.24, 18]} inkScale={1.01} gloss={0} />
+          <ToonMesh geo={BOX} color="#64748b" position={[0, 0.02, 0.5]} scale={[4.4, 0.05, 14]} inkScale={1.01} gloss={0} />
+          {[-1.5, 0.3, 2.1].map((dz, di) => (
+            <ToonMesh key={di} geo={BOX} color="#e2e8f0" position={[0, 0.048, dz]} scale={[0.18, 0.015, 0.9]} inkScale={1.0} gloss={0} />
+          ))}
+          {/* Wooden Hangar + wind sock + red triplane tail */}
+          <ToonMesh geo={BOX} color="#78350f" position={[-1.6, 1.55, -3.7]} scale={[4.4, 3.1, 2.4]} gloss={0} />
+          <ToonMesh geo={CYL} color="#dc2626" position={[1.55, 0.72, -2.2]} rotation={[0, -0.45, Math.PI / 2]} scale={[0.42, 2.2, 0.42]} gloss={0.2} />
+          <ToonMesh geo={BOX} color="#dc2626" position={[1.55, 1.05, -2.2]} rotation={[0, -0.45, 0]} scale={[0.55, 0.08, 2.6]} gloss={0.2} />
         </group>
       ) : kind === 'forest' ? (
         <group>
-          {/* Lush meadow clearing + layered dark/bright forest hills behind characters */}
-          <ToonMesh geo={BOX} color="#3f7d3a" position={[0, -0.12, 1.5]} scale={[24, 0.24, 16]} inkScale={1.01} />
-          <ToonMesh geo={BOX} color="#92744a" position={[0, 0.02, 1.4]} scale={[5.8, 0.05, 11]} inkScale={1.01} />
-          {[-4.4, -2.5, 2.5, 4.4].map((tx, ti) => (
-            <group key={ti} position={[tx, 0, -2.8 - (ti % 2) * 0.8]}>
-              <ToonMesh geo={CYL} color="#6b4226" position={[0, 1.15, 0]} scale={[0.34, 2.3, 0.34]} />
-              <ToonMesh geo={SPH} color={ti % 2 === 0 ? '#15803d' : '#166534'} position={[0, 2.55, 0]} scale={[1.95, 1.75, 1.95]} />
+          {/* Lush matte emerald forest clearing + narrow stone footpath + cobblestone pavers + rustic split-rail fence & lanterns */}
+          <ToonMesh geo={BOX} color="#2d6a3e" position={[0, -0.12, 1.5]} scale={[26, 0.24, 18]} inkScale={1.01} gloss={0} />
+          <ToonMesh geo={BOX} color="#245532" position={[0, 0.0, -5.2]} scale={[24, 0.26, 5.2]} inkScale={1.01} gloss={0} />
+          {/* Narrow natural footpath + stepping stones instead of flat orange slab */}
+          <ToonMesh geo={BOX} color="#78716c" position={[0, 0.018, 1.1]} scale={[1.85, 0.04, 11.5]} inkScale={1.01} gloss={0} />
+          {[
+            {x: -0.42, z: 1.55, s: 0.48},
+            {x: 0.36, z: 0.75, s: 0.42},
+            {x: -0.28, z: -0.15, s: 0.5},
+            {x: 0.38, z: -1.1, s: 0.44},
+            {x: -0.22, z: -2.05, s: 0.46},
+          ].map((st, si) => (
+            <ToonMesh key={si} geo={CYL} color={si % 2 === 0 ? '#a8a29e' : '#94a3b8'} position={[st.x, 0.042, st.z]} scale={[st.s, 0.025, st.s * 0.85]} inkScale={1.02} gloss={0} />
+          ))}
+          {/* Rustic weathered wooden split-rail fence across midground + warm glowing cottage lanterns */}
+          {[-3.2, -1.9, -0.6, 0.6, 1.9, 3.2].map((fx, fi) => (
+            <ToonMesh key={'fp' + fi} geo={CYL} color="#4a3728" position={[fx, 0.42, -2.7]} scale={[0.13, 0.84, 0.13]} gloss={0} />
+          ))}
+          <ToonMesh geo={BOX} color="#5c4635" position={[0, 0.62, -2.7]} scale={[6.8, 0.09, 0.07]} gloss={0} />
+          <ToonMesh geo={BOX} color="#4a3728" position={[0, 0.32, -2.7]} scale={[6.8, 0.08, 0.06]} gloss={0} />
+          {[-1.9, 1.9].map((lx, li) => (
+            <group key={'fl' + li} position={[lx, 0.92, -2.7]}>
+              <ToonMesh geo={BOX} color="#334155" position={[0, 0.1, 0]} scale={[0.18, 0.22, 0.18]} gloss={0.1} />
+              <ToonMesh geo={SPH} color="#fef08a" emissive="#f59e0b" emissiveIntensity={1.15} position={[0, 0.08, 0]} scale={[0.14, 0.14, 0.14]} inkScale={1.0} gloss={0} />
             </group>
+          ))}
+          {/* Multi-layered matte AnimTreeProp woodland ring (never plastic single balls) */}
+          <AnimTreeProp position={[-2.65, 0, -3.55]} scale={0.95} />
+          <AnimTreeProp position={[2.65, 0, -3.65]} scale={0.98} />
+          <AnimTreeProp position={[-4.35, 0, -4.6]} scale={1.15} />
+          <AnimTreeProp position={[4.35, 0, -4.7]} scale={1.12} />
+          <AnimTreeProp position={[0.15, 0, -5.6]} scale={1.25} />
+          {/* Foreground/midground bushy undergrowth, mossy boulders & wildflower tufts */}
+          {[
+            {x: -2.05, z: -1.85, s: 0.72, c: '#15803d'},
+            {x: -1.55, z: -2.25, s: 0.56, c: '#166534'},
+            {x: 1.75, z: -2.15, s: 0.68, c: '#15803d'},
+            {x: 2.25, z: -1.75, s: 0.55, c: '#14532d'},
+          ].map((b, bi) => (
+            <ToonMesh key={'bu' + bi} geo={SPH} color={b.c} position={[b.x, b.s * 0.35, b.z]} scale={[b.s * 1.25, b.s * 0.78, b.s]} gloss={0} />
+          ))}
+          <ToonMesh geo={SPH} color="#64748b" position={[-1.45, 0.22, -1.65]} scale={[0.68, 0.45, 0.56]} gloss={0} />
+          <ToonMesh geo={SPH} color="#475569" position={[1.48, 0.19, -1.72]} scale={[0.58, 0.38, 0.48]} gloss={0} />
+          {[
+            {x: -1.25, z: 0.35, c: '#fde047'},
+            {x: -1.45, z: -0.45, c: '#f8fafc'},
+            {x: 1.28, z: 0.15, c: '#fde047'},
+            {x: 1.55, z: -0.75, c: '#f472b6'},
+          ].map((fl, fi) => (
+            <ToonMesh key={'fw' + fi} geo={SPH} color={fl.c} position={[fl.x, 0.08, fl.z]} scale={[0.12, 0.09, 0.12]} inkScale={1.01} gloss={0} />
           ))}
         </group>
       ) : (
         <group>
-          {/* Open green landscape / village plaza / cosmos floor */}
-          <ToonMesh geo={BOX} color={kind === 'space' ? '#1e1b4b' : '#4d7c4f'} position={[0, -0.1, 1.5]} scale={[22, 0.22, 16]} inkScale={1.01} />
+          {/* Detailed Cobblestone Village Plaza OR Space Cosmos */}
+          <ToonMesh geo={BOX} color={kind === 'space' ? '#1e1b4b' : '#336b3e'} position={[0, -0.1, 1.5]} scale={[24, 0.22, 18]} inkScale={1.01} gloss={0} />
           {kind !== 'space' && (
             <>
-              <ToonMesh geo={BOX} color="#a89e8e" position={[0, 0.02, 1.4]} scale={[5.5, 0.05, 10]} inkScale={1.01} />
-              {[-4.2, 4.2].map((tx, ti) => (
-                <group key={ti} position={[tx, 0, -2.8]}>
-                  <ToonMesh geo={CYL} color="#6b4226" position={[0, 1.1, 0]} scale={[0.32, 2.2, 0.32]} />
-                  <ToonMesh geo={SPH} color="#2f6f53" position={[0, 2.5, 0]} scale={[1.9, 1.6, 1.9]} />
+              <ToonMesh geo={BOX} color="#8b857e" position={[0, 0.018, 1.0]} scale={[3.4, 0.045, 11]} inkScale={1.01} gloss={0} />
+              {[-0.85, 0.0, 0.85].map((px, pi) => (
+                <ToonMesh key={'vp' + pi} geo={BOX} color="#a8a29e" position={[px, 0.043, -0.5 + (pi % 2) * 0.6]} scale={[0.62, 0.015, 0.55]} inkScale={1.01} gloss={0} />
+              ))}
+              {/* Cozy background cottages + park bench + vintage streetlamp + lush village trees */}
+              {[-3.1, 3.1].map((hx, hi) => (
+                <group key={'vh' + hi} position={[hx, 0, -4.7]}>
+                  <ToonMesh geo={BOX} color={hi === 0 ? '#f1e4c9' : '#e2d4b7'} position={[0, 1.1, 0]} scale={[2.4, 2.2, 1.8]} gloss={0} />
+                  <ToonMesh geo={CONE} color={hi === 0 ? '#7c3f28' : '#7f2424'} position={[0, 2.7, 0]} rotation={[0, Math.PI / 4, 0]} scale={[2.9, 1.25, 2.3]} gloss={0} />
+                  <ToonMesh geo={BOX} color="#fef08a" emissive="#f59e0b" emissiveIntensity={0.65} position={[-0.45, 1.35, 0.92]} scale={[0.45, 0.45, 0.06]} inkScale={1.01} gloss={0} />
+                  <ToonMesh geo={BOX} color="#78350f" position={[0.42, 0.68, 0.92]} scale={[0.52, 1.32, 0.08]} gloss={0} />
                 </group>
               ))}
+              <group position={[-1.95, 0, -2.45]}>
+                <ToonMesh geo={CYL} color="#1e293b" position={[0, 1.15, 0]} scale={[0.1, 2.3, 0.1]} gloss={0.15} />
+                <ToonMesh geo={SPH} color="#fef08a" emissive="#fbbf24" emissiveIntensity={1.1} position={[0, 2.38, 0]} scale={[0.28, 0.28, 0.28]} inkScale={1.01} gloss={0} />
+              </group>
+              <AnimTreeProp position={[-4.5, 0, -3.5]} scale={0.95} />
+              <AnimTreeProp position={[4.5, 0, -3.5]} scale={0.95} />
+              <AnimTreeProp position={[0.1, 0, -5.2]} scale={1.15} />
             </>
           )}
           {kind === 'space' && (

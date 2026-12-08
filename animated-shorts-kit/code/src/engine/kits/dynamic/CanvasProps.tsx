@@ -40,12 +40,13 @@ export const ToonPart: React.FC<{
   emissive?: string;
   emissiveIntensity?: number;
   inkScale?: number;
-}> = ({geo, shape = 'box', color, position = [0, 0, 0], rotation = [0, 0, 0], scale = [1, 1, 1], emissive, emissiveIntensity = 0.65, inkScale = 1.035}) => {
+  gloss?: number;
+}> = ({geo, shape = 'box', color, position = [0, 0, 0], rotation = [0, 0, 0], scale = [1, 1, 1], emissive, emissiveIntensity = 0.65, inkScale = 1.035, gloss = 0.14}) => {
   const g = geo || (shape === 'cyl' ? CYL : shape === 'sph' ? SPH : shape === 'cone' ? CONE : shape === 'torus' ? TOR : BOX);
   const mat = useMemo(() => {
     const opts: any = {color};
     if (emissive) { opts.emissive = emissive; opts.emissiveIntensity = emissiveIntensity; }
-    return lookToon(opts, 0.5);
+    return lookToon(opts, gloss);
   }, [color, emissive, emissiveIntensity]);
   return (
     <group position={position} rotation={rotation} scale={scale}>
@@ -352,17 +353,38 @@ export const AnimTreeProp: React.FC<{
   const cut = Math.max(0, Math.min(1, cutProgress));
   const gr = Math.max(0.05, Math.min(1, growProgress));
   const fallAngle = cut > 0 ? Math.pow(cut, 1.4) * (-Math.PI * 0.48) : 0;
+  const isGreen = leafColor.toLowerCase() === '#16a34a' || leafColor.toLowerCase() === '#22c55e';
+  const darkLeaf = isGreen ? '#14532d' : '#334155';
+  const midLeaf = isGreen ? '#15803d' : leafColor;
+  const brightLeaf = isGreen ? '#22c55e' : leafColor;
+  const tipLeaf = isGreen ? '#4ade80' : '#f8fafc';
   return (
     <group position={position} scale={[scale, scale, scale]}>
-      {/* Ground stump stays anchored cleanly */}
-      <ToonPart shape="cyl" color="#5c3318" position={[0, 0.24, 0]} scale={[0.42, 0.48, 0.42]} />
-      <ToonPart shape="cyl" color="#fde68a" position={[0, 0.485, 0]} scale={[0.37, 0.03, 0.37]} inkScale={1.01} />
-      {/* Upper trunk + canopy tilts smoothly during cut or scales up during planting/growth */}
-      <group position={[0, 0.48, 0]} rotation={[0, 0, fallAngle]} scale={[gr, gr, gr]}>
-        <ToonPart shape="cyl" color="#5c3318" position={[0, 0.78, 0]} scale={[0.34, 1.56, 0.34]} />
-        <ToonPart shape="sph" color={leafColor} position={[0, 1.82, 0]} scale={[1.38, 1.18, 1.38]} />
-        <ToonPart shape="sph" color="#22c55e" position={[-0.48, 1.56, 0.14]} scale={[0.85, 0.78, 0.85]} />
-        <ToonPart shape="sph" color="#15803d" position={[0.48, 1.6, -0.1]} scale={[0.88, 0.82, 0.88]} />
+      {/* Mossy root bed + flared buttress roots + heartwood stump */}
+      <ToonPart shape="cyl" color="#1e5c2e" position={[0, 0.03, 0]} scale={[0.92, 0.06, 0.92]} gloss={0} />
+      <ToonPart shape="cone" color="#3b2b1e" position={[-0.2, 0.12, 0.12]} rotation={[0.16, 0, 0.45]} scale={[0.14, 0.26, 0.14]} gloss={0} />
+      <ToonPart shape="cone" color="#3b2b1e" position={[0.21, 0.12, -0.09]} rotation={[-0.12, 0, -0.45]} scale={[0.14, 0.26, 0.14]} gloss={0} />
+      <ToonPart shape="cone" color="#2f2116" position={[0.02, 0.11, 0.21]} rotation={[-0.4, 0, 0]} scale={[0.13, 0.24, 0.13]} gloss={0} />
+      <ToonPart shape="cyl" color="#4a3728" position={[0, 0.25, 0]} scale={[0.42, 0.5, 0.42]} gloss={0} />
+      <ToonPart shape="cyl" color="#d97706" position={[0, 0.495, 0]} scale={[0.37, 0.03, 0.37]} inkScale={1.01} gloss={0} />
+      <ToonPart shape="cyl" color="#fde68a" position={[0, 0.505, 0]} scale={[0.26, 0.025, 0.26]} inkScale={1.01} gloss={0} />
+      {/* Upper tapered trunk + bark ribs + forked limbs + matte multi-layered canopy */}
+      <group position={[0, 0.49, 0]} rotation={[0, 0, fallAngle]} scale={[gr, gr, gr]}>
+        <ToonPart shape="cyl" color="#4a3728" position={[0, 0.72, 0]} scale={[0.32, 1.44, 0.32]} gloss={0} />
+        <ToonPart shape="box" color="#2f2116" position={[-0.13, 0.65, 0.09]} scale={[0.06, 1.15, 0.07]} gloss={0} />
+        <ToonPart shape="box" color="#3b2b1e" position={[0.12, 0.78, -0.08]} scale={[0.06, 1.1, 0.07]} gloss={0} />
+        <ToonPart shape="cyl" color="#4a3728" position={[-0.24, 1.24, 0.06]} rotation={[0.1, 0, 0.48]} scale={[0.15, 0.65, 0.15]} gloss={0} />
+        <ToonPart shape="cyl" color="#4a3728" position={[0.24, 1.3, -0.05]} rotation={[-0.08, 0, -0.46]} scale={[0.15, 0.68, 0.15]} gloss={0} />
+        {/* 9 asymmetric matte canopy puffs (no plastic white glare) */}
+        <ToonPart shape="sph" color={darkLeaf} position={[-0.48, 1.56, -0.14]} scale={[0.92, 0.76, 0.88]} gloss={0} />
+        <ToonPart shape="sph" color={darkLeaf} position={[0.46, 1.58, 0.1]} scale={[0.9, 0.74, 0.86]} gloss={0} />
+        <ToonPart shape="sph" color={midLeaf} position={[0, 1.72, -0.26]} scale={[1.15, 0.92, 1.0]} gloss={0} />
+        <ToonPart shape="sph" color={leafColor} position={[0, 1.88, 0.08]} scale={[1.28, 1.05, 1.16]} gloss={0} />
+        <ToonPart shape="sph" color={midLeaf} position={[-0.56, 1.72, 0.18]} scale={[0.82, 0.74, 0.78]} gloss={0} />
+        <ToonPart shape="sph" color={brightLeaf} position={[0.52, 1.82, -0.12]} scale={[0.8, 0.74, 0.78]} gloss={0} />
+        <ToonPart shape="sph" color={brightLeaf} position={[-0.18, 2.24, 0.12]} scale={[0.86, 0.72, 0.82]} gloss={0} />
+        <ToonPart shape="sph" color={tipLeaf} position={[0.24, 2.28, -0.04]} scale={[0.68, 0.58, 0.66]} gloss={0} />
+        <ToonPart shape="sph" color={tipLeaf} position={[0.02, 2.46, 0.04]} scale={[0.56, 0.44, 0.54]} gloss={0} />
       </group>
     </group>
   );
@@ -400,22 +422,25 @@ export const BurstParticles: React.FC<{
 }> = ({position = [0, 0.8, 0], progress, color = '#fbbf24', emissive = '', count = 6, spread = 0.75}) => {
   const u = Math.max(0, Math.min(1, progress));
   if (u <= 0.01 || u >= 0.99) return null;
-  const sScale = Math.sin(u * Math.PI) * 0.16;
+  const sScale = Math.sin(u * Math.PI) * 0.11;
   return (
     <group position={position}>
       {Array.from({length: count}).map((_, i) => {
         const a = (i / Math.max(1, count)) * Math.PI * 2 + 0.4;
         const r = u * spread * (0.65 + (i % 3) * 0.25);
         const py = Math.sin(u * Math.PI) * (0.42 + (i % 2) * 0.25);
+        const useChip = !emissive;
         return (
           <ToonPart
             key={i}
-            shape="sph"
-            color={color}
+            shape={useChip ? 'box' : 'sph'}
+            color={useChip && i % 2 === 1 ? '#fde68a' : color}
             emissive={emissive || undefined}
             emissiveIntensity={emissive ? 0.9 : 0}
             position={[Math.cos(a) * r, py, Math.sin(a) * r * 0.4]}
-            scale={[sScale, sScale, sScale]}
+            rotation={[u * 4 + i, i * 1.1, u * 3]}
+            scale={useChip ? [sScale * 1.25, sScale * 0.45, sScale * 0.65] : [sScale * 0.75, sScale * 0.75, sScale * 0.75]}
+            gloss={0}
           />
         );
       })}

@@ -609,11 +609,58 @@ class RemotionKitRenderer:
             )
             cart_push = f" C.push({{p: [{round(ox + 0.65, 3)}, 0, {round(oz + 0.1, 3)}], ry: -0.35}});" if has_cart else ""
 
+            # Spawn ambient background people (`bg: true`) in public/crowd places so scenes feel alive!
+            is_public_place = (
+                zone_info["zone"] in ("downtown", "grocery")
+                or zone_info["roomKind"] in ("library", "court", "lab")
+                or zone_info["outdoorKind"] in ("forest", "village", "airfield", "earth_crust")
+                or any(k in nar_low for k in ("crowd", "stranger", "people", "public", "watch", "audience", "log", "bheed"))
+            )
+            bg_pushes = ""
+            if is_public_place:
+                bg_pool = [
+                    w for w in ("woman", "shopper", "man", "oldman", "youngwoman", "baker", "paperboy", "cop", "nurse", "teacher", "shopper2", "rancher")
+                    if w not in actor_whos
+                ]
+                bg_slots = [
+                    (-2.05, -1.62),
+                    (2.05, -1.58),
+                    (-0.95, -2.18),
+                ]
+                n_bg = 3 if (
+                    zone_info["outdoorKind"] in ("forest", "village")
+                    or zone_info["zone"] in ("downtown", "grocery")
+                    or any(k in nar_low for k in ("crowd", "stranger", "people", "watch", "audience"))
+                ) else 2
+                hero_gaze = f"[{round(ox + last_x0, 2)}, 1.15, {round(oz + last_z0, 2)}]"
+                is_dramatic_beat = act in ("chop", "dig", "operate", "recoil") or expr in ("shock", "rage", "angry")
+                for bi in range(min(n_bg, len(bg_slots), len(bg_pool))):
+                    bw = bg_pool[(idx * 2 + bi) % len(bg_pool)]
+                    bx, bz = bg_slots[bi]
+                    if zone_info["roomKind"] == "library":
+                        b_seq = [[0, "read", "neutral"], [24, "lookSide", "surprised"]]
+                    elif is_dramatic_beat:
+                        b_seq = [[0, "lookSide", "surprised"], [16, "recoil", "shock"]]
+                    elif bi == 1:
+                        b_seq = [[0, "point", "surprised"], [20, "lookSide", "happy"]]
+                    elif bi == 0:
+                        b_seq = [[0, "walk", "neutral"], [24, "lookSide", "happy"]]
+                    else:
+                        b_seq = [[0, "talk", "happy"], [22, "lookSide", "smug"]]
+                    if bi == 0 and zone_info["roomKind"] != "library" and not is_dramatic_beat:
+                        b_path = [[0, bx - 0.25, bz], [24, bx + 0.15, bz]]
+                    else:
+                        b_path = [[0, bx, bz]]
+                    bg_pushes += (
+                        f" P.push({{who: {json.dumps(bw)}, bg: true, p: wp({round(ox, 3)}, {round(oz, 3)}, {json.dumps(b_path)}), "
+                        f"...seq(s.lf, {json.dumps(b_seq)}), gaze: {hero_gaze}}});"
+                    )
+
             stage_cases.append(
                 f"    case {json.dumps(ab.beat_id)}: "
                 f"P.push({{who: {json.dumps(lead_who)}, p: wp({round(ox, 3)}, {round(oz, 3)}, {json.dumps(path0)}), "
                 f"...seq(s.lf, {json.dumps(seq_lead)}), handProp: {json.dumps(hp0)}, talk: {talk0}, gaze: {gaze0}, sweat: {'true' if is_sweat else 'false'}, pointUp: {'true' if is_pt_up else 'false'}}});"
-                f"{p1_push}{cart_push} break;"
+                f"{p1_push}{bg_pushes}{cart_push} break;"
             )
 
             # 3. Continuous 03_CAMERA_GRAMMAR.md Take per beat + word-synced cue pushes!

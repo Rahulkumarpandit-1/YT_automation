@@ -1183,6 +1183,7 @@ def test_forest_zone_actor_waypoints_and_hand_prop_codegen(tmp_path: Path) -> No
         set_tsx = (vid_dir / "set.tsx").read_text(encoding="utf-8")
         story_set_tsx = (vid_dir / "StorySet.tsx").read_text(encoding="utf-8")
         assert "pathAt" in stage_ts and 'handProp: "axe"' in stage_ts and 'handProp: "shovel"' in stage_ts
+        assert "bg: true" in stage_ts
         assert "lf={s.lf}" in set_tsx
         assert "AnimTreeProp" in story_set_tsx and "BurstParticles" in story_set_tsx
     finally:

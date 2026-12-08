@@ -22,7 +22,7 @@ export const CART_K = 0.65;
 export const FACE = '#fdf9f6';
 const OUT = 0.0135;                     // main outline width (m) ~2.8% of head width (reference 2.5-3.2%)
 const INK_DX = 0.005, INK_DY = 0.007;   // SHAPE: brush weight - ink is heavier on the lower/back edge (offset ink under the fill)
-const LIMB = '#3a2a2c';                 // stick limbs (reference: dark sticks + ball hands)
+const LIMB = '#0e0e12';                 // sleek black stick limbs + ball hands
 const LIMB_INK = 0.0105;                // limb/hand/foot outline (was 9 mm)
 
 export type BaseWho = 'goldman' | 'woman' | 'man' | 'grandma' | 'youngman' | 'youngwoman' | 'shopper' | 'shopper2' | 'kid' | 'magee' | 'preacher' | 'rancher' | 'cop'

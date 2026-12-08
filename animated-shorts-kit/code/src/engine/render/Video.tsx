@@ -96,7 +96,7 @@ const FX: React.FC<{f: number; people: {p: V3}[]; carts: {p: V3}[]; cam: THREE.V
   }), []);
   const H = LOOK_HALO[todAt(f)]; mats.halo.color.set(mix(H.color, '#7f9cff', k)); mats.halo.opacity = H.opacity + 0.1 * k;   // LOOK
   mats.lamp.color.set(mix('#ffd490', '#ffb060', k)); mats.lamp.opacity = 0.5 + 0.2 * k;
-  mats.shaft.color.set(mix('#ffe0a8', '#6f8cff', k)); mats.shaft.opacity = 0.11 * (1 - k);
+  mats.shaft.color.set(mix('#fff0b3', '#6f8cff', k)); mats.shaft.opacity = (Math.abs(people[0]?.p[0] ?? 0) > 12 ? 0.24 : 0.13) * (1 - 0.55 * k);
   mats.contact.opacity = 0.55 + 0.1 * k;
   const ry = (p: V3) => Math.atan2(cam.x - p[0], cam.z - p[2]);
   return (<>
@@ -106,7 +106,25 @@ const FX: React.FC<{f: number; people: {p: V3}[]; carts: {p: V3}[]; cam: THREE.V
       <mesh geometry={plane} material={mats.halo} rotation={[0, ry(p.p), 0]} position={[p.p[0] - Math.sin(ry(p.p)) * 0.12, 0.95, p.p[2] - Math.cos(ry(p.p)) * 0.12]} scale={[1.7, 2.3, 1]} renderOrder={-1} />
     </group>)}
     {LAMPS.map((l, i) => <mesh key={'l' + i} geometry={plane} material={mats.lamp} position={[l[0], l[1] - 0.12, l[2] + 0.2]} rotation={[0, ry(l), 0]} scale={1.3} />)}
-    {[[-0.9, -3], [0.7, -7], [0.2, 0]].map(([x, z], i) => <mesh key={'s' + i} geometry={plane} material={mats.shaft} position={[x, 1.8, z]} rotation={[0, 0.5, 0.28]} scale={[0.9, 4, 1]} />)}
+    {(() => {
+      const ax = people[0]?.p[0] ?? 0;
+      const az = people[0]?.p[2] ?? 0;
+      const activeStage = Math.abs(ax) > 12;
+      const shafts: [number, number][] = activeStage
+        ? [[ax - 1.55, az - 1.1], [ax - 0.25, az - 0.75], [ax + 0.95, az - 1.35], [ax + 2.05, az - 2.35]]
+        : [[-0.9, -3], [0.7, -7], [0.2, 0]];
+      const sway = Math.sin(f * 0.025) * 0.04;
+      return shafts.map(([x, z], i) => (
+        <mesh
+          key={'s' + i}
+          geometry={plane}
+          material={mats.shaft}
+          position={[x, 2.15, z]}
+          rotation={[0, 0.32, 0.28 + sway * (i % 2 === 0 ? 1 : -0.7)]}
+          scale={[activeStage ? 1.45 : 0.9, activeStage ? 5.2 : 4, 1]}
+        />
+      ));
+    })()}
   </>);
 };
 

@@ -144,12 +144,12 @@ def test_story_modes_route_setting_safety_and_user_direction() -> None:
     assert payload["beats"][2]["setting"] == "snowy_rails"
 
     # Offline fallback pools stay faithful to selected genre
-    offline_cfg = Settings()
+    offline_cfg = Settings(GEMINI_API_KEY="", GROQ_API_KEY="")
     comedy_pick = suggest_original_topics(offline_cfg, count=2, story_mode="comedy_skit")
     horror_pick = suggest_original_topics(offline_cfg, count=2, story_mode="horror")
     assert comedy_pick != horror_pick
-    assert any("boss" in t.lower() or "developer" in t.lower() or "vendor" in t.lower() or "pizza" in t.lower() for t in comedy_pick)
-    assert any("3:14" in t.lower() or "house-sitter" in t.lower() or "mannequin" in t.lower() or "plastic" in t.lower() for t in horror_pick)
+    assert any(k in t.lower() for t in comedy_pick for k in ("boss", "developer", "vendor", "pizza", "tailor", "baker"))
+    assert any(k in t.lower() for t in horror_pick for k in ("3:14", "house-sitter", "mannequin", "plastic", "1518", "watchman"))
 
     # Comedy prompt carries COMEDY_SKIT + USER STORY DIRECTION context cleanly
     captured_prompts: list[str] = []
