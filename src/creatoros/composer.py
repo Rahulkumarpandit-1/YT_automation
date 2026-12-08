@@ -31,39 +31,44 @@ class VideoComposer:
         ass_path: Path,
         out_video_path: Path,
         work_dir: Path,
+        stitched_video_override: Path | None = None,
+        burn_subtitles: bool = True,
     ) -> Path:
-        """Assemble final MP4 with loudness-normalized narration + SFX + burned ASS subtitles."""
+        """Assemble final MP4 with loudness-normalized narration + SFX + optional burned ASS subtitles."""
         out_video_path.parent.mkdir(parents=True, exist_ok=True)
         sfx_map = ensure_sfx_pack(self.settings.sfx_dir)
         ambient_path = self.settings.sfx_dir / "ambient_pad.wav"
 
-        # 1. Concatenate beat clips via FFmpeg concat demuxer
-        concat_file = work_dir / "concat_beats.txt"
-        concat_lines: list[str] = []
-        for ab in aligned_beats:
-            if not ab.visual_path or not Path(ab.visual_path).exists():
-                raise FileNotFoundError(f"Missing visual clip for beat {ab.beat_id}: {ab.visual_path}")
-            escaped = Path(ab.visual_path).resolve().as_posix().replace("'", "'\\''")
-            concat_lines.append(f"file '{escaped}'\n")
-        concat_file.write_text("".join(concat_lines), encoding="utf-8")
+        if stitched_video_override is not None and stitched_video_override.exists():
+            stitched_video = stitched_video_override
+        else:
+            # 1. Concatenate beat clips via FFmpeg concat demuxer
+            concat_file = work_dir / "concat_beats.txt"
+            concat_lines: list[str] = []
+            for ab in aligned_beats:
+                if not ab.visual_path or not Path(ab.visual_path).exists():
+                    raise FileNotFoundError(f"Missing visual clip for beat {ab.beat_id}: {ab.visual_path}")
+                escaped = Path(ab.visual_path).resolve().as_posix().replace("'", "'\\''")
+                concat_lines.append(f"file '{escaped}'\n")
+            concat_file.write_text("".join(concat_lines), encoding="utf-8")
 
-        stitched_video = work_dir / "stitched_silent.mp4"
-        concat_cmd = [
-            str(self.ffmpeg),
-            "-y",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-            str(concat_file),
-            "-c",
-            "copy",
-            str(stitched_video),
-        ]
-        res = subprocess.run(concat_cmd, capture_output=True, text=True, check=False)
-        if res.returncode != 0:
-            raise RuntimeError(f"FFmpeg concat failed: {res.stderr[-800:]}")
+            stitched_video = work_dir / "stitched_silent.mp4"
+            concat_cmd = [
+                str(self.ffmpeg),
+                "-y",
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+                str(concat_file),
+                "-c",
+                "copy",
+                str(stitched_video),
+            ]
+            res = subprocess.run(concat_cmd, capture_output=True, text=True, check=False)
+            if res.returncode != 0:
+                raise RuntimeError(f"FFmpeg concat failed: {res.stderr[-800:]}")
 
         # 2. Mix narration + music bed + timestamped SFX + burn ASS subtitles
         music_dir = self.settings.cache_dir / "music"
@@ -131,10 +136,16 @@ class VideoComposer:
             f"loudnorm=I={self.settings.target_lufs}:TP=-1.0:LRA=9,aresample=48000[aout]"
         )
 
-        ass_escaped = escape_ffmpeg_filter_path(ass_path)
-        fonts_dir = self.settings.resolve_fonts_dir()
-        ass_opts = f":fontsdir='{escape_ffmpeg_filter_path(fonts_dir)}'" if fonts_dir else ""
-        filter_parts.append(f"[0:v]ass='{ass_escaped}'{ass_opts}[vout]")
+        if burn_subtitles:
+            ass_escaped = escape_ffmpeg_filter_path(ass_path)
+            fonts_dir = self.settings.resolve_fonts_dir()
+            ass_opts = f":fontsdir='{escape_ffmpeg_filter_path(fonts_dir)}'" if fonts_dir else ""
+            filter_parts.append(f"[0:v]ass='{ass_escaped}'{ass_opts}[vout]")
+            v_map = "[vout]"
+            v_codec_args = self._video_encoder_args()
+        else:
+            v_map = "0:v"
+            v_codec_args = ["-c:v", "copy"]
 
         cmd = [
             str(self.ffmpeg),
@@ -143,10 +154,10 @@ class VideoComposer:
             "-filter_complex",
             ";".join(filter_parts),
             "-map",
-            "[vout]",
+            v_map,
             "-map",
             "[aout]",
-            *self._video_encoder_args(),
+            *v_codec_args,
             "-c:a",
             "aac",
             "-b:a",

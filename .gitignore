@@ -20,3 +20,9 @@ output/
 *.mp3
 *.onnx
 *.bin
+
+# Remotion Studio dependencies & ephemeral auto_job build files
+animated-shorts-kit/code/node_modules/
+animated-shorts-kit/code/out/
+animated-shorts-kit/code/src/videos/auto_job/
+animated-shorts-kit/code/public/auto_job/

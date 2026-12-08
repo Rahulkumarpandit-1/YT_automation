@@ -934,6 +934,154 @@ def test_prerender_contact_sheet_vision_applies_custom_props_before_mp4(monkeypa
     assert any(cp.label == "Magma Glow" for cp in sc.beats[0].custom_props)
 
 
+def test_remotion_kit_prepare_project_multi_zone_and_word_sync(tmp_path: Path) -> None:
+    from creatoros.models import AlignedBeat, CharacterSpec, StoryboardBeat, WordTimestamp
+    from creatoros.remotion_renderer import RemotionKitRenderer
+
+    sc = _sample_script()
+    sc.topic = "Kola Superdeep Borehole Earth Crust"
+    sc.beats = [
+        StoryboardBeat(
+            beat_id="beat_1",
+            narration="Scientists drilled deep into Earth's crust!",
+            caption="Drilled into earth crust!",
+            scene_type=SceneType.HOOK_CARD,
+            setting="earth_crust",
+            action="shock",
+            mood="shocked",
+            cast=[CharacterSpec(name="Dr Rao", role="scientist"), CharacterSpec(name="Amit", role="worker")],
+            story_objects=["drilling rig"],
+            source_fact_ids=["f1"],
+        ),
+        StoryboardBeat(
+            beat_id="beat_2",
+            narration="Meanwhile at the office desk, the boss laughed at them.",
+            caption="Boss laughed at office desk.",
+            scene_type=SceneType.TIMELINE_CARD,
+            setting="office_desk",
+            action="talk",
+            mood="smug",
+            cast=[CharacterSpec(name="Boss", role="boss"), CharacterSpec(name="Amit", role="worker")],
+            story_objects=["desk computer"],
+            source_fact_ids=["f1"],
+        ),
+        StoryboardBeat(
+            beat_id="beat_3",
+            narration="Outside the cafe everyone froze.",
+            caption="Outside cafe everyone froze.",
+            scene_type=SceneType.OUTRO_LOOP,
+            setting="cafe_street",
+            action="walk",
+            mood="worried",
+            cast=[CharacterSpec(name="Narrator", role="student")],
+            story_objects=["coffee cup"],
+            source_fact_ids=["f1"],
+        ),
+    ]
+    aligned = [
+        AlignedBeat(
+            beat_id="beat_1", start_sec=0.0, end_sec=3.0, duration_sec=3.0, audio_path="a.wav",
+            words=[WordTimestamp(word="Scientists", start=0.0, end=0.45), WordTimestamp(word="drilled", start=0.45, end=1.0)],
+        ),
+        AlignedBeat(
+            beat_id="beat_2", start_sec=3.0, end_sec=6.0, duration_sec=3.0, audio_path="b.wav",
+            words=[WordTimestamp(word="Meanwhile", start=3.0, end=3.5), WordTimestamp(word="office", start=3.5, end=4.0)],
+        ),
+        AlignedBeat(
+            beat_id="beat_3", start_sec=6.0, end_sec=9.0, duration_sec=3.0, audio_path="c.wav",
+            words=[WordTimestamp(word="Outside", start=6.0, end=6.5), WordTimestamp(word="cafe", start=6.5, end=7.0)],
+        ),
+    ]
+
+    # Mirror _template minimal stub inside tmp_path so test never pollutes live workspace
+    kit = tmp_path / "kit"
+    (kit / "src" / "videos" / "_template").mkdir(parents=True)
+    (kit / "src" / "videos" / "_template" / "tsconfig.json").write_text("{}", encoding="utf-8")
+
+    vid_dir_hi = RemotionKitRenderer(kit_dir=kit).prepare_project(sc, aligned, language="hinglish", job_name="unit_job")
+    tl_hi = (vid_dir_hi / "timeline.ts").read_text(encoding="utf-8")
+    st = (vid_dir_hi / "stage.ts").read_text(encoding="utf-8")
+    tk = (vid_dir_hi / "takes.ts").read_text(encoding="utf-8")
+
+    assert "export const VOICE_END = 9.0;" in tl_hi
+    assert "export const WARP:" in tl_hi
+    assert "export const warp = (t: number) => t;" in tl_hi
+    assert "Drilled" in tl_hi and "1.0" in tl_hi
+
+    vid_dir_en = RemotionKitRenderer(kit_dir=kit).prepare_project(sc, aligned, language="en", job_name="unit_job")
+    tl_en = (vid_dir_en / "timeline.ts").read_text(encoding="utf-8")
+    assert "Scientists" in tl_en and "0.45" in tl_en
+    # Per-beat zones must remain distinct rather than overwritten by script.topic!
+    assert '"outdoorKind": "earth_crust"' in st
+    assert '"roomKind": "office"' in st
+    assert '"zone": "downtown"' in st
+    # Grounded cafe table synthesized cleanly + continuous multi-key takes generated
+    assert '31.4' in tk
+    assert 'move: "arc"' in tk or 'move: "dolly"' in tk
+
+
+def test_composer_stitched_video_override_skips_burn_subtitles(monkeypatch, tmp_path: Path) -> None:
+    import subprocess
+    from creatoros.composer import VideoComposer
+    from creatoros.models import AlignedBeat
+
+    ffmpeg_bin = tmp_path / "ffmpeg.exe"
+    ffmpeg_bin.write_text("stub", encoding="utf-8")
+    cfg = Settings(workspace_dir=tmp_path, db_path=tmp_path / "c.db", cache_dir=tmp_path / ".cache", ffmpeg_bin=str(ffmpeg_bin))
+
+    wav = tmp_path / "narration.wav"
+    wav.write_bytes(b"RIFF")
+    ass = tmp_path / "subs.ass"
+    ass.write_text("[Script Info]\n", encoding="utf-8")
+    raw_mp4 = tmp_path / "remotion_raw.mp4"
+    raw_mp4.write_bytes(b"MP4")
+    out_mp4 = tmp_path / "final.mp4"
+
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        if "-o" not in cmd and str(out_mp4) in cmd:
+            out_mp4.write_bytes(b"FINAL")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr='{"input_i": "-16.0", "input_tp": "-2.0", "input_lra": "5.0", "input_thresh": "-26.0"}')
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    VideoComposer(cfg).compose(
+        script=_sample_script(),
+        aligned_beats=[AlignedBeat(beat_id="b1", start_sec=0.0, end_sec=2.0, duration_sec=2.0, audio_path=str(wav))],
+        narration_wav=wav,
+        ass_path=ass,
+        out_video_path=out_mp4,
+        work_dir=tmp_path,
+        stitched_video_override=raw_mp4,
+        burn_subtitles=False,
+    )
+    assert out_mp4.exists()
+    final_cmd = " ".join(calls[-1])
+    assert str(raw_mp4) in final_cmd
+    assert "ass=" not in final_cmd
+
+
+def test_story_formula_topics_exclude_surreal_fridge_slop() -> None:
+    from creatoros.llm import suggest_original_topics
+
+    empty_cfg = Settings(GEMINI_API_KEY="", GROQ_API_KEY="", OPENROUTER_API_KEY="")
+    for mode in ("auto", "comedy_skit", "mystery", "twist_story", "whatif"):
+        for lang in ("en", "hinglish"):
+            ideas = suggest_original_topics(
+                empty_cfg,
+                niche="Curiosity Shorts",
+                story_mode=mode,
+                language=lang,
+                count=4,
+            )
+            assert len(ideas) >= 3
+            joined = " ".join(ideas).lower()
+            assert "alien credit" not in joined
+            assert "talking toaster" not in joined
+
+
+
 
 
 

@@ -66,7 +66,7 @@ from creatoros.youtube_publisher import (
 class CreateJobRequest(BaseModel):
     topic: str = Field(default="auto", min_length=1, max_length=140)
     aspect_ratio: AspectRatio = AspectRatio.SHORTS
-    visual_style: VisualStyle = VisualStyle.CARTOON
+    visual_style: VisualStyle = VisualStyle.REMOTION_KIT
     story_mode: StoryMode = StoryMode.AUTO
     style_profile: str | None = Field(default=None, max_length=32)
     language: Language = Language.HINGLISH
@@ -644,12 +644,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         script_path.write_text(updated.model_dump_json(indent=2), encoding="utf-8")
         (work_dir / "audience_report.json").unlink(missing_ok=True)
         if req.rerender:
+            saved_meta = _read_job_meta(work_dir)
+            try:
+                saved_style = VisualStyle(saved_meta.get("visual_style", VisualStyle.REMOTION_KIT.value))
+            except ValueError:
+                saved_style = VisualStyle.REMOTION_KIT
             _clear_render_cache(work_dir)
             _enqueue_job(
                 job_id=job.job_id,
                 topic=job.topic,
                 aspect=job.aspect_ratio,
-                visual_style=VisualStyle.CARTOON,
+                visual_style=saved_style,
                 story_mode=StoryMode.CUSTOM,
                 language=req.language,
                 voice=req.voice,
@@ -697,12 +702,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 beat.action = p.action
         script_path.write_text(script_obj.model_dump_json(indent=2), encoding="utf-8")
         if req.rerender:
+            saved_meta = _read_job_meta(work_dir)
+            try:
+                saved_style = VisualStyle(saved_meta.get("visual_style", VisualStyle.REMOTION_KIT.value))
+            except ValueError:
+                saved_style = VisualStyle.REMOTION_KIT
             _clear_render_cache(work_dir)
             _enqueue_job(
                 job_id=job.job_id,
                 topic=job.topic,
                 aspect=job.aspect_ratio,
-                visual_style=VisualStyle.CARTOON,
+                visual_style=saved_style,
                 story_mode=StoryMode.CUSTOM,
                 language=req.language,
                 voice=req.voice,
@@ -735,9 +745,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except ValueError:
             saved_lang = Language.HINGLISH
         try:
-            saved_style = VisualStyle(saved_meta.get("visual_style", VisualStyle.CARTOON.value))
+            saved_style = VisualStyle(saved_meta.get("visual_style", VisualStyle.REMOTION_KIT.value))
         except ValueError:
-            saved_style = VisualStyle.CARTOON
+            saved_style = VisualStyle.REMOTION_KIT
         pos = _enqueue_job(
             job_id=job.job_id,
             topic=job.topic,
@@ -782,9 +792,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except ValueError:
             saved_lang = Language.HINGLISH
         try:
-            saved_style = VisualStyle(saved_meta.get("visual_style", VisualStyle.CARTOON.value))
+            saved_style = VisualStyle(saved_meta.get("visual_style", VisualStyle.REMOTION_KIT.value))
         except ValueError:
-            saved_style = VisualStyle.CARTOON
+            saved_style = VisualStyle.REMOTION_KIT
 
         pos = 0
         if req.rerender:
@@ -865,9 +875,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 except ValueError:
                     saved_mode = StoryMode.AUTO
                 try:
-                    saved_style = VisualStyle(saved_meta.get("visual_style", VisualStyle.CARTOON.value))
+                    saved_style = VisualStyle(saved_meta.get("visual_style", VisualStyle.REMOTION_KIT.value))
                 except ValueError:
-                    saved_style = VisualStyle.CARTOON
+                    saved_style = VisualStyle.REMOTION_KIT
                 _clear_render_cache(work_dir, wipe_audio=True)
                 _enqueue_job(
                     job_id=job.job_id,
@@ -977,9 +987,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 except ValueError:
                     saved_mode = StoryMode.AUTO
                 try:
-                    saved_style = VisualStyle(saved_meta.get("visual_style", VisualStyle.CARTOON.value))
+                    saved_style = VisualStyle(saved_meta.get("visual_style", VisualStyle.REMOTION_KIT.value))
                 except ValueError:
-                    saved_style = VisualStyle.CARTOON
+                    saved_style = VisualStyle.REMOTION_KIT
                 _clear_render_cache(work_dir, wipe_audio=True)
                 _enqueue_job(
                     job_id=job.job_id,
@@ -1841,8 +1851,8 @@ STUDIO_HTML = """<!DOCTYPE html>
           <div>
             <label>Style</label>
             <select id="style-input">
-              <option value="cartoon">3D Cartoon</option>
               <option value="remotion_kit">Remotion Studio (Ricks-Clips)</option>
+              <option value="cartoon">3D Cartoon (Classic)</option>
               <option value="documentary">Documentary</option>
             </select>
           </div>
@@ -2121,8 +2131,8 @@ STUDIO_HTML = """<!DOCTYPE html>
             <div>
               <label>Style</label>
               <select id="auto-style">
-                <option value="cartoon">3D Cartoon</option>
-              <option value="remotion_kit">Remotion Studio (Ricks-Clips)</option>
+                <option value="remotion_kit">Remotion Studio (Ricks-Clips)</option>
+                <option value="cartoon">3D Cartoon (Classic)</option>
                 <option value="documentary">Documentary</option>
               </select>
             </div>
@@ -2929,7 +2939,7 @@ async function submitJob(topicOverride=null, topicId=null) {
     const topic = (topicOverride || document.getElementById('topic-input').value.trim()) || 'auto';
     const aspect_ratio = document.getElementById('aspect-input').value;
     const styleEl = document.getElementById('style-input');
-    const visual_style = styleEl ? styleEl.value : 'cartoon';
+    const visual_style = styleEl ? styleEl.value : 'remotion_kit';
     const modeEl = document.getElementById('story-mode-input');
     const selected_mode = modeEl ? modeEl.value : 'auto';
     const spEl = document.getElementById('style-profile-input');
@@ -3884,7 +3894,7 @@ function populateCycleForm(s, autoData) {
   document.getElementById('auto-story-mode').value = String(s.story_mode || 'auto');
   document.getElementById('auto-voice').value = String(s.voice || 'Puck');
   document.getElementById('auto-lang').value = String(s.language || 'hinglish');
-  document.getElementById('auto-style').value = String(s.visual_style || 'cartoon');
+  document.getElementById('auto-style').value = String(s.visual_style || 'remotion_kit');
   document.getElementById('auto-aspect').value = String(s.aspect_ratio || '9:16');
   document.getElementById('auto-niche').value = String(s.niche || '');
   const minScoreEl = document.getElementById('auto-min-score');
@@ -4053,7 +4063,7 @@ async function saveAutomation(asNew=false) {
     story_mode: document.getElementById('auto-story-mode').value || 'auto',
     voice: document.getElementById('auto-voice').value || 'Puck',
     language: document.getElementById('auto-lang').value || 'hinglish',
-    visual_style: document.getElementById('auto-style').value || 'cartoon',
+    visual_style: document.getElementById('auto-style').value || 'remotion_kit',
     aspect_ratio: document.getElementById('auto-aspect').value || '9:16',
     niche: document.getElementById('auto-niche').value.trim() || 'What-If Stories & Mind-Blowing Concepts',
     auto_upload_existing_ready: Boolean(document.getElementById('auto-upload-existing')?.checked),

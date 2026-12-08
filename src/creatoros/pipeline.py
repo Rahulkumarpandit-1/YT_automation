@@ -153,6 +153,98 @@ class VideoFactoryPipeline:
         self.store = JobStore(self.settings.db_path)
         self.intel_store = IntelStore(self.settings.db_path)
 
+    def _render_remotion_kit(
+        self,
+        *,
+        script: VideoScript,
+        aligned_beats: list[AlignedBeat],
+        narration_wav: Path,
+        final_mp4: Path,
+        work_dir: Path,
+        script_path: Path,
+        aligned_path: Path,
+        ass_path: Path,
+        aspect_ratio: AspectRatio,
+        effective_lang: str,
+        emit: Callable[[str, int, str], None],
+        use_vision: bool = True,
+    ) -> tuple[VideoScript, list[AlignedBeat], dict[str, Any]]:
+        """Render animated-shorts-kit video: gates.ts + pre-render Vision QA + Remotion render + VideoComposer BGM/SFX mix."""
+        from creatoros.remotion_renderer import RemotionKitRenderer
+
+        vis_dir = work_dir / "visuals"
+        vis_dir.mkdir(parents=True, exist_ok=True)
+        kit = RemotionKitRenderer(settings=self.settings)
+
+        emit("render_3d", 45, f"Running Remotion framing gates & contact-sheet preview ({len(aligned_beats)} scenes)...")
+        pre_info = kit.render_keyframes_preview(script, aligned_beats, vis_dir, language=effective_lang)
+        (work_dir / "remotion_gates.json").write_text(json.dumps(pre_info, indent=2), encoding="utf-8")
+
+        vis_crit = evaluate_rendered_keyframes(
+            script,
+            vis_dir,
+            settings=self.settings,
+            use_vision=use_vision,
+        )
+        repairs = _apply_visual_critique_fixes(
+            script,
+            aligned_beats,
+            vis_crit,
+            settings=self.settings,
+            score_threshold=78,
+            max_beats=3,
+        )
+        if repairs:
+            emit("render_3d", 52, f"Vision QA refining {len(repairs)} scene(s) before Remotion 3D render...")
+            script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
+            kit.render_keyframes_preview(script, aligned_beats, vis_dir, language=effective_lang)
+            vis_crit = evaluate_rendered_keyframes(script, vis_dir, settings=self.settings, use_vision=False)
+        (work_dir / "visual_critique.json").write_text(json.dumps(vis_crit, indent=2), encoding="utf-8")
+        try:
+            record_qa_learning(script, vis_crit, self.settings)
+        except Exception:
+            pass
+
+        emit("render_3d", 62, "Rendering smooth 30fps Remotion Studio animation...")
+        remotion_raw_mp4 = work_dir / "remotion_raw.mp4"
+        kit.render_video(
+            script,
+            aligned_beats,
+            narration_wav,
+            remotion_raw_mp4,
+            aspect_ratio=aspect_ratio,
+            language=effective_lang,
+            raw_only=True,
+        )
+
+        emit("compose", 88, "Mastering narration, SFX, ambient music & -14 LUFS loudness...")
+        composer = VideoComposer(self.settings)
+        composer.compose(
+            script=script,
+            aligned_beats=aligned_beats,
+            narration_wav=narration_wav,
+            ass_path=ass_path,
+            out_video_path=final_mp4,
+            work_dir=work_dir,
+            stitched_video_override=remotion_raw_mp4,
+            burn_subtitles=False,
+        )
+
+        for ab in aligned_beats:
+            ab.visual_path = str(final_mp4)
+        aligned_path.write_text(json.dumps([ab.model_dump() for ab in aligned_beats], indent=2), encoding="utf-8")
+
+        thumb_png = work_dir / "thumbnail.png"
+        subprocess_mod = __import__("subprocess")
+        subprocess_mod.run(
+            [
+                str(self.settings.resolve_ffmpeg()), "-y", "-loglevel", "error",
+                "-ss", "0.5", "-i", str(final_mp4), "-frames:v", "1", str(thumb_png),
+            ],
+            check=False,
+        )
+        return script, aligned_beats, vis_crit
+
     def run(
         self,
         topic: str,
@@ -203,9 +295,9 @@ class VideoFactoryPipeline:
             try:
                 effective_style = VisualStyle(str(raw_vs))
             except ValueError:
-                effective_style = VisualStyle.CARTOON
+                effective_style = VisualStyle.REMOTION_KIT
         else:
-            effective_style = VisualStyle.CARTOON if job.aspect_ratio == AspectRatio.SHORTS else VisualStyle.DOCUMENTARY
+            effective_style = VisualStyle.REMOTION_KIT if job.aspect_ratio == AspectRatio.SHORTS else VisualStyle.DOCUMENTARY
         is_story_anim = effective_style in (VisualStyle.CARTOON, VisualStyle.REMOTION_KIT)
         has_custom_script = bool(custom_script and custom_script.strip())
         use_exact_custom_lines = has_custom_script and preserve_exact_script
@@ -451,32 +543,19 @@ class VideoFactoryPipeline:
                         caption_colors=resolved_profile.caption_colors,
                     )
                     if effective_style == VisualStyle.REMOTION_KIT:
-                        _emit("render_3d", 48, "Rendering via Remotion Studio (Ricks-Clips)...")
-                        from creatoros.remotion_renderer import RemotionKitRenderer
-                        import subprocess as _sub
-
-                        (work_dir / "visuals").mkdir(parents=True, exist_ok=True)
-                        RemotionKitRenderer().render_video(
-                            script, aligned_beats, narration_wav, final_mp4, aspect_ratio=job.aspect_ratio
-                        )
-                        for idx_ab, ab in enumerate(aligned_beats):
-                            kf_jpg = work_dir / "visuals" / f"{ab.beat_id}_keyframe.jpg"
-                            _sub.run(
-                                [
-                                    self.settings.ffmpeg_bin, "-y", "-loglevel", "error",
-                                    "-ss", f"{ab.start_sec + min(0.8, ab.duration_sec * 0.4):.2f}",
-                                    "-i", str(final_mp4), "-frames:v", "1", "-q:v", "2", str(kf_jpg),
-                                ],
-                                check=False,
-                            )
-                            ab.visual_path = str(final_mp4)
-                        aligned_path.write_text(
-                            json.dumps([ab.model_dump() for ab in aligned_beats], indent=2),
-                            encoding="utf-8",
-                        )
-                        _sub.run(
-                            [self.settings.ffmpeg_bin, "-y", "-loglevel", "error", "-ss", "0.5", "-i", str(final_mp4), "-frames:v", "1", str(work_dir / "thumbnail.png")],
-                            check=False,
+                        script, aligned_beats, _vis_crit = self._render_remotion_kit(
+                            script=script,
+                            aligned_beats=aligned_beats,
+                            narration_wav=narration_wav,
+                            final_mp4=final_mp4,
+                            work_dir=work_dir,
+                            script_path=script_path,
+                            aligned_path=aligned_path,
+                            ass_path=ass_path,
+                            aspect_ratio=job.aspect_ratio,
+                            effective_lang=effective_lang,
+                            emit=_emit,
+                            use_vision=bool(self.settings.gemini_api_key),
                         )
                         job = self.store.update_status(
                             job.job_id,
@@ -625,23 +704,39 @@ class VideoFactoryPipeline:
                 if is_story_anim and job.aspect_ratio == AspectRatio.SHORTS:
                     missing_vis = any(not ab.visual_path or not Path(ab.visual_path).exists() for ab in aligned_beats)
                     if missing_vis:
-                        _emit("render_3d", 48, f"Rendering 3D character & world engine ({len(aligned_beats)} scenes)...")
-                        aligned_beats = CartoonRenderer(self.settings).render_beats(
-                            script,
-                            aligned_beats,
-                            narration_wav,
-                            work_dir / "visuals",
-                            aspect_ratio=job.aspect_ratio,
-                            progress_cb=lambda done, tot, msg: _emit(
-                                "render_3d",
-                                48 + int(round(36.0 * done / max(1, tot))),
-                                msg,
-                            ),
-                        )
-                        aligned_path.write_text(
-                            json.dumps([ab.model_dump() for ab in aligned_beats], indent=2),
-                            encoding="utf-8",
-                        )
+                        if effective_style == VisualStyle.REMOTION_KIT:
+                            script, aligned_beats, _ = self._render_remotion_kit(
+                                script=script,
+                                aligned_beats=aligned_beats,
+                                narration_wav=narration_wav,
+                                final_mp4=final_mp4,
+                                work_dir=work_dir,
+                                script_path=script_path,
+                                aligned_path=aligned_path,
+                                ass_path=ass_path,
+                                aspect_ratio=job.aspect_ratio,
+                                effective_lang=effective_lang,
+                                emit=_emit,
+                                use_vision=bool(self.settings.gemini_api_key),
+                            )
+                        else:
+                            _emit("render_3d", 48, f"Rendering 3D character & world engine ({len(aligned_beats)} scenes)...")
+                            aligned_beats = CartoonRenderer(self.settings).render_beats(
+                                script,
+                                aligned_beats,
+                                narration_wav,
+                                work_dir / "visuals",
+                                aspect_ratio=job.aspect_ratio,
+                                progress_cb=lambda done, tot, msg: _emit(
+                                    "render_3d",
+                                    48 + int(round(36.0 * done / max(1, tot))),
+                                    msg,
+                                ),
+                            )
+                            aligned_path.write_text(
+                                json.dumps([ab.model_dump() for ab in aligned_beats], indent=2),
+                                encoding="utf-8",
+                            )
 
             # Stage 4: FFmpeg Video & Audio Composition + Thumbnail
             thumb_png = work_dir / "thumbnail.png"
@@ -745,7 +840,23 @@ class VideoFactoryPipeline:
                             words_per_chunk=2,
                             caption_colors=resolved_profile.caption_colors,
                         )
-                        aligned_beats = CartoonRenderer(self.settings).render_beats(script, aligned_beats, narration_wav, work_dir / "visuals", aspect_ratio=job.aspect_ratio)
+                        if effective_style == VisualStyle.REMOTION_KIT:
+                            script, aligned_beats, _ = self._render_remotion_kit(
+                                script=script,
+                                aligned_beats=aligned_beats,
+                                narration_wav=narration_wav,
+                                final_mp4=final_mp4,
+                                work_dir=work_dir,
+                                script_path=script_path,
+                                aligned_path=aligned_path,
+                                ass_path=ass_path,
+                                aspect_ratio=job.aspect_ratio,
+                                effective_lang=effective_lang,
+                                emit=_emit,
+                                use_vision=False,
+                            )
+                        else:
+                            aligned_beats = CartoonRenderer(self.settings).render_beats(script, aligned_beats, narration_wav, work_dir / "visuals", aspect_ratio=job.aspect_ratio)
                     else:
                         tts2 = KokoroVoiceEngine(self.settings)
                         aligned_beats, narration_wav = tts2.synthesize_script(script, work_dir / "audio")
@@ -753,13 +864,14 @@ class VideoFactoryPipeline:
                         write_kinetic_ass_subtitles(aligned_beats, ass_path, width=width, height=height, aspect_ratio=job.aspect_ratio)
                         aligned_beats = VisualRenderer(self.settings).render_beats(script, aligned_beats, dossier.media_candidates, work_dir / "visuals", aspect_ratio=job.aspect_ratio)
 
-                    aligned_path.write_text(json.dumps([ab.model_dump() for ab in aligned_beats], indent=2), encoding="utf-8")
-                    composer2 = VideoComposer(self.settings)
-                    composer2.compose(script=script, aligned_beats=aligned_beats, narration_wav=narration_wav, ass_path=ass_path, out_video_path=final_mp4, work_dir=work_dir)
-                    if is_story_anim and job.aspect_ratio == AspectRatio.SHORTS:
-                        CartoonRenderer(self.settings).render_cartoon_thumbnail(script, thumb_png)
-                    else:
-                        composer2.render_thumbnail(script=script, media_candidates=dossier.media_candidates, out_path=thumb_png, aspect_ratio=job.aspect_ratio)
+                    if not (effective_style == VisualStyle.REMOTION_KIT and final_mp4.exists()):
+                        aligned_path.write_text(json.dumps([ab.model_dump() for ab in aligned_beats], indent=2), encoding="utf-8")
+                        composer2 = VideoComposer(self.settings)
+                        composer2.compose(script=script, aligned_beats=aligned_beats, narration_wav=narration_wav, ass_path=ass_path, out_video_path=final_mp4, work_dir=work_dir)
+                        if is_story_anim and job.aspect_ratio == AspectRatio.SHORTS:
+                            CartoonRenderer(self.settings).render_cartoon_thumbnail(script, thumb_png)
+                        else:
+                            composer2.render_thumbnail(script=script, media_candidates=dossier.media_candidates, out_path=thumb_png, aspect_ratio=job.aspect_ratio)
                     qa = QualityAssurance(self.settings).evaluate(video_path=final_mp4, ass_path=ass_path, script=script, dossier=dossier, aspect_ratio=job.aspect_ratio, aligned_beats=aligned_beats)
                     qa_path.write_text(qa.model_dump_json(indent=2), encoding="utf-8")
                     prod_review = evaluate_production_readiness(

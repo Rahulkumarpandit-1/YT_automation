@@ -2138,7 +2138,7 @@ def _sanitize_storyboard_payload(
         if mid not in valid_media_set:
             mid = None
         if beat.get("scene_type") == SceneType.HOOK_CARD.value:
-            if mid is None and valid_media and visual_style != "cartoon":
+            if mid is None and valid_media and visual_style not in ("cartoon", "remotion_kit"):
                 mid = valid_media[0]
         elif beat.get("scene_type") in (SceneType.ARCHIVAL_MEDIA.value, SceneType.STOCK_CLIP.value):
             if mid is None:
@@ -2160,8 +2160,8 @@ def _sanitize_storyboard_payload(
             beat_index=i,
         )
 
-    # Auto-split overly long (>= 15 words) creative cartoon beats only at natural clause/punctuation boundaries
-    if is_creative and visual_style == "cartoon":
+    # Auto-split overly long (>= 18 words) creative animated beats only at natural clause/punctuation boundaries
+    if is_creative and visual_style in ("cartoon", "remotion_kit"):
         raw_beats = list(payload.get("beats") or [])
         if 3 <= len(raw_beats) <= 8:
             alt_cams = ["close_up", "over_shoulder", "dramatic_zoom", "dutch_tilt", "reaction_cut", "two_shot"]
@@ -2244,7 +2244,7 @@ def _ensure_distinct_adjacent_cameras(beats: list[dict[str, Any]], cam_pool: lis
 def enrich_locations_and_secondary_cast(payload: dict[str, Any], *, visual_style: str = "cartoon") -> None:
     """Enforce 3-4 distinct story locations (>= 5 beats) and visually distinct secondary cast styling."""
     final_beats = payload.get("beats") or []
-    if visual_style == "cartoon" and isinstance(final_beats, list) and len(final_beats) >= 5:
+    if visual_style in ("cartoon", "remotion_kit") and isinstance(final_beats, list) and len(final_beats) >= 5:
         companion_map = {
             "apartment_room": ["city_avenue", "cafe_street", "office_desk"],
             "office_desk": ["city_avenue", "cafe_street", "courtroom"],
@@ -2546,7 +2546,7 @@ def generate_grounded_script(
     is_creative = resolved_genre in _CREATIVE_STORY_MODES
     hook_word_limit = _resolve_hook_word_limit(language, settings=settings)
     hook_schema_block = ""
-    if visual_style == "cartoon" and aspect_ratio == AspectRatio.SHORTS:
+    if visual_style in ("cartoon", "remotion_kit") and aspect_ratio == AspectRatio.SHORTS:
         script_rule = (
             "In HINGLISH/HINDI: EVERY spoken `opener` MUST be written strictly in DEVANAGARI HINDI SCRIPT (देवनागरी हिंदी e.g. 'रात के 3 बजे फ्रिज अपने आप खुला!'), "
             "NEVER Roman Latin script like 'Raat ke 3 baje...', while `caption` stays Roman Hinglish! "
@@ -2598,10 +2598,17 @@ def generate_grounded_script(
             "  AVOID BAD STIFF WRITING LIKE: 'I ate a forbidden mint and saw history erased. The flavor remains.'\n"
         )
 
-    if is_creative and visual_style == "cartoon" and aspect_ratio == AspectRatio.SHORTS:
-        target_words = "85 to 115 words total STRICTLY (35-50 seconds spoken — full Shorts retention arc!)"
-        beat_count = "8 to 11 crisp punchy scenes (8-12 words per beat, 1.5-2.2s per shot — NEVER hold one static camera > 2.2s!)"
-        genre_guide = _STORY_STYLE_GUIDES.get(resolved_genre, _STORY_STYLE_GUIDES["twist_story"])
+    if is_creative and visual_style in ("cartoon", "remotion_kit") and aspect_ratio == AspectRatio.SHORTS:
+        target_words = "85 to 125 words total STRICTLY (35-52 seconds spoken — tight RicksClips curiosity arc!)"
+        beat_count = "7 to 10 crisp punchy scenes (10-15 words per beat, 2.5-4.5s continuous visual takes!)"
+        genre_guide = _STORY_STYLE_GUIDES.get(resolved_genre, _STORY_STYLE_GUIDES["twist_story"]) + (
+            "\nRICKS-CLIPS 5-BEAT VIRAL RETENTION FORMULA (MANDATORY — ZERO RANDOM NONSENSE!):\n"
+            "1. CONTRADICTION HOOK (Beat 1, <=12 words): Open with ONE contradiction ('He paid strangers to push empty carts' / 'This tiny window hole saves every passenger') — NEVER 'alien credits', 'AI vibecoding', or slow setup.\n"
+            "2. SKEPTICS LAUGH (Beats 2-3): Bystanders/boss/crowd mock the odd act with short quoted dialogue ('Tumhara dimag kharab hai?!' / 'You are ruining the shop!') + small exact details ('every 12 feet', '3 days').\n"
+            "3. ESCALATE IN THREES (Beats 4-5): Pressure doubles in concrete visible steps ('First one dropped. Then three. Then the whole street stopped.').\n"
+            "4. LOGICAL 'YOU SEE...' TURN (Beats 6-7): Reveal the clever real-world physics, human psychology, or strategy that makes viewers say 'WAIT THAT IS GENIUS!' (strict cause-and-effect, zero random sci-fi magic).\n"
+            "5. KARMA PAYOFF & LOOP (Final Beat): Skeptics left speechless / paying the price, ending cleanly into a story-specific viewer debate.\n"
+        )
         draft_system = (
             "You are a master viral YouTube Shorts 3D animation storyteller whose videos stop viewers in 1 second and hold >100% retention.\n"
             "Write ONE gripping, airtight, 100% LOGICAL 35-50 second story strictly matching the requested GENRE and LANGUAGE.\n"
@@ -2704,7 +2711,7 @@ def generate_grounded_script(
             "  ]\n"
             "}"
         )
-    elif visual_style == "cartoon" and aspect_ratio == AspectRatio.SHORTS:
+    elif visual_style in ("cartoon", "remotion_kit") and aspect_ratio == AspectRatio.SHORTS:
         target_words = "85 to 118 words total (28-40 seconds spoken)"
         beat_count = "8 to 11 fast visual beats (1.8-3.8 seconds per beat!)"
         draft_system = (
@@ -2939,9 +2946,9 @@ def generate_grounded_script(
             router=router,
             lang_block=lang_block,
             settings=settings,
-            allow_llm_refinements=bool(visual_style == "cartoon" and aspect_ratio == AspectRatio.SHORTS),
+            allow_llm_refinements=bool(visual_style in ("cartoon", "remotion_kit") and aspect_ratio == AspectRatio.SHORTS),
         )
-        if chosen_final and visual_style == "cartoon" and aspect_ratio == AspectRatio.SHORTS:
+        if chosen_final and visual_style in ("cartoon", "remotion_kit") and aspect_ratio == AspectRatio.SHORTS:
             chosen_final = _verify_hook_claims_against_sources(
                 router,
                 chosen_hook=chosen_final,
@@ -2961,7 +2968,7 @@ def generate_grounded_script(
                     if chosen_final.get("rank_reason"):
                         c_item["rank_reason"] = chosen_final["rank_reason"]
         if (
-            visual_style == "cartoon"
+            visual_style in ("cartoon", "remotion_kit")
             and aspect_ratio == AspectRatio.SHORTS
             and scored_final
             and not any(c.get("valid") for c in scored_final)
@@ -3013,7 +3020,7 @@ def generate_grounded_script(
             is_creative=is_creative,
             fallback_facts=fallback_facts,
         )
-        if visual_style == "cartoon":
+        if visual_style in ("cartoon", "remotion_kit"):
             payload, vis_report, upgraded_by_groq = audit_script_with_groq(
                 payload,
                 settings,
@@ -3051,32 +3058,31 @@ def generate_grounded_script(
 
 _FALLBACK_TOPICS_BY_MODE = {
     "whatif": [
-        "What if everyone in your village grew a real money tree in their backyard",
-        "What if the whole planet only did AI vibecoding except one person who wrote manual code",
-        "What if your bank balance decided which floor of a skyscraper you lived on",
-        "What if you could sell your embarrassing memories for cash",
+        "Why a failing store owner hired fake shoppers to push empty carts until customers fought over them",
+        "What happens when you drill 12 kilometers straight down into Earth's blistering crust",
+        "Why pouring a barrel of cheap storm oil calms a deadly ocean tempest around a sinking ship",
+        "What happens when one apartment owner builds a 10-foot thin Spite House purely to block his neighbor's sun",
     ],
     "alt_world": [
-        "In this world humans are 5 centimeters tall and rent rooms inside discarded sneaker boxes",
-        "Everyone is born with one random superpower except one boy whose power only charges toaster batteries",
+        "Why every window on a passenger airplane has one tiny hole that stops it from blowing out mid-air",
+        "Why one small town legally banned round parking meters until shoppers noticed every street had an empty space",
     ],
     "comedy_skit": [
-        "A junior developer accidentally deletes production and blames the office coffee machine",
-        "A strict boss installs an AI lie detector in the meeting room on April Fools Day",
-        "Two rival food stall vendors try to steal the same one billionaire customer",
-        "A nervous roommate tries to hide eating the last pizza slice using a PowerPoint presentation",
+        "Why a clever tailor left one wrong button on every jacket until fashion kings lined up to pay triple",
+        "A strict boss installs a decibel meter in the meeting room until his own whisper triggers the alarm",
+        "Two rival street vendors sabotaged each other's prices until an old man bought both stalls for pennies",
+        "Why a baker deliberately burned the top of three cakes in front of an arrogant food critic",
     ],
     "horror": [
-        "Every night at 3:14 AM my smart fridge displays my own front door camera feed",
-        "A house-sitter discovers a hidden locked door behind the library mirror that opens at midnight",
-        "The night-shift security guard notices every mannequin in the mall slowly turns toward his booth",
-        "My upstairs neighbor waters plastic plants every night at 2 AM until I zoomed in",
+        "Every night at 3:14 AM a small town stationmaster stops every train clock—until a passenger refuses to freeze",
+        "Why a night watchman noticed the street mannequins moved 3 inches closer every hour the rain stopped",
+        "Why residents of one 1518 town literally danced in the square until people began collapsing",
     ],
     "mystery": [
-        "An elevator stopped between floors for 60 seconds with three strangers carrying identical red briefcases",
-        "A chai vendor offered free chai to only one billionaire every Sunday — here is why",
-        "Every clock in one small train station stops at 11:47 PM except the stationmaster's pocket watch",
-        "Why a famous museum thief left a folded paper crane inside an empty glass display case",
+        "Why a 1937 grocery clerk told strangers to steal items from his counter—making him a millionaire",
+        "Why skyscraper builders leave steel train rails unbolted every 30 feet in summer heat",
+        "Why an uneducated 18th-century merchant shipped 42,000 winter bed-warmers to a blazing tropical island and got rich",
+        "Why a famous museum left one shattered ceramic shard inside a locked gold vault",
     ],
     "movie_series": [
         "Snowpiercer tail section starvation vs the luxury dining car front of the train",
@@ -3084,52 +3090,49 @@ _FALLBACK_TOPICS_BY_MODE = {
         "How an unstoppable spear craftsman outsmarted two rival kings at once",
     ],
     "twist_story": [
-        "A polite bank robber handed the teller a note asking only for the manager's lost dog",
-        "A struggling street photographer realized every photo he took showed what happened five minutes later",
-        "A delivery driver returned a dropped wallet only to find his own house key taped inside",
+        "Why a bank teller slipped a stray cat leash inside a robber's bag instead of locking the vault",
+        "Why a grumpy street sweeper kept sweeping one wet corner at midnight until the gold truck overturned",
+        "Why a blind watchmaker built one missing gear inside every king's clock",
     ],
     "true_story": [
-        "Emu War",
-        "Timothy Dexter",
-        "1904 Summer Olympics marathon",
-        "Great Molasses Flood",
-        "Tarrare",
+        "Sylvan Goldman 1937 shopping cart trick",
+        "Kola Superdeep Borehole Earth crust mystery",
+        "Timothy Dexter 42000 bed warmers",
+        "Boston Great Molasses Flood 1919",
+        "1518 Dancing Plague",
     ],
 }
 
 _FALLBACK_MIXED_STORY_TOPICS = (
-    _FALLBACK_TOPICS_BY_MODE["twist_story"]
-    + _FALLBACK_TOPICS_BY_MODE["mystery"]
-    + _FALLBACK_TOPICS_BY_MODE["horror"]
+    _FALLBACK_TOPICS_BY_MODE["mystery"]
     + _FALLBACK_TOPICS_BY_MODE["whatif"]
-    + _FALLBACK_TOPICS_BY_MODE["movie_series"]
     + _FALLBACK_TOPICS_BY_MODE["comedy_skit"]
+    + _FALLBACK_TOPICS_BY_MODE["twist_story"]
 )
 
 
 _FALLBACK_TOPICS_BY_MODE_HI = {
     "whatif": [
-        "क्या हो अगर हर किसी के घर के पीछे असली पैसों का पेड़ उग आए",
-        "क्या हो अगर आपके बैंक बैलेंस से तय हो कि आप बिल्डिंग के किस फ्लोर पर रहेंगे",
-        "क्या हो अगर दुनिया की हर मीठी कैंडी किसी और की पुरानी यादें दिखा दे",
+        "क्यों एक दुकानदार ने खाली ट्रॉलियाँ धकेलने के लिए अजनबियों को पैसे दिए और रातोंरात करोड़पति बन गया",
+        "ज़मीन के 12 किलोमीटर नीचे ड्रिल करने पर वैज्ञानिकों ने मशीनें क्यों बंद कर दीं",
+        "आसमान में उड़ते प्लेन की खिड़की में एक छोटा सा छेद क्यों होता है जो आपकी जान बचाता है",
     ],
     "alt_world": [
-        "इस दुनिया में हर इंसान सिर्फ 3 इंच का है और माचिस की डिब्बी में किराए पर रहता है",
-        "इस दुनिया में हर किसी के पास सुपरपावर है सिवाय एक लड़के के जिसकी पावर सिर्फ वाई-फ़ाई ऑन करती है",
+        "जब पूरे शहर ने बिना घड़ी वाले पार्किंग मीटर का मज़ाक उड़ाया—फिर एक आदमी ने खेल पलट दिया",
+        "एक पागल व्यापारी ने गर्मी वाले द्वीप पर 42,000 रज़ाइयाँ बेचकर करोड़ों कैसे छापे",
     ],
     "comedy_skit": [
-        "बॉस ने अप्रैल फूल पर मीटिंग रूम में सच बोलने वाली AI मशीन लगा दी",
-        "एक जूनियर डेवलपर ने गलती से सर्वर उड़ा दिया और इल्ज़ाम कॉफ़ी मशीन पर डाल दिया",
-        "आखिरी पिज़्ज़ा स्लाइस बचाने के लिए रूममेट ने पूरा प्रेजेंटेशन बना डाला",
+        "सख्त बॉस ने मीटिंग रूम में झूठ पकड़ने वाला सेंसर लगाया—पर पहला अलार्म उन्हीं की जेब से बजा",
+        "दो दुश्मन दुकानदारों की लड़ाई में एक बुज़ुर्ग ग्राहक ने दोनों की पूरी दुकान 10 रुपये में कैसे जीती",
+        "एक हलवाई ने घमंडी फूड क्रिटिक के सामने जानबूझकर जले समोसे परोस कर सबको चौंका दिया",
     ],
     "horror": [
-        "रात तीन बजते ही मेरे कमरे के आईने के पीछे वाला बंद दरवाज़ा अपने आप खुल जाता है",
-        "हर रात ठीक 3:14 बजे मेरा स्मार्ट फ्रिज मेरे ही घर के दरवाज़े का लाइव वीडियो दिखाने लगा",
-        "रात के दो बजे मेरे पड़ोसी ने फिर से प्लास्टिक के पौधों को पानी दिया जब तक मैंने ज़ूम नहीं किया",
+        "1518 में एक छोटे शहर के लोग बिना रुके चौराहे पर नाचते-नाचते क्यों गिरने लगे",
+        "स्टेशन मास्टर की जेब घड़ी को छोड़कर पूरे शहर की हर घड़ी 11:47 पर क्यों रुक गई",
     ],
     "mystery": [
-        "लिफ्ट दो फ्लोर के बीच 60 सेकंड के लिए रुकी और अंदर तीन अजनबियों के पास एक जैसा लाल बैग था",
-        "स्टेशन मास्टर की घड़ी को छोड़कर पूरे शहर की हर घड़ी 11:47 पर क्यों रुक गई",
+        "क्यों समंदर के तूफ़ान में एक रसोइए ने डूबते जहाज़ के चारों तरफ सस्ता तेल डालकर लहरें रोक दीं",
+        "क्यों 1919 में एक शहर की सड़क पर गुड़ की 25 फीट ऊंची लहर ने घरों को चकनाचूर कर दिया",
     ],
 }
 
@@ -3191,11 +3194,11 @@ def suggest_original_topics(
                 "a fresh DIVERSE MIX across 'In This World' Alternate Realities (tiny humans, superpowers, weird laws), Funny Comedy Skits, Horror Stories, Movie/Series Breakdowns, Plot Twists, Mysteries, and 'What If' scenarios (never repeat similar themes!)",
             )
             sys_msg = (
-                f"You are an inventive YouTube Shorts showrunner. Invent fresh, fun, SUPER EASY-TO-UNDERSTAND story premises: {mode_desc}. "
-                "CRITICAL RULES FOR TOPICS:\n"
-                "- Keep every premise short and clear: 8 to 20 simple words that ANY viewer understands in 2 seconds.\n"
-                "- Ground stories in relatable situations people recognize (roommates, jobs, money, luck meters, weird neighbors, 3 AM knocks, clever heists, hidden secrets, famous survival shows).\n"
-                "- NEVER write overly complicated sci-fi paragraphs full of abstract concepts (like 'memory-chef mints' or 'temporal janitors deleting timelines'). Keep it crisp, visual, and fun!\n"
+                f"You are an elite RicksClips-style viral Shorts showrunner. Invent high-curiosity, LOGICAL story premises: {mode_desc}. "
+                "CRITICAL RULES FOR TOPICS (ZERO RANDOM NONSENSE!):\n"
+                "- Every premise MUST spark immediate 'WAIT WHY DID THAT HAPPEN?!' curiosity built on a real contradiction, clever human psychology, weird historical truth, or physical engineering mystery.\n"
+                "- Strictly BAN silly surreal slop (NO 'fridge ordering online from aliens', NO 'memory-eating mints', NO 'toaster superpowers').\n"
+                "- Keep every premise crisp (8 to 18 simple words) anchored in concrete visual actions/objects.\n"
                 f"{lang_note}"
             )
             usr_msg = (

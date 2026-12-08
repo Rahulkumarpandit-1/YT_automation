@@ -1,0 +1,4 @@
+file 'C:/Users/LENOVO/OneDrive/Desktop/YT_autoTOOL/animated-shorts-kit/code/public/02_midnight_checkout/hook.mp3'
+file 'C:/Users/LENOVO/OneDrive/Desktop/YT_autoTOOL/animated-shorts-kit/code/public/02_midnight_checkout/enter.mp3'
+file 'C:/Users/LENOVO/OneDrive/Desktop/YT_autoTOOL/animated-shorts-kit/code/public/02_midnight_checkout/twist.mp3'
+file 'C:/Users/LENOVO/OneDrive/Desktop/YT_autoTOOL/animated-shorts-kit/code/public/02_midnight_checkout/loop.mp3'
