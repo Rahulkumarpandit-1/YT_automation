@@ -380,8 +380,269 @@ export function makeSculpt3d(THREE, scene, ctx) {
     obj.rotation.z = 0.045 * amp * decay * Math.sin(d * 2.1);
   }
 
+  function bird({ scale = 1.0, bodyColor = '#46372d', beakColor = '#e09f3e', tag = '' } = {}) {
+    // Grounded 3-part animated bird/emu rig (origin cleanly at y=0 ground contact!)
+    const g = new THREE.Group();
+    const featMat = relief ? relief('mud', bodyColor, { scale: 2.6 }) : toon(bodyColor);
+    const legMat = pbr && pbr.metal ? pbr.metal('iron') : toon('#64748b');
+    const beakMat = toon(beakColor);
+    const eyeMat = new THREE.MeshBasicMaterial({ color: '#111827', toneMapped: false });
+    const glintMat = new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false });
+
+    const legs = [];
+    for (const sx of [-1, 1]) {
+      const legGrp = new THREE.Group();
+      legGrp.position.set(0, 0.72, sx * 0.14);
+      const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.032, 0.72, 10), legMat);
+      shin.position.y = -0.36;
+      shin.castShadow = true;
+      legGrp.add(shin);
+      // 3 splayed toes planted flush at y=0
+      for (const ang of [-0.4, 0, 0.4]) {
+        const toe = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.03, 0.04), legMat);
+        toe.position.set(-0.07, -0.705, Math.sin(ang) * 0.05);
+        toe.rotation.y = ang;
+        legGrp.add(toe);
+      }
+      g.add(legGrp);
+      legs.push(legGrp);
+    }
+
+    // Plump Lathe feathered body + shaggy plumage tufts + tail
+    const bodyPts = [
+      new THREE.Vector2(0.01, 0.0),
+      new THREE.Vector2(0.28, 0.12),
+      new THREE.Vector2(0.42, 0.36),
+      new THREE.Vector2(0.40, 0.66),
+      new THREE.Vector2(0.22, 0.90),
+      new THREE.Vector2(0.02, 0.96),
+    ];
+    const torso = new THREE.Mesh(new THREE.LatheGeometry(bodyPts, 18), featMat);
+    torso.rotation.z = Math.PI * 0.34;
+    torso.position.set(0.32, 0.78, 0);
+    torso.scale.set(1.0, 1.0, 0.85);
+    torso.castShadow = true;
+    torso.receiveShadow = true;
+    g.add(torso);
+
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.44, 12), featMat);
+    tail.rotation.z = -Math.PI * 0.58;
+    tail.position.set(0.56, 0.98, 0);
+    g.add(tail);
+
+    const neckPivot = new THREE.Group();
+    neckPivot.position.set(-0.22, 1.18, 0);
+    const neckCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(-0.08, 0.34, 0),
+      new THREE.Vector3(-0.02, 0.66, 0),
+      new THREE.Vector3(-0.14, 0.92, 0),
+    ]);
+    const neck = new THREE.Mesh(new THREE.TubeGeometry(neckCurve, 14, 0.095, 10, false), featMat);
+    neck.castShadow = true;
+    neckPivot.add(neck);
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.145, 16, 12), featMat);
+    head.position.set(-0.16, 0.96, 0);
+    head.castShadow = true;
+    neckPivot.add(head);
+
+    const beak = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.22, 10), beakMat);
+    beak.rotation.z = Math.PI * 0.52;
+    beak.position.set(-0.34, 0.93, 0);
+    neckPivot.add(beak);
+
+    for (const sz of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.028, 10, 8), eyeMat);
+      eye.position.set(-0.24, 1.0, sz * 0.11);
+      const gl = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 6), glintMat);
+      gl.position.set(-0.255, 1.012, sz * 0.125);
+      neckPivot.add(eye, gl);
+    }
+    if (tag) {
+      const badge = extrudeBox(0.36, 0.18, 0.04, 0.03, toon('#f59e0b'), 0.01);
+      badge.position.set(0.05, 1.25, 0);
+      neckPivot.add(badge);
+    }
+    g.add(neckPivot);
+    g.scale.setScalar(Math.max(0.25, scale));
+    g.group = g;
+    g.neckPivot = neckPivot;
+    g.legs = legs;
+    g.step = (t, speed = 7.0) => {
+      const ph = t * speed;
+      legs[0].rotation.z = Math.sin(ph) * 0.34;
+      legs[1].rotation.z = -Math.sin(ph) * 0.34;
+      neckPivot.rotation.z = Math.sin(ph * 0.5) * 0.16;
+      torso.position.y = 0.78 + Math.abs(Math.sin(ph)) * 0.05;
+    };
+    return g;
+  }
+
+  function truck({ color = '#4d5d2b', wheelRadius = 0.36, label = 'ARMY' } = {}) {
+    const g = new THREE.Group();
+    const paint = toon(color);
+    const wood = relief ? relief('wood', '#7c532c', { scale: 1.4 }) : toon('#7c532c');
+    const steel = pbr && pbr.metal ? pbr.metal('steel') : toon('#94a3b8');
+    const glass = new THREE.MeshToonMaterial({ color: '#1e3a5f', transparent: true, opacity: 0.88 });
+
+    // Cab & chassis flush above wheel clearance
+    const chassis = extrudeBox(3.85, 0.24, 1.68, 0.04, toon('#1f2937'), 0.02);
+    chassis.position.set(0, 0.34, 0);
+    const cab = extrudeBox(1.42, 1.18, 1.62, 0.08, paint, 0.04);
+    cab.position.set(-1.12, 0.54, 0);
+    const hood = extrudeBox(0.76, 0.56, 1.54, 0.06, paint, 0.03);
+    hood.position.set(-1.72, 0.54, 0);
+    const wind = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.48, 1.44), glass);
+    wind.position.set(-1.46, 1.36, 0);
+    wind.rotation.z = 0.26;
+    const bed = extrudeBox(2.26, 0.72, 1.68, 0.05, wood, 0.025);
+    bed.position.set(0.80, 0.56, 0);
+    g.add(chassis, cab, hood, wind, bed);
+
+    const lampMat = new THREE.MeshBasicMaterial({ color: '#fff3b8', toneMapped: false });
+    for (const sz of [-1, 1]) {
+      const hl = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.06, 14), lampMat);
+      hl.rotation.z = Math.PI / 2;
+      hl.position.set(-2.12, 0.76, sz * 0.54);
+      hl.name = 'headlight_lens';
+      hl.userData.role = 'lamp';
+      g.add(hl);
+    }
+    if (label) {
+      const cv = document.createElement('canvas');
+      cv.width = 256; cv.height = 96;
+      const c2 = cv.getContext('2d');
+      c2.fillStyle = color; c2.fillRect(0, 0, 256, 96);
+      c2.strokeStyle = '#facc15'; c2.lineWidth = 6; c2.strokeRect(4, 4, 248, 88);
+      c2.fillStyle = '#fef08a'; c2.font = 'bold 42px sans-serif'; c2.textAlign = 'center';
+      c2.fillText(String(label).slice(0, 10), 128, 62);
+      const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+      const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.82, 0.30), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false, side: THREE.DoubleSide }));
+      plate.position.set(-1.05, 0.88, 0.83);
+      g.add(plate);
+    }
+    const wAX = 0.82;
+    for (const wx of [-1.42, 0.42, 1.32]) {
+      for (const sz of [-1, 1]) {
+        const w = makeWheel(wheelRadius, 0.24, { withChalk: false });
+        w.group.position.set(wx, wheelRadius, sz * wAX);
+        g.add(w.group);
+      }
+    }
+    g.group = g;
+    g.quiverAt = (f, hitFrame, amp = 1.0) => quiverMesh(g, f, hitFrame, amp);
+    return g;
+  }
+
+  function newsBoard({ headline = 'BREAKING NEWS', subhead = 'EXTRA EDITION', tag = 'PRESS' } = {}) {
+    const g = new THREE.Group();
+    const wood = relief ? relief('wood', '#7c532c', { scale: 1.3 }) : toon('#7c532c');
+    const postL = extrudeBox(0.08, 1.52, 0.08, 0.02, wood, 0.01);
+    postL.position.set(-0.42, 0, 0);
+    const postR = extrudeBox(0.08, 1.52, 0.08, 0.02, wood, 0.01);
+    postR.position.set(0.42, 0, 0);
+    const frame = extrudeBox(1.06, 1.18, 0.09, 0.04, wood, 0.02);
+    frame.position.set(0, 0.68, 0);
+    g.add(postL, postR, frame);
+
+    const cv = document.createElement('canvas');
+    cv.width = 512; cv.height = 640;
+    const c2 = cv.getContext('2d');
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+    const redraw = (hl = headline, sub = subhead, tg = tag) => {
+      c2.fillStyle = '#f5efe0'; c2.fillRect(0, 0, 512, 640);
+      c2.strokeStyle = '#1c1917'; c2.lineWidth = 10; c2.strokeRect(10, 10, 492, 620);
+      c2.fillStyle = '#b91c1c'; c2.fillRect(22, 22, 468, 72);
+      c2.fillStyle = '#ffffff'; c2.font = 'bold 38px sans-serif'; c2.textAlign = 'center';
+      c2.fillText(String(tg || 'NEWS').slice(0, 14), 256, 72);
+      c2.fillStyle = '#111827'; c2.font = '900 42px sans-serif';
+      const words = String(hl || '').toUpperCase().split(/\s+/);
+      let l1 = '', l2 = '';
+      for (const w of words) {
+        if ((l1 + ' ' + w).trim().length <= 15) l1 = (l1 + ' ' + w).trim();
+        else l2 = (l2 + ' ' + w).trim();
+      }
+      c2.fillText(l1.slice(0, 16), 256, 152);
+      if (l2) c2.fillText(l2.slice(0, 16), 256, 202);
+      c2.fillStyle = '#cbd5e1'; c2.fillRect(36, 228, 440, 210);
+      c2.strokeStyle = '#334155'; c2.lineWidth = 4; c2.strokeRect(36, 228, 440, 210);
+      c2.fillStyle = '#0f172a'; c2.font = 'bold 26px sans-serif';
+      c2.fillText(String(sub || '').slice(0, 30), 256, 342);
+      c2.fillStyle = '#475569';
+      for (let i = 0; i < 4; i++) c2.fillRect(36, 466 + i * 32, i === 3 ? 280 : 440, 14);
+      tex.needsUpdate = true;
+    };
+    redraw(headline, subhead, tag);
+    const sheet = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.92, 1.06),
+      new THREE.MeshBasicMaterial({ map: tex, toneMapped: false, side: THREE.DoubleSide })
+    );
+    sheet.position.set(0, 1.27, 0.052);
+    g.add(sheet);
+    g.group = g;
+    g.redraw = redraw;
+    return g;
+  }
+
+  function fence({ length = 3.2, height = 1.06, panels = 4 } = {}) {
+    const g = new THREE.Group();
+    const wood = relief ? relief('wood', '#6e4726', { scale: 1.3 }) : toon('#6e4726');
+    const steel = pbr && pbr.metal ? pbr.metal('steel') : toon('#94a3b8');
+    const stepX = length / Math.max(1, panels);
+    for (let i = 0; i <= panels; i++) {
+      const post = extrudeBox(0.11, height, 0.11, 0.02, wood, 0.015);
+      post.position.set(-length * 0.5 + i * stepX, 0, 0);
+      g.add(post);
+    }
+    for (const ry of [height * 0.34, height * 0.66, height * 0.90]) {
+      const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, length, 8), steel);
+      rail.rotation.z = Math.PI / 2;
+      rail.position.set(0, ry, 0);
+      g.add(rail);
+    }
+    g.group = g;
+    g.setBuiltProgress = (p) => {
+      const c = Math.max(0.01, Math.min(1, p));
+      g.scale.y = c;
+      g.visible = p > 0.02;
+    };
+    return g;
+  }
+
+  function crate({ width = 0.72, height = 0.56, depth = 0.72, label = 'GEAR', color = '#9a6534' } = {}) {
+    const g = new THREE.Group();
+    const wood = relief ? relief('wood', color, { scale: 1.4 }) : toon(color);
+    const trim = pbr && pbr.metal ? pbr.metal('iron') : toon('#334155');
+    const body = extrudeBox(width, height, depth, 0.03, wood, 0.02);
+    body.position.set(0, 0, 0);
+    const bandT = extrudeBox(width + 0.03, 0.06, depth + 0.03, 0.02, trim, 0.01);
+    bandT.position.set(0, height - 0.08, 0);
+    g.add(body, bandT);
+    if (label) {
+      const cv = document.createElement('canvas');
+      cv.width = 256; cv.height = 128;
+      const c2 = cv.getContext('2d');
+      c2.fillStyle = color; c2.fillRect(0, 0, 256, 128);
+      c2.strokeStyle = '#1c1917'; c2.lineWidth = 6; c2.strokeRect(4, 4, 248, 120);
+      c2.fillStyle = '#fef3c7'; c2.font = 'bold 34px monospace'; c2.textAlign = 'center';
+      c2.fillText(String(label).slice(0, 12), 128, 76);
+      const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+      const lbl = new THREE.Mesh(new THREE.PlaneGeometry(width * 0.76, height * 0.52), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false, side: THREE.DoubleSide }));
+      lbl.position.set(0, height * 0.48, depth * 0.5 + 0.01);
+      g.add(lbl);
+    }
+    g.group = g;
+    return g;
+  }
+
   return {
     sedan,
+    truck,
+    bird,
+    newsBoard,
+    fence,
+    crate,
     makeWheel,
     desk,
     kioskScreen,

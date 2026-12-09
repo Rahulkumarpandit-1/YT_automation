@@ -491,7 +491,10 @@ def evaluate_rendered_keyframes(
                 if m:
                     parsed = json.loads(m.group(0))
                     v_sc = max(0, min(100, int(parsed.get("visual_score", det_overall))))
-                    det_overall = int(round(0.55 * det_overall + 0.45 * v_sc))
+                    raw_flags = parsed.get("flagged_beats") or []
+                    det_overall = int(round(0.35 * det_overall + 0.65 * v_sc))
+                    if raw_flags and v_sc < 80:
+                        det_overall = min(det_overall, max(62, v_sc))
                     if parsed.get("critique"):
                         critique_note = str(parsed["critique"]).strip()[:260]
                     from creatoros.asset_library import sanitize_prop_part

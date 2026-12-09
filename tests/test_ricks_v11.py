@@ -309,3 +309,60 @@ def test_v11_render_video_streams_animatic_progress(tmp_path: Path, monkeypatch)
         (20, 100, "Rendering 1080x1920 V1.1 3D animation frame 20/100 (320 ms/frame)..."),
         (100, 100, "Rendering 1080x1920 V1.1 3D animation frame 100/100 (310 ms/frame)..."),
     ]
+
+
+def test_v11_walking_props_and_sculpted_builders(tmp_path: Path) -> None:
+    from creatoros.ricks_v11_architect import _compile_blueprint_to_film_package, _words_from_aligned
+
+    script, aligned = _sample_v11_script()
+    words_list = _words_from_aligned(aligned)
+    total_end = round(aligned[-1].end_sec + 0.35, 3)
+    cfg = Settings(workspace_dir=tmp_path, db_path=tmp_path / "c.db", cache_dir=tmp_path / ".c", GEMINI_API_KEY="", GROQ_API_KEY="")
+
+    bp = {
+        "actors": [{"who": "actor_0", "name": "Farmer", "puppet": "farmer", "height": 1.76}],
+        "places": {
+            "outback_day": {
+                "light": "day",
+                "sky_kind": "clear-day",
+                "set_brief": "Outback farm",
+                "props": [{"name": "army_truck", "pos": [2.2, 2.4, 0.0], "desc": "Army truck"}],
+            }
+        },
+        "shots": [
+            {
+                "place": "outback_day",
+                "t_start": 0.0,
+                "t_end": 2.1,
+                "framing": "W",
+                "subject": "actor_0",
+                "cam_start": {"pos": [-0.8, -2.0, 1.2], "aim": [-0.2, 0.9, 1.0], "lens": 24, "hold": 0.5},
+                "cam_end": {"pos": [-0.3, -1.8, 1.2], "aim": [0.0, 1.0, 1.0], "lens": 24, "travel": 0.6},
+                "acts": [
+                    {"who": "actor_0", "at_s": 0.0, "pos": [-0.45, 0.65, 0.0], "view": "34", "dir": 1, "pose": "stand", "face": "k:smirk"},
+                ],
+            },
+            {
+                "place": "outback_day",
+                "t_start": 2.1,
+                "t_end": total_end,
+                "framing": "M",
+                "subject": "actor_0",
+                "cam_start": {"pos": [-0.1, -1.8, 1.2], "aim": [0.2, 0.9, 1.1], "lens": 24, "hold": 0.5},
+                "cam_end": {"pos": [0.3, -1.7, 1.2], "aim": [0.25, 0.9, 1.1], "lens": 24, "travel": 0.6},
+                "acts": [
+                    {"who": "actor_0", "at_s": 2.1, "pos": [-0.45, 0.65, 0.0], "view": "34", "dir": 1, "pose": "m:write/A", "prop": "notebook", "face": "k:open", "say": True},
+                ],
+            },
+        ],
+    }
+    res = _compile_blueprint_to_film_package(bp, script, aligned, words_list, total_end, cfg)
+    assert res is not None
+    film_dict, _, _ = res
+    acts = [a for a in film_dict["acts"] if a.get("visible", True)]
+    assert any(a.get("walk") for a in acts), f"Expected walking transition across beats, got {acts}"
+    assert any(a.get("prop") == "notebook" for a in acts), f"Expected held prop preserved on act, got {acts}"
+
+    sculpt_src = (Path(__file__).resolve().parents[1] / "ricksclips-v11-kit" / "templates" / "threejs_film" / "sculpt3d.mjs").read_text(encoding="utf-8")
+    for fn_name in ("sedan", "truck", "bird", "newsBoard", "fence", "crate"):
+        assert fn_name in sculpt_src

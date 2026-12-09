@@ -168,7 +168,7 @@ class VideoFactoryPipeline:
         effective_lang: str,
         emit: Callable[[str, int, str], None],
         use_vision: bool = True,
-    ) -> tuple[VideoScript, list[AlignedBeat], dict[str, Any]]:
+    ) -> tuple[VideoScript, list[AlignedBeat], dict[str, any]]:
         """Render animated-shorts-kit video: gates.ts + pre-render Vision QA + Remotion render + VideoComposer BGM/SFX mix."""
         from creatoros.remotion_renderer import RemotionKitRenderer
 
@@ -248,7 +248,7 @@ class VideoFactoryPipeline:
         try:
             from creatoros.ricks_checker import evaluate_ricks_style
 
-            words_json = v11.kit_dir / "episodes" / "auto_v11" / "voice" / "words.json"
+            words_json = v11.kit_dir / "episodes" / ep_job_name / "voice" / "words.json"
             w_list = json.loads(words_json.read_text(encoding="utf-8")) if words_json.exists() else None
             rc_rep = evaluate_ricks_style(
                 final_mp4,
@@ -297,9 +297,10 @@ class VideoFactoryPipeline:
         vis_dir = work_dir / "visuals"
         vis_dir.mkdir(parents=True, exist_ok=True)
         v11 = RicksV11Renderer(settings=self.settings)
+        ep_job_name = re.sub(r"[^a-zA-Z0-9_-]", "_", work_dir.name) or "auto_v11"
 
         emit("render_3d", 44, f"Building RicksClips V1.1 PBR sets & baking 42-gate plan ({len(aligned_beats)} scenes)...")
-        pre_info = v11.render_keyframes_preview(script, aligned_beats, vis_dir)
+        pre_info = v11.render_keyframes_preview(script, aligned_beats, vis_dir, job_name=ep_job_name)
         (work_dir / "ricks_v11_gates.json").write_text(json.dumps(pre_info, indent=2), encoding="utf-8")
 
         vis_crit = evaluate_rendered_keyframes(
@@ -322,14 +323,15 @@ class VideoFactoryPipeline:
                 break
             emit("render_3d", 52 + _judge_round * 4, f"Vision Judge upgrading V1.1 sets & acting (round {_judge_round + 1})...")
             script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
-            repaired_sets = v11.repair_sets_from_critique(script, aligned_beats, vis_crit)
+            repaired_sets = v11.repair_sets_from_critique(script, aligned_beats, vis_crit, job_name=ep_job_name)
             v11.prepare_project(
                 script,
                 aligned_beats,
+                job_name=ep_job_name,
                 set_overrides=repaired_sets,
                 reuse_film_plan=True,
             )
-            v11.render_keyframes_preview(script, aligned_beats, vis_dir, reuse_sets=True)
+            v11.render_keyframes_preview(script, aligned_beats, vis_dir, job_name=ep_job_name, reuse_sets=True)
             vis_crit = evaluate_rendered_keyframes(
                 script,
                 vis_dir,
@@ -351,6 +353,7 @@ class VideoFactoryPipeline:
             v11_raw_mp4,
             aspect_ratio=aspect_ratio,
             raw_only=True,
+            job_name=ep_job_name,
             reuse_prepared=True,
             progress_cb=lambda done, tot, msg: emit(
                 "render_3d",
@@ -379,7 +382,7 @@ class VideoFactoryPipeline:
         try:
             from creatoros.ricks_checker import evaluate_ricks_style
 
-            words_json = v11.kit_dir / "episodes" / "auto_v11" / "voice" / "words.json"
+            words_json = v11.kit_dir / "episodes" / ep_job_name / "voice" / "words.json"
             w_list = json.loads(words_json.read_text(encoding="utf-8")) if words_json.exists() else None
             rc_rep = evaluate_ricks_style(
                 final_mp4,

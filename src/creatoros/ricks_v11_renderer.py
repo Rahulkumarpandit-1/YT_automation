@@ -263,6 +263,10 @@ class RicksV11Renderer:
         )
         repaired_sets: dict[str, str] = {}
         beat_map = {b.beat_id: b for b in script.beats}
+        timings = [
+            {"beat_id": ab.beat_id, "start_sec": ab.start_sec, "end_sec": ab.end_sec}
+            for ab in aligned_beats
+        ]
         for p_js in (ep_dir / "sets").glob("*.js"):
             repaired_sets[p_js.stem] = p_js.read_text(encoding="utf-8")
 
@@ -274,15 +278,18 @@ class RicksV11Renderer:
                 continue
             pspec = classify_v11_place(sb, script.topic)
             pkey = f"{pspec['kind']}_{pspec['light']}"
+            if pkey not in repaired_sets and repaired_sets:
+                pkey = next(iter(repaired_sets.keys()))
             prev = repaired_sets.get(pkey, "")
             repaired_sets[pkey] = generate_v11_set_js(
                 pkey,
                 pspec,
                 script,
-                [sb],
+                list(script.beats),
                 settings=self.settings,
                 prev_js=prev,
                 error_feedback=crit_txt,
+                beat_timings=timings,
             )
         return repaired_sets
 

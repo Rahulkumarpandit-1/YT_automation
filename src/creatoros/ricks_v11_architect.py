@@ -1109,12 +1109,19 @@ MANDATORY TECHNICAL & QUALITY RULES (FOLLOW 100%):
    - `const {{ B2T, toon, pbr, relief, sky, trees, fx, sculpt, partFx }} = ctx;`
    - **`relief(kind, hex, opts)`**: 1st arg MUST be a preset string `'stone'|'cobble'|'brick'|'wood'|'mud'|'bark'|'grass'|'tile'|'plaster'`, 2nd arg hex `'#888888'`, 3rd optional `{{ scale: 1.4 }}`.
    - **`pbr.metal(preset)`**: arg MUST be a preset string `'iron'|'steel'|'bronze'|'gold'|'brass'|'wet'` — NEVER pass an object `{{...}}`!
-   - **`ctx.sculpt` Curved/Beveled Builders (PREFER THESE OVER RAW BOXES!):**
-     - Car / sedan: `const car = sculpt.sedan({{ color: '#3b78b8' }}); car.group.position.copy(B2T([2.15, 2.05, 0])); scene.add(car.group);` -> gives sculpted ExtrudeGeometry body, curved cabin/glass, chrome bumpers, glowing headlights, 5-spoke wheels, red valve stem, `car.setChalkProgress(0..1)` & `car.quiverAt(f, hitFrame)`!
-     - Live telemetry / monitor / screen stand: `const kiosk = sculpt.kioskScreen({{ title: 'SCANNER', lines: ['NO VIOLATION'], accent: '#0ea5e9' }}); kiosk.group.position.copy(B2T([x, y, 0]));` (call `kiosk.redraw(...)` inside `update`!)
-     - Parking meter / dial pole: `const meter = sculpt.parkingMeter({{ label: '2H LIMIT' }}); meter.group.position.copy(B2T([x, y, 0]));`
-     - Desk / beveled block: `sculpt.desk({{ color: '#9c6b3e' }})` and `sculpt.extrudeBox(w, h, d, r, mat)` for curved/beveled props, or custom `THREE.ExtrudeGeometry` / `THREE.LatheGeometry`!
-     - Spring impact recoil inside `update(f, t)`: `sculpt.quiverMesh(mesh, f, hitFrame, amp)` and highlight pulses via `partFx.strongBlink(f, {{ f0, n: 3, len: 8 }})`!
+   - **NEVER FLOAT OR USE `anchors.*[1]` AS VERTICAL HEIGHT (`Y`):** `ctx.B2T([x, y, z])` maps plan `[x, y, z]` (`y = depth away`, `z = height above floor`) -> Three.js `[x, z, -y]`. In `update(f, t)`, if you animate a group placed via `B2T(anchors.foo)`, NEVER write `foo.position.y = anchors.foo[1]` (that lifts it 2m into the sky!) — vertical base is `anchors.foo[2] || 0` (`y = 0` on the ground!).
+   - **`ctx.sculpt` Curved/Beveled Grounded Builders (USE THESE INSTEAD OF RAW BOXES/SPHERES!):**
+     - **Animal / Bird / Emu / Ostrich:** `const bird = sculpt.bird({{ scale: 1.0, bodyColor: '#46372d' }}); bird.group.position.copy(B2T([x, y, 0])); scene.add(bird.group);` -> grounded toes at `y=0`, curved Lathe body + Tube neck + expressive eyes + `bird.step(t, 7.0)` walk animation!
+     - **Military / Cargo Truck:** `const trk = sculpt.truck({{ color: '#4d5d2b', label: 'ARMY' }}); trk.group.position.copy(B2T([x, y, 0])); scene.add(trk.group);` -> cab + windshield + wood bed + headlights + 6 MakeWheels flush on `y=0`!
+     - **Car / Sedan:** `const car = sculpt.sedan({{ color: '#3b78b8' }}); car.group.position.copy(B2T([2.15, 2.05, 0])); scene.add(car.group);` -> sculpted ExtrudeGeometry body, 5-spoke wheels, red valve stem, `car.setChalkProgress(0..1)` & `car.quiverAt(f, hitFrame)`!
+     - **Newspaper / Breaking News / Media Signboard:** `const board = sculpt.newsBoard({{ headline: 'EMU WAR!', subhead: 'ARMY SURRENDERS', tag: 'PRESS' }}); board.group.position.copy(B2T([x, y, 0])); scene.add(board.group);` -> grounded easel + `512x640` front-page CanvasTexture + `board.redraw(...)`!
+     - **Fence / Barrier:** `const fnc = sculpt.fence({{ length: 3.2, panels: 4 }}); fnc.group.position.copy(B2T([x, y, 0])); scene.add(fnc.group);` -> `fnc.setBuiltProgress(0..1)` to rise smoothly on construction beats!
+     - **Supply / Prop Crate:** `const crt = sculpt.crate({{ label: 'AMMO', color: '#9a6534' }}); crt.group.position.copy(B2T([x, y, 0])); scene.add(crt.group);`
+     - **Live telemetry / monitor / kiosk:** `const kiosk = sculpt.kioskScreen({{ title: 'SCANNER', lines: ['NO VIOLATION'], accent: '#0ea5e9' }}); kiosk.group.position.copy(B2T([x, y, 0]));` (`kiosk.redraw(...)` inside `update`!)
+     - **Parking meter / dial pole:** `const meter = sculpt.parkingMeter({{ label: '2H LIMIT' }}); meter.group.position.copy(B2T([x, y, 0]));`
+     - **Desk / beveled block:** `sculpt.desk({{ color: '#9c6b3e' }})` and `sculpt.extrudeBox(w, h, d, r, mat)` for custom curved shapes!
+     - **Spring impact recoil inside `update(f, t)`:** `sculpt.quiverMesh(mesh, f, hitFrame, amp)` and highlight pulses via `partFx.strongBlink(f, {{ f0, n: 3, len: 8 }})`!
+   - **BEAT-BY-BEAT PROP VISIBILITY & MOTION (SO SCENES EVOLVE WITH THE STORY!):** Toggle story-specific props inside `update(f, t)` by beat timestamp (`t >= beatStart`), e.g. hide Beat 3's `newsBoard` until Beat 3 (`newsBoard.visible = t >= 8.0`), animate `fence.setBuiltProgress(...)` on fencing beats, move birds/vehicles smoothly along `x` while staying grounded (`y = 0`), instead of leaving one static crate frozen for all beats!
    - **CRITICAL EXACT RETURN VALUES (NEVER `.group` ON `sky.clouds` OR `[0]` ON `B2T`!):**
      - `const clouds = sky.clouds({{ kind: {json.dumps(sky_kind)}, seed: 5 }});` -> **ALREADY adds to `scene`** and returns a `THREE.Group` directly! Use `clouds.position.x = ...`, **NEVER** `clouds.group` and **NEVER** `scene.add(clouds.group)`!
      - `trees.tree({{ kind: 'oak'|'cypress'|'olive'|'blossom', at: [x, y, 0], seed: N, height: 6.2 }})` -> **ALREADY adds to `scene`** directly!
@@ -1151,12 +1158,13 @@ MANDATORY TECHNICAL & QUALITY RULES (FOLLOW 100%):
             return build_deterministic_set_js(place_key, place_spec, script, beat_hints, beat_timings=beat_timings)
         if "relief(" not in code and "pbr.metal(" not in code and "toon(" not in code:
             return build_deterministic_set_js(place_key, place_spec, script, beat_hints, beat_timings=beat_timings)
-        # Sanitize common Three.js API mistakes (clouds.group / B2T(...)[0])
+        # Sanitize common Three.js API mistakes (clouds.group / B2T(...)[0] / anchors.*[1] vertical Y float)
         code = re.sub(r"scene\.add\(\s*([A-Za-z_]\w*)\.group\s*\)\s*;?", lambda m: "" if "cloud" in m.group(1).lower() else m.group(0), code)
         code = re.sub(r"\b(clouds\w*)\.group\b", r"\1", code)
         code = re.sub(r"B2T\(([^)]+)\)\[0\]", r"B2T(\1).x", code)
         code = re.sub(r"B2T\(([^)]+)\)\[1\]", r"B2T(\1).y", code)
         code = re.sub(r"B2T\(([^)]+)\)\[2\]", r"B2T(\1).z", code)
+        code = re.sub(r"\.position\.y\s*=\s*anchors\.([A-Za-z_]\w*)\[1\]", r".position.y = (anchors.\1[2] || 0)", code)
         return code
     except Exception:
         return build_deterministic_set_js(place_key, place_spec, script, beat_hints, beat_timings=beat_timings)
@@ -1195,8 +1203,8 @@ SCRIPT CHARACTERS: {', '.join(cast_lines) or 'Hero, Companion'}
 EXACT TIMED BEATS & WORDS:
 {chr(10).join(beat_lines)}
 
-AVAILABLE PUPPETS (choose exact names — NO baked text stickers):
-form:standard, khoddeder2, police_inspector, mechanic, burglar, scientist, doctor, farmer, dokandar, chacha, soccermom, scout, judge, construction, chef, scholar, cowboy, ninja, sheriff, wizard, robot, alien
+AVAILABLE PUPPETS (choose exact names — NEVER use `police_inspector` unless the story has police!):
+form:standard, khoddeder2, farmer, scout, aviator, knight, sheriff, outlaw, police_inspector, mechanic, burglar, scientist, doctor, dokandar, chacha, soccermom, judge, construction, chef, scholar, cowboy, ninja, wizard, robot, alien
 
 AVAILABLE KINETIC MOVES (`m:<id>`) & IK POSES (PREFER `m:pieces/*` FOR OBJECT CONTACT!):
 - **Frame-Synced Object Contact Moves (`hand_at_prop` locks tip to prop surface):**
@@ -1215,7 +1223,8 @@ SPATIAL & CAMERA RULES:
 - Plan coordinates: metres, Z up (`z=0` is ground), +Y deeper away from camera, X left(-)/right(+). Standing characters have `z=0` (`~1.75m` tall, `y` around `0.25..1.05`).
 - **OPEN ACTOR STAGE CORRIDOR:** Keep standing actors inside `x in [-1.05, 0.35], y in [0.25, 1.05]`. Place large vehicles, counters, or desks cleanly to the RIGHT-BACK (`x >= 1.75, y >= 1.85`) or behind actors (`y >= 2.20`) so actors NEVER stand inside a car hull or desk! Keep interactive prop points (`front_tire`, `monitor`, `notebook`) on the actor-facing edge around `x in [0.25, 0.85], y in [1.20, 1.65]`.
 - Places (`places`): Design **2 to 5** visually distinct story locations/lighting changes matching the script progression (`day`, `morning`, `golden`, `night`, `interior`).
-- Props (`places[k].props`): Define EVERY physical object needed to ACT OUT the words (`car`, `tire`, `sign`, `notebook`, `door`, `clock`, `bucket`, `monitor`, `evidence`, etc.) with exact `[x, y, z]` coordinates within reach (`0.5–1.5m` beside actors for hand interactions, `y=1.2..4.5` for street/room props) + `canvas_text` for any readable sign/page/monitor/clock!
+- Props (`places[k].props`): Define EVERY physical object needed to ACT OUT the words (`emu`, `truck`, `news_board`, `fence`, `car`, `tire`, `sign`, `notebook`, `door`, `clock`, `bucket`, `monitor`, `evidence`, etc.) with exact `[x, y, z]` coordinates grounded at `z=0.0` (ground surface) and within actor reach (`0.6–1.4m` beside actors, `y=1.3..4.2`!) + `canvas_text` for any readable newspaper/sign/monitor/clock!
+- Animated Story Staging (`places[k].animated_events` + `shots`): Make characters WALK between beats (`pos` changes by `0.5–1.1m` with `walk: true` on `acts`), interact with each beat's prop (`hand_at_prop`), and swap/animate props by beat timestamp (`show` / `build` / `walk` / `redraw`)!
 - `shots`: **MANDATORY FULL TIMELINE COVERAGE!** Output **10 to 16 continuous sequential shots** spanning EVERY SINGLE SECOND from `0.00s` ALL THE WAY TO `{total_end_sec:.2f}s` (cover EVERY beat; final shot MUST have `"t_end": {total_end_sec:.2f}`! NEVER stop early after 2–3 shots!). Each shot `1.6s to 3.8s`.
   - Every shot has BOTH `cam_start` (`pos`, `aim`, `lens`, `hold`) AND `cam_end` (`pos`, `aim`, `lens`, `travel`) so the camera is ALWAYS moving/pushing/drifting smoothly!
   - Mix framings: mostly `W` (whole body, `cam_z ~ 1.15–1.35`, distance `2.4–3.1m`) and `M` (`cam_z ~ 1.25`, distance `2.1–2.4m`), plus **2 to 3 `O` macro close-ups (`lens: 28–38mm`, aimed straight at `prop.pos` from `y = prop_y - 1.35..1.65`)** landing ON the exact spoken proof/object word! Keep `O` shots under 22% of total runtime and make sure non-acting foreground characters are hidden (`visible: false`) or stood behind `prop.y` so no head gets closer than `1.8m` to the macro lens!
@@ -1573,33 +1582,40 @@ def _compile_blueprint_to_film_package(
                 acts.append({"who": who, "at": at_val, "visible": False})
                 continue
 
-            pos_xyz = _vec3(raw_act.get("pos"), last_pos_by_who.get(who, [-0.55 if who == primary_who else 0.25, 0.78, 0.0]))
-            pos_xyz[0] = round(max(-1.6, min(0.35, pos_xyz[0])), 3)
-            pos_xyz[1] = round(max(0.15, min(1.85, pos_xyz[1])), 3)
+            pos_xyz = _vec3(raw_act.get("pos"), last_pos_by_who.get(who, [-0.65 if who == primary_who else 0.35, 0.78, 0.0]))
+            pos_xyz[0] = round(max(-1.45, min(0.85, pos_xyz[0])), 3)
+            pos_xyz[1] = round(max(0.25, min(1.45, pos_xyz[1])), 3)
             pos_xyz[2] = max(0.0, min(0.8, pos_xyz[2]))
-            # Keep actors at arm's length (>= 0.56m XY clearance) AND outside bulky car/desk hulls
+            # Keep actors clear of obstacle centers WITHOUT pinning every beat to [-1.6, 0.25]
             for p_nm, p_pt in pcoords.items():
                 if p_nm == "center":
                     continue
                 is_vehicle = any(vk in p_nm.lower() for vk in ("car", "sedan", "truck", "van", "vehicle", "desk", "counter"))
                 if is_vehicle:
-                    if abs(pos_xyz[0] - p_pt[0]) < 1.95 and pos_xyz[1] > (p_pt[1] - 1.05):
-                        pos_xyz[0] = round(max(-1.60, min(0.05, p_pt[0] - 2.05)), 3)
-                        pos_xyz[1] = round(max(0.25, min(1.05, p_pt[1] - 1.15)), 3)
+                    if abs(pos_xyz[0] - p_pt[0]) < 1.35 and abs(pos_xyz[1] - p_pt[1]) < 0.85:
+                        pos_xyz[0] = round(max(-1.45, min(0.75, p_pt[0] - 1.45 if p_pt[0] > 0 else p_pt[0] + 1.45)), 3)
+                        pos_xyz[1] = round(max(0.30, min(1.25, p_pt[1] - 0.90)), 3)
                     continue
                 pdx = pos_xyz[0] - p_pt[0]
                 pdy = pos_xyz[1] - p_pt[1]
                 pdist = (pdx * pdx + pdy * pdy) ** 0.5
-                if pdist < 0.56:
-                    pos_xyz[0] = round(max(-1.55, p_pt[0] - 0.58), 3)
-                    pos_xyz[1] = round(max(0.25, p_pt[1] - 0.28), 3)
+                if pdist < 0.50:
+                    pos_xyz[0] = round(max(-1.45, min(0.80, p_pt[0] + (-0.54 if pos_xyz[0] <= p_pt[0] else 0.54))), 3)
+                    pos_xyz[1] = round(max(0.30, min(1.30, p_pt[1] - 0.32)), 3)
             # Keep multiple standing actors separated by >= 0.65m so bodies never intersect
             for ow, op in currently_visible.items():
                 if ow != who and abs(op[0] - pos_xyz[0]) < 0.65 and abs(op[1] - pos_xyz[1]) < 0.55:
                     shift = 0.72 if pos_xyz[0] >= op[0] else -0.72
-                    pos_xyz[0] = round(max(-1.55, min(0.35, op[0] + shift)), 3)
+                    pos_xyz[0] = round(max(-1.45, min(0.85, op[0] + shift)), 3)
             prev_p = last_pos_by_who.get(who)
-            should_walk = bool(prev_p and (abs(prev_p[0] - pos_xyz[0]) > 0.25 or abs(prev_p[1] - pos_xyz[1]) > 0.25) and (at_s > 0.15))
+            # Ensure characters walk dynamically between beats/props instead of staying frozen on one coordinate
+            if s_idx > 0 and prev_p and abs(prev_p[0] - pos_xyz[0]) <= 0.12 and abs(prev_p[1] - pos_xyz[1]) <= 0.12 and who == subj_who and at_s > 0.25:
+                step_dir = -0.46 if prev_p[0] > 0.15 else 0.46
+                cand_x = round(max(-1.40, min(0.80, prev_p[0] + step_dir)), 3)
+                cand_y = round(max(0.32, min(1.28, prev_p[1] + (0.22 if s_idx % 2 == 1 else -0.22))), 3)
+                if not any(abs(op[0] - cand_x) < 0.62 and abs(op[1] - cand_y) < 0.50 for ow, op in currently_visible.items() if ow != who):
+                    pos_xyz[0], pos_xyz[1] = cand_x, cand_y
+            should_walk = bool(prev_p and (abs(prev_p[0] - pos_xyz[0]) > 0.20 or abs(prev_p[1] - pos_xyz[1]) > 0.20) and (at_s > 0.15))
             last_pos_by_who[who] = list(pos_xyz)
             currently_visible[who] = list(pos_xyz)
             if who not in shot_visible_whos:
@@ -1612,6 +1628,16 @@ def _compile_blueprint_to_film_package(
             if view not in ("front", "34", "side", "back"):
                 view = "34"
             dir_v = -1 if int(raw_act.get("dir") or 1) < 0 else 1
+
+            prop_name = str(raw_act.get("prop") or "").strip().lower()
+            if prop_name in _VALID_PROPS and pose.startswith("m:"):
+                base_id = pose[2:].split("+")[0]
+                if f"{base_id}+props" in _VALID_MOVE_IDS:
+                    pose = f"m:{base_id}+props"
+                elif pose in ("m:write/A", "m:write/B"):
+                    pose = "write"
+                else:
+                    pose = "hold_out"
 
             act_obj: dict[str, Any] = {
                 "who": who,
@@ -1626,7 +1652,6 @@ def _compile_blueprint_to_film_package(
             if should_walk:
                 act_obj["walk"] = True
                 act_obj["move_s"] = 0.55
-            prop_name = str(raw_act.get("prop") or "").strip().lower()
             if prop_name in _VALID_PROPS and not pose.startswith("m:"):
                 act_obj["prop"] = prop_name
                 act_obj["hand"] = "L" if str(raw_act.get("hand") or "").upper() == "L" else "R"
