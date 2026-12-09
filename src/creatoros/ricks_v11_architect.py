@@ -979,6 +979,9 @@ _VALID_MOVE_IDS: set[str] = {
     "facepalm/A", "facepalm/B", "phew/A", "phew/B", "whisper/A", "whisper/B",
     "laugh/A", "laugh/B", "laugh/C", "peek/A", "peek/B", "peek/C",
     "drive/A", "drive/B", "drive/C",
+    "pieces/hit", "pieces/hit+props", "pieces/tap", "pieces/tap+props",
+    "pieces/stroke", "pieces/stroke+props", "pieces/gotit", "pieces/gotit+props",
+    "pieces/toldyou", "pieces/toldyou+props", "pieces/hop", "pieces/laugh",
 }
 
 _VALID_PROPS: set[str] = {
@@ -1101,22 +1104,32 @@ MANDATORY TECHNICAL & QUALITY RULES (FOLLOW 100%):
    - `new THREE.BoxGeometry(width_X, height_Y_UP, depth_Z)` puts **height second**! Ground slab MUST be `BoxGeometry(18, 0.2, 18)` at `B2T([0, 6, -0.1])`. Parked vehicles MUST sit sideways along X: `car chassis = BoxGeometry(3.5, 0.55, 1.60)` at `B2T([2.15, 2.05, 0.0])` (so near bumper/side sits at `y = 1.25..2.85`, NEVER sticking forward into `y < 1.25`!), NOT `BoxGeometry(1.75, 0.55, 3.8)`!
    - Children inside a `THREE.Group` already positioned with `B2T(...)` use **Three.js `(x, height_up, -y)`**, NOT `(x, y, height_up)`! Example: vertical pole `pos.set(0, 1.4, 0)`, sign board `pos.set(0, 2.5, 0.04)`, sideways car wheels at `(±1.15, 0.34, ±0.82)` with `wheelGeo.rotateX(Math.PI / 2)`.
    - NEVER pass 3 numbers `B2T(x, y, z)` and NEVER `...B2T(...)` — always `mesh.position.copy(B2T([x, y, z]))`!
-2. **OPEN ACTOR STAGE CORRIDOR (CRITICAL COLLISION RULE):** NEVER place vehicles, tables, desks, curbs, steps, or solid obstacles inside the actor standing corridor `x in [-1.25, 0.35], y in [-1.2, 1.15]` or camera corridors (`y < 0`)! ALL ground/sidewalk/curb slabs in front (`y < 2.2`) MUST have their TOP surface strictly at `z = 0` (`position.copy(B2T([x, y, -height/2]))`) so character feet and tires sit cleanly ON TOP of the floor, never sunk inside a raised curb! Place large vehicles/desks cleanly to the RIGHT-BACK (`x >= 2.0, y >= 2.05` sideways along X!) or behind actors at `y >= 2.25`! Put room walls behind characters at `y >= 4.2` and flanking walls at `x = +/-5.0`, with smooth matte `toon('#f2efe8')` ceiling at `z = 5.8` if indoors.
-3. Exact `look3d.mjs` signatures (MUST follow EXACT argument types!):
-   - `const {{ B2T, toon, pbr, relief, sky, trees, fx }} = ctx;`
+2. **OPEN ACTOR STAGE CORRIDOR (CRITICAL COLLISION RULE):** NEVER place vehicles, tables, desks, raised curbs, or solid obstacles inside the actor standing corridor `x in [-1.25, 0.35], y in [-1.2, 1.15]` or camera corridors (`y < 0`)! ALL ground/sidewalk slabs in front (`y < 2.2`) MUST have their TOP surface strictly at **`z = 0.0`** (`BoxGeometry(w, 0.2, d)` placed at `B2T([x, y, -0.1])`, NEVER `z > 0`!) so character feet and tires sit cleanly ON TOP of the floor, never clipped by a raised curb! Place large vehicles/desks cleanly to the RIGHT-BACK (`x >= 2.0, y >= 2.05` sideways along X!) or behind actors at `y >= 2.25`! Put room walls behind characters at `y >= 4.2` and flanking walls at `x = +/-5.0`, with smooth matte `toon('#f2efe8')` ceiling at `z = 5.8` if indoors.
+3. Exact `look3d.mjs` + `sculpt3d.mjs` signatures (MUST follow EXACT argument types!):
+   - `const {{ B2T, toon, pbr, relief, sky, trees, fx, sculpt, partFx }} = ctx;`
    - **`relief(kind, hex, opts)`**: 1st arg MUST be a preset string `'stone'|'cobble'|'brick'|'wood'|'mud'|'bark'|'grass'|'tile'|'plaster'`, 2nd arg hex `'#888888'`, 3rd optional `{{ scale: 1.4 }}`.
    - **`pbr.metal(preset)`**: arg MUST be a preset string `'iron'|'steel'|'bronze'|'gold'|'brass'|'wet'` — NEVER pass an object `{{...}}`!
-   - Painted metals/cars/plastics use `toon('#5b9bd5')`.
-   - Outdoor places (`indoor={str(indoor_flag).lower()}` false) MUST include lush trees (`trees.tree({{ kind: 'oak'|'cypress'|'olive'|'blossom', at: [x, y, 0], seed: N, height: 6.2 }})`) and `const clouds = sky.clouds({{ kind: {json.dumps(sky_kind)}, seed: 5 }});`!
-   - Never add `THREE.BackSide` ink shells or single-box placeholders: build multi-part hero vehicles/props (cars have chassis + cabin + windshield + 4 wheel CylinderGeometry(r, r, w, 18) with hubcap + glowing red valve stem sphere; notebooks have cover + rings + CanvasTexture clocks; signs have pole + framed CanvasTexture board).
-4. Dynamic 2D Illustrations (`THREE.CanvasTexture`): Whenever a prop has `canvas_text`, signage, dials, clocks, screens, tickets, or notebooks, draw a crisp high-res `512x320` or `512x512` `CanvasTexture` (`colorSpace = THREE.SRGBColorSpace`, `MeshBasicMaterial({{ map: tex, toneMapped: false, side: THREE.DoubleSide }})`), AND redraw inside `update(f, t)` when its visual phase changes (remembering `tex.needsUpdate = true` only when state changes)!
+   - **`ctx.sculpt` Curved/Beveled Builders (PREFER THESE OVER RAW BOXES!):**
+     - Car / sedan: `const car = sculpt.sedan({{ color: '#3b78b8' }}); car.group.position.copy(B2T([2.15, 2.05, 0])); scene.add(car.group);` -> gives sculpted ExtrudeGeometry body, curved cabin/glass, chrome bumpers, glowing headlights, 5-spoke wheels, red valve stem, `car.setChalkProgress(0..1)` & `car.quiverAt(f, hitFrame)`!
+     - Live telemetry / monitor / screen stand: `const kiosk = sculpt.kioskScreen({{ title: 'SCANNER', lines: ['NO VIOLATION'], accent: '#0ea5e9' }}); kiosk.group.position.copy(B2T([x, y, 0]));` (call `kiosk.redraw(...)` inside `update`!)
+     - Parking meter / dial pole: `const meter = sculpt.parkingMeter({{ label: '2H LIMIT' }}); meter.group.position.copy(B2T([x, y, 0]));`
+     - Desk / beveled block: `sculpt.desk({{ color: '#9c6b3e' }})` and `sculpt.extrudeBox(w, h, d, r, mat)` for curved/beveled props, or custom `THREE.ExtrudeGeometry` / `THREE.LatheGeometry`!
+     - Spring impact recoil inside `update(f, t)`: `sculpt.quiverMesh(mesh, f, hitFrame, amp)` and highlight pulses via `partFx.strongBlink(f, {{ f0, n: 3, len: 8 }})`!
+   - **CRITICAL EXACT RETURN VALUES (NEVER `.group` ON `sky.clouds` OR `[0]` ON `B2T`!):**
+     - `const clouds = sky.clouds({{ kind: {json.dumps(sky_kind)}, seed: 5 }});` -> **ALREADY adds to `scene`** and returns a `THREE.Group` directly! Use `clouds.position.x = ...`, **NEVER** `clouds.group` and **NEVER** `scene.add(clouds.group)`!
+     - `trees.tree({{ kind: 'oak'|'cypress'|'olive'|'blossom', at: [x, y, 0], seed: N, height: 6.2 }})` -> **ALREADY adds to `scene`** directly!
+     - `B2T([x, y, z])` returns a **`THREE.Vector3`** (`B2T(...).x`, `.y`, `.z`) — **NEVER** write `B2T(...)[0]`!
+     - Painted metals/cars/plastics use `toon('#5b9bd5')`.
+     - If you use `sculpt.sedan(...)`, use **`sedanObj.heroWheel`**, **`sedanObj.setChalkProgress(0..1)`**, and **`sedanObj.quiverAt(f, hitFrame)`** directly — do NOT spawn a second disconnected cylinder wheel floating on the street!
+     - Never add `THREE.BackSide` ink shells or raw single-box placeholders.
+4. Dynamic 2D Illustrations (`THREE.CanvasTexture`): Whenever a prop has `canvas_text`, signage, dials, clocks, screens, tickets, or notebooks (and not already drawn via `sculpt.kioskScreen`), draw a crisp high-res `512x320` or `512x512` `CanvasTexture` (`colorSpace = THREE.SRGBColorSpace`, `MeshBasicMaterial({{ map: tex, toneMapped: false, side: THREE.DoubleSide }})`), AND redraw inside `update(f, t)` when its visual phase changes (remembering `tex.needsUpdate = true` only when state changes)!
 5. Guard against NaN or zero-scale (`scale.setScalar(Math.max(0.01, ...))`), never use external image URLs (`fetch`/textures must be procedural or `ctx.*`), and return `{{ anchors: {{ center: [0, 0.5, 0], ...all prop coordinates... }}, update: (f, t) => {{ ... }} }}`.
 6. Output ONLY raw valid JavaScript ES module code starting with `export function build(THREE, scene, film, ctx) {{` — zero markdown prose."""
 
     router = LLMRouter(settings)  # type: ignore[arg-type]
     try:
         raw, _ = router.complete_text(
-            "Output strictly executable browser ES module JS for Three.js r165 using ctx.relief, ctx.pbr, ctx.trees, ctx.sky, and CanvasTexture. No markdown prose.",
+            "Output strictly executable browser ES module JS for Three.js r165 using ctx.sculpt, ctx.partFx, ctx.relief, ctx.pbr, ctx.trees, ctx.sky, and CanvasTexture. No markdown prose.",
             prompt,
         )
         code = _JS_FENCE_RE.sub(lambda m: m.group(1), raw).strip()
@@ -1138,6 +1151,12 @@ MANDATORY TECHNICAL & QUALITY RULES (FOLLOW 100%):
             return build_deterministic_set_js(place_key, place_spec, script, beat_hints, beat_timings=beat_timings)
         if "relief(" not in code and "pbr.metal(" not in code and "toon(" not in code:
             return build_deterministic_set_js(place_key, place_spec, script, beat_hints, beat_timings=beat_timings)
+        # Sanitize common Three.js API mistakes (clouds.group / B2T(...)[0])
+        code = re.sub(r"scene\.add\(\s*([A-Za-z_]\w*)\.group\s*\)\s*;?", lambda m: "" if "cloud" in m.group(1).lower() else m.group(0), code)
+        code = re.sub(r"\b(clouds\w*)\.group\b", r"\1", code)
+        code = re.sub(r"B2T\(([^)]+)\)\[0\]", r"B2T(\1).x", code)
+        code = re.sub(r"B2T\(([^)]+)\)\[1\]", r"B2T(\1).y", code)
+        code = re.sub(r"B2T\(([^)]+)\)\[2\]", r"B2T(\1).z", code)
         return code
     except Exception:
         return build_deterministic_set_js(place_key, place_spec, script, beat_hints, beat_timings=beat_timings)
@@ -1179,8 +1198,15 @@ EXACT TIMED BEATS & WORDS:
 AVAILABLE PUPPETS (choose exact names — NO baked text stickers):
 form:standard, khoddeder2, police_inspector, mechanic, burglar, scientist, doctor, farmer, dokandar, chacha, soccermom, scout, judge, construction, chef, scholar, cowboy, ninja, sheriff, wizard, robot, alien
 
-AVAILABLE KINETIC MOVES (`m:<id>`) & IK POSES:
-- `m:inspect/A+props`, `m:inspect/B+props`, `m:write/A`, `m:write/B`, `m:phone/A+props`, `m:whisper/A`, `m:peek/A`, `m:laugh/C`, `m:shrug/A`, `m:cheer/A`, `m:wait/B`, `m:sneak/A`, `m:react/idea`, `m:react/backaway`, `m:react/stomp`, `m:react/fury`, `m:facepalm/A`, `m:hammer/A`, `m:kneel/B`, `m:push/A`, `m:walk/A`, `m:walk/B`, `m:run/A`, `m:lean/A`, `m:desk/A`
+AVAILABLE KINETIC MOVES (`m:<id>`) & IK POSES (PREFER `m:pieces/*` FOR OBJECT CONTACT!):
+- **Frame-Synced Object Contact Moves (`hand_at_prop` locks tip to prop surface):**
+  - `m:pieces/stroke+props` (live chalking, wiping, drawing, marking along surface!)
+  - `m:pieces/tap+props` (exact double-tap / inspection / gauge-check on two spoken beats!)
+  - `m:pieces/hit+props` (windup, strike arc, palm/tool impact slap/stamp on prop!)
+  - `m:pieces/gotit+props` (quiet aha / realisation chin-tap beat!)
+  - `m:pieces/toldyou+props` (calm smug payoff finale!)
+  - `m:pieces/hop+props`, `m:pieces/laugh+props`
+- **General Kinetic Moves:** `m:inspect/A+props`, `m:inspect/B+props`, `m:write/A`, `m:write/B`, `m:phone/A`, `m:whisper/A`, `m:peek/A`, `m:shrug/A`, `m:cheer/A`, `m:wait/B`, `m:sneak/A`, `m:react/idea`, `m:react/backaway`, `m:react/stomp`, `m:react/fury`, `m:facepalm/A`, `m:hammer/A`, `m:kneel/B`, `m:push/A`, `m:walk/A`, `m:walk/B`, `m:run/A`, `m:lean/A`, `m:desk/A`
 - IK Poses: `stand`, `hold_out`, `hold_up`, `point_out`, `hands_hips`, `bend_down`, `kneel_work`, `write`, `knock`, `hold_watch`, `press_watch`, `lean_in`, `shrug`, `flinch`, `cheer`, `sit_chair`, `cool`
 - Held Props (`prop`): key, coin, bottle, letter, notebook, watch, box, phone, pen, sword, net, bowl, tea, fish, wage, khata
 - Calm Faces (`face`): `k:standard`, `k:open`, `k:happy`, `k:sad`, `k:angry`, `k:surprised`, `k:smirk` (use `omg`, `delight`, `evil` ONLY for brief <1.5s punch reactions!)
@@ -1381,6 +1407,17 @@ def _compile_blueprint_to_film_package(
                 subj_pick = cast_keys_list[1]
             second_who = next((w for w in cast_keys_list if w != subj_pick), None)
             pos_main = [-0.45, 0.78, 0.0] if subj_pick == primary_who else [-1.05, 0.85, 0.0]
+            syn_pose = alt_poses[b_idx % len(alt_poses)]
+            if any(k in narr_low for k in ("chalk", "wipe", "scrub", "draw", "scribbl", "mark", "write", "sign")):
+                syn_pose = "m:pieces/stroke+props"
+            elif any(k in narr_low for k in ("tap", "scan", "point", "inspect", "meter", "valve", "check", "rim", "tire")):
+                syn_pose = "m:pieces/tap+props"
+            elif any(k in narr_low for k in ("slap", "slam", "hit", "stamp", "bang", "ticket")):
+                syn_pose = "m:pieces/hit+props"
+            elif any(k in narr_low for k in ("realiz", "aha", "idea", "clue", "knew", "caught")):
+                syn_pose = "m:pieces/gotit+props"
+            elif is_final:
+                syn_pose = "m:pieces/toldyou+props"
             syn_acts: list[dict[str, Any]] = [
                 {
                     "who": subj_pick,
@@ -1388,10 +1425,10 @@ def _compile_blueprint_to_film_package(
                     "pos": pos_main,
                     "view": "34",
                     "dir": 1 if pos_main[0] < 0 else -1,
-                    "pose": "m:react/idea" if "uv" in narr_low or "light" in narr_low else ("hold_up" if is_final else alt_poses[b_idx % len(alt_poses)]),
+                    "pose": syn_pose,
                     "face": "k:happy" if is_final else ("k:surprised" if "uv" in narr_low or "lit" in narr_low else alt_faces[b_idx % len(alt_faces)]),
                     "say": is_dlg,
-                    "hand_at_prop": t_prop if t_prop != "center" and ("aim" in narr_low or "chalk" in narr_low or "tire" in narr_low or "rim" in narr_low or "pen" in narr_low) else "",
+                    "hand_at_prop": t_prop if t_prop != "center" and ("aim" in narr_low or "chalk" in narr_low or "tire" in narr_low or "rim" in narr_low or "pen" in narr_low or syn_pose.startswith("m:pieces/")) else "",
                 }
             ]
             if second_who:
@@ -1608,15 +1645,47 @@ def _compile_blueprint_to_film_package(
 
             hat_prop = str(raw_act.get("hand_at_prop") or "").strip()
             if hat_prop and hat_prop in pcoords:
+                hp_pt = pcoords[hat_prop]
                 t_f0 = int(round(at_s * 30))
-                t_f1 = max(t_f0 + 6, int(round(t_end * 30)))
-                hand_at_list.append({
-                    "who": who,
-                    "f0": t_f0,
-                    "f1": t_f1,
-                    "hand": "R",
-                    "at": pcoords[hat_prop],
-                })
+                t_f1 = max(t_f0 + 8, int(round(t_end * 30)))
+                if pose.startswith("m:pieces/stroke"):
+                    # Emit multi-point surface sweep trajectory so chalk/tool tip rides the stroke path
+                    n_seg = 4
+                    span_f = max(4, (t_f1 - t_f0) // n_seg)
+                    for si in range(n_seg):
+                        sf0 = t_f0 + si * span_f
+                        sf1 = t_f1 if si == n_seg - 1 else min(t_f1, sf0 + span_f - 1)
+                        u_s = si / max(1, n_seg - 1)
+                        hand_at_list.append({
+                            "who": who,
+                            "f0": sf0,
+                            "f1": sf1,
+                            "hand": "R",
+                            "at": [
+                                round(hp_pt[0] + (u_s - 0.5) * 0.24, 3),
+                                round(hp_pt[1], 3),
+                                round(max(0.15, hp_pt[2] + math.sin(u_s * math.pi) * 0.08), 3),
+                            ],
+                        })
+                else:
+                    hand_at_list.append({
+                        "who": who,
+                        "f0": t_f0,
+                        "f1": t_f1,
+                        "hand": "R",
+                        "at": hp_pt,
+                    })
+                # Sync physical camera kicks & impact FX to pieces contact frames
+                if pose.startswith("m:pieces/hit"):
+                    hk_t = round(min(total_end_sec - 0.15, at_s + 1.13), 3)
+                    kicks_list.append({"at": {"s": hk_t}, "amp": 0.72})
+                    fx_list.append({"at": {"s": hk_t}, "kind": "dust", "pos": hp_pt})
+                elif pose.startswith("m:pieces/tap"):
+                    tk1 = round(min(total_end_sec - 0.20, at_s + 1.40), 3)
+                    tk2 = round(min(total_end_sec - 0.10, at_s + 1.73), 3)
+                    kicks_list.append({"at": {"s": tk1}, "amp": 0.34})
+                    kicks_list.append({"at": {"s": tk2}, "amp": 0.42})
+                    fx_list.append({"at": {"s": round(max(0.05, tk1 - 0.10), 3)}, "kind": "glint", "pos": hp_pt})
 
         # Ensure unseen actors in this shot are cleanly hidden, and NO visible actor stays frozen >1.9s
         if s_idx == 0:
@@ -1671,38 +1740,40 @@ def _compile_blueprint_to_film_package(
 
         def _calibrate_station_cam(raw_cam: dict[str, Any], is_end: bool) -> tuple[list[float], list[float], int]:
             if framing == "O":
-                # Keep "O" macro closeups clear of visible actor heads (`head width p90 <= 0.50`)
-                raw_p = _vec3(raw_cam.get("pos"), [targ_xyz[0] + (0.25 if is_end else -0.20), targ_xyz[1] - 1.45, max(0.45, targ_xyz[2] + 0.18)])
+                # Keep "O" macro closeups clear of ANY visible actor foreheads even mid-travel
+                has_close_actor = any(((ap[0] - targ_xyz[0]) ** 2 + (ap[1] - targ_xyz[1]) ** 2) ** 0.5 < 1.35 for ap in all_vis_positions)
+                raw_p = _vec3(raw_cam.get("pos"), [targ_xyz[0] + (0.25 if is_end else -0.20), targ_xyz[1] - 1.60, max(0.76, targ_xyz[2] + 0.24)])
                 dx = raw_p[0] - targ_xyz[0]
-                dy = min(-1.10, raw_p[1] - targ_xyz[1])
-                d = max(1.25, min(1.85, (dx * dx + dy * dy) ** 0.5))
+                dy = min(-1.30, raw_p[1] - targ_xyz[1])
+                d = max(1.42, min(2.05, (dx * dx + dy * dy) ** 0.5))
                 k = d / max(0.01, (dx * dx + dy * dy) ** 0.5)
-                pos = [round(targ_xyz[0] + dx * k, 3), round(targ_xyz[1] + dy * k, 3), round(max(0.42, min(1.95, raw_p[2])), 3)]
-                aim = [round(targ_xyz[0], 3), round(targ_xyz[1], 3), round(targ_xyz[2], 3)]
-                lens = int(max(24, min(36, float(raw_cam.get("lens") or (34 if is_end else 30)))))
-                min_actor_clr = 0.049 * lens
-                for _ in range(8):
+                pos = [round(targ_xyz[0] + dx * k, 3), round(targ_xyz[1] + dy * k, 3), round(max(0.76, min(1.95, raw_p[2])), 3)]
+                aim_z_o = max(targ_xyz[2], 0.72) if has_close_actor else targ_xyz[2]
+                aim = [round(targ_xyz[0], 3), round(targ_xyz[1], 3), round(aim_z_o, 3)]
+                lens = int(max(24, min(30 if has_close_actor else 36, float(raw_cam.get("lens") or (28 if has_close_actor else 32)))))
+                min_actor_clr = max(2.12 if has_close_actor else 1.85, 0.058 * lens)
+                for _ in range(10):
                     closest = min(all_vis_positions, key=lambda ap: (pos[0] - ap[0]) ** 2 + (pos[1] - ap[1]) ** 2)
                     cd = ((pos[0] - closest[0]) ** 2 + (pos[1] - closest[1]) ** 2) ** 0.5
                     if cd >= min_actor_clr:
                         break
-                    pos[1] = round(pos[1] - 0.35, 3)
+                    pos[1] = round(pos[1] - 0.32, 3)
                 return pos, aim, lens
 
             multi = len(all_vis_positions) > 1
             if framing == "W":
-                base_d = 3.25 if multi else 2.85
-                aim_z = 1.04
-                cam_z_def = 1.24
+                base_d = 3.30 if multi else 2.90
+                aim_z = 1.08
+                cam_z_def = 1.26
                 lens = 24
             else:  # "M" medium
-                base_d = 2.55 if multi else 2.35
-                aim_z = 1.16
-                cam_z_def = 1.26
+                base_d = 2.62 if multi else 2.42
+                aim_z = 1.20
+                cam_z_def = 1.28
                 lens = int(max(22, min(25, float(raw_cam.get("lens") or 24))))
 
             if is_end:
-                base_d = max(2.15, base_d - 0.16)
+                base_d = max(2.22, base_d - 0.14)
             default_az = (0.78 if is_end else -0.78) if s_idx % 2 == 0 else (-0.78 if is_end else 0.78)
             raw_p = _vec3(raw_cam.get("pos"), [cx + default_az, cy - base_d, cam_z_def])
             dx = raw_p[0] - cx
@@ -1712,15 +1783,15 @@ def _compile_blueprint_to_film_package(
                 scale = base_d / max(0.01, cur_d)
                 dx *= scale
                 dy *= scale
-            cz = round(max(1.02, min(1.36, raw_p[2])), 3)
+            cz = round(max(1.10, min(1.38, raw_p[2])), 3)
             pos = [round(cx + dx, 3), round(cy + dy, 3), cz]
-            # Push camera back until EVERY visible actor sits >= 2.15m away (`head width <= 0.45`)
-            min_safe_d = max(2.18, 0.052 * lens)
+            # Push camera back until EVERY visible actor sits >= 2.22m away (`head width <= 0.44`)
+            min_safe_d = max(2.22, 0.056 * lens)
             closest = min(all_vis_positions, key=lambda ap: (pos[0] - ap[0]) ** 2 + (pos[1] - ap[1]) ** 2)
             cd = ((pos[0] - closest[0]) ** 2 + (pos[1] - closest[1]) ** 2) ** 0.5
             if cd < min_safe_d:
                 ux = (pos[0] - closest[0]) / max(0.01, cd)
-                uy = min(-0.5, (pos[1] - closest[1]) / max(0.01, cd))
+                uy = min(-0.55, (pos[1] - closest[1]) / max(0.01, cd))
                 un = (ux * ux + uy * uy) ** 0.5
                 pos[0] = round(closest[0] + ux / un * min_safe_d, 3)
                 pos[1] = round(closest[1] + uy / un * min_safe_d, 3)
@@ -1747,17 +1818,34 @@ def _compile_blueprint_to_film_package(
             ratio = 1.05 / step_dist
             c0_pos = [round(prev_cam_pos[k] + (c0_pos[k] - prev_cam_pos[k]) * ratio, 3) for k in range(3)]
             step_dist = 1.05
+        if prev_cam_aim is not None and current_take is not None and len(current_take["stations"]) > 0:
+            aim_d = sum((a - b) ** 2 for a, b in zip(prev_cam_aim, c0_aim)) ** 0.5
+            if aim_d > 0.52:
+                ar_c0 = 0.52 / aim_d
+                c0_aim = [round(prev_cam_aim[k] + (c0_aim[k] - prev_cam_aim[k]) * ar_c0, 3) for k in range(3)]
 
-        c0_travel = round(min(0.68, max(0.45, dur * 0.28, step_dist / 1.85)), 2)
+        # When single-station shot (<2.2s), orbit c0 gently from prev_cam_pos so backdrop still glides smoothly
+        if prev_cam_pos is not None and step_dist < 0.65:
+            orb_dx = (0.78 if s_idx % 2 == 0 else -0.78)
+            c0_pos = [round(c0_pos[0] + orb_dx * 0.5, 3), round(c0_pos[1], 3), round(c0_pos[2], 3)]
+            step_dist = sum((a - b) ** 2 for a, b in zip(prev_cam_pos, c0_pos)) ** 0.5
+
+        c0_travel = round(min(1.10, max(0.54, dur * 0.32, step_dist / 1.25)), 2)
+        has_st1 = dur >= 2.20
+        st0_hold = round(min(0.64, max(0.48, dur * 0.25 if has_st1 else dur * 0.34)), 2)
+        st0_framing = framing
+        prev_st = current_take["stations"][-2:] if len(current_take["stations"]) >= 2 else []
+        if len(prev_st) == 2 and all(ps.get("framing") == st0_framing and ps.get("subject") == subj_who for ps in prev_st):
+            st0_framing = "M" if st0_framing == "W" else "W"
         st0: dict[str, Any] = {
             "at": 0 if len(current_take["stations"]) == 0 and len(takes) == 1 else {"s": round(t_start, 3)},
             "pos": c0_pos,
             "aim": c0_aim,
             "lens": c0_lens,
             "subject": subj_who,
-            "framing": framing,
+            "framing": st0_framing,
             "shows": [] if framing == "O" else shows_others,
-            "hold": round(min(0.52, max(0.32, dur * 0.22)), 2),
+            "hold": st0_hold,
             "travel": c0_travel,
         }
         if len(current_take["stations"]) > 0 or len(takes) > 1:
@@ -1765,23 +1853,38 @@ def _compile_blueprint_to_film_package(
         current_take["stations"].append(st0)
 
         c1_pos, c1_aim, c1_lens = _calibrate_station_cam(ce, True)
-        glide_dx = 1.12 if s_idx % 2 == 0 else -1.12
+        glide_dx = (0.95 if framing == "W" else 0.72) * (1 if s_idx % 2 == 0 else -1)
         d01 = sum((a - b) ** 2 for a, b in zip(c0_pos, c1_pos)) ** 0.5
-        if d01 < 0.98:
-            c1_pos = [round(c0_pos[0] + glide_dx, 3), round(c0_pos[1] + 0.14, 3), round(c0_pos[2], 3)]
+        if d01 < (0.82 if framing == "W" else 0.62):
+            c1_pos = [round(c0_pos[0] + glide_dx, 3), round(c0_pos[1], 3), round(c0_pos[2], 3)]
             d01 = sum((a - b) ** 2 for a, b in zip(c0_pos, c1_pos)) ** 0.5
-        elif d01 > 1.28:
-            ratio = 1.28 / d01
+        elif d01 > 1.15:
+            ratio = 1.15 / d01
             c1_pos = [round(c0_pos[k] + (c1_pos[k] - c0_pos[k]) * ratio, 3) for k in range(3)]
-            d01 = 1.28
+            d01 = 1.15
+        # Mid-travel forehead-clip guard: keep c1_pos AND mid-chord >= 2.15m clear of every visible actor
+        mid_chord = [(c0_pos[0] + c1_pos[0]) * 0.5, (c0_pos[1] + c1_pos[1]) * 0.5, (c0_pos[2] + c1_pos[2]) * 0.5]
+        for pt_chk in (c1_pos, mid_chord):
+            cl_a = min(all_vis_positions, key=lambda ap: (pt_chk[0] - ap[0]) ** 2 + (pt_chk[1] - ap[1]) ** 2)
+            cd_a = ((pt_chk[0] - cl_a[0]) ** 2 + (pt_chk[1] - cl_a[1]) ** 2) ** 0.5
+            if cd_a < 2.15:
+                c1_pos[1] = round(min(c1_pos[1], cl_a[1] - 2.18), 3)
+        d01_final = sum((a - b) ** 2 for a, b in zip(c0_pos, c1_pos)) ** 0.5
+        if d01_final > 1.15:
+            ratio_f = 1.15 / d01_final
+            c1_pos[0] = round(c0_pos[0] + (c1_pos[0] - c0_pos[0]) * ratio_f, 3)
+            c1_pos[2] = round(c0_pos[2] + (c1_pos[2] - c0_pos[2]) * ratio_f, 3)
+            d01_final = sum((a - b) ** 2 for a, b in zip(c0_pos, c1_pos)) ** 0.5
         # Keep aim anchored within 0.14m so orbiting laterally produces crisp ~18-24 px/f backdrop parallax while keeping faces centered
         daim = sum((a - b) ** 2 for a, b in zip(c0_aim, c1_aim)) ** 0.5
         if daim > 0.14:
             aratio = 0.14 / daim
             c1_aim = [round(c0_aim[k] + (c1_aim[k] - c0_aim[k]) * aratio, 3) for k in range(3)]
-        c1_travel = round(min(0.65, max(0.45, dur * 0.28, d01 / 1.95)), 2)
-        if dur >= 1.25:
-            mid_s = round(t_start + dur * 0.50, 3)
+        c1_travel = round(min(1.10, max(0.55, dur * 0.30, d01_final / 1.25)), 2)
+        if has_st1:
+            mid_s = round(t_start + dur * 0.52, 3)
+            st1_framing = "M" if st0_framing == "W" else ("W" if st0_framing == "M" else st0_framing)
+            st1_hold = round(min(0.62, max(0.45, (dur * 0.45) - 0.56)), 2)
             current_take["stations"].append({
                 "at": {"s": mid_s},
                 "lead": 2,
@@ -1789,9 +1892,9 @@ def _compile_blueprint_to_film_package(
                 "aim": c1_aim,
                 "lens": c1_lens,
                 "subject": subj_who,
-                "framing": framing,
+                "framing": st1_framing,
                 "shows": st0["shows"],
-                "hold": round(min(0.50, max(0.32, dur * 0.22)), 2),
+                "hold": st1_hold,
                 "travel": c1_travel,
             })
             prev_cam_pos = list(c1_pos)
