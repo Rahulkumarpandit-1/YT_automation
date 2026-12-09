@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from PIL import Image
 
@@ -296,6 +297,7 @@ class RicksV11Renderer:
         raw_only: bool = True,
         job_name: str = "auto_v11",
         reuse_prepared: bool = False,
+        progress_cb: Callable[[int, int, str], None] | None = None,
     ) -> Path:
         """Render full 1080x1920 30fps RicksClips V1.1 Three.js video into `out_mp4`."""
         out_mp4.parent.mkdir(parents=True, exist_ok=True)
@@ -304,36 +306,59 @@ class RicksV11Renderer:
             ep_dir = self.prepare_project(script, aligned_beats, job_name=job_name)
             self.run_plan_gates(ep_dir)
 
-        scale = "1" if aspect_ratio == AspectRatio.SHORTS else "1"
+        scale = "1"
         node = _node_bin()
         env = self._chromium_env()
         # Use dedicated temp frame folder cleanly inside out/tmp_frames
         tmp_root = ep_dir / "out" / "tmp_frames"
+        shutil.rmtree(tmp_root, ignore_errors=True)
         tmp_root.mkdir(parents=True, exist_ok=True)
-        res = subprocess.run(
-            [
-                node,
-                str((self.three_dir / "render.mjs").resolve()),
-                str((ep_dir / "film.json").resolve()),
-                "--animatic",
-                "--scale",
-                scale,
-                "--no-captions",
-                "--step",
-                "1",
-                "--tmp",
-                str(tmp_root.resolve()),
-            ],
+        cmd = [
+            node,
+            str((self.three_dir / "render.mjs").resolve()),
+            str((ep_dir / "film.json").resolve()),
+            "--animatic",
+            "--scale",
+            scale,
+            "--no-captions",
+            "--step",
+            "1",
+            "--fast-encode",
+            "--tmp",
+            str(tmp_root.resolve()),
+        ]
+        tail_lines: list[str] = []
+        proc = subprocess.Popen(
+            cmd,
             cwd=str(self.three_dir),
             env=env,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
             text=True,
-            check=False,
+            bufsize=1,
         )
+        assert proc.stdout is not None
+        for raw_line in proc.stdout:
+            line = raw_line.strip()
+            if line:
+                tail_lines.append(line)
+                if len(tail_lines) > 40:
+                    tail_lines.pop(0)
+            m = re.search(r"(?:ANIMATIC_PROGRESS\s+)?(\d+)\s*/\s*(\d+)(?:\s+(\d+\s*ms/frame))?", line)
+            if m and progress_cb is not None:
+                done_f = int(m.group(1))
+                tot_f = max(1, int(m.group(2)))
+                rate = f" ({m.group(3)})" if m.group(3) else ""
+                progress_cb(
+                    done_f,
+                    tot_f,
+                    f"Rendering 1080x1920 V1.1 3D animation frame {done_f}/{tot_f}{rate}...",
+                )
+        rc = proc.wait()
         animatic_mp4 = ep_dir / "out" / "animatic.mp4"
-        if res.returncode != 0 or not animatic_mp4.exists():
+        if rc != 0 or not animatic_mp4.exists():
             raise RuntimeError(
-                f"RicksV11 render failed (rc={res.returncode}): {(res.stderr or res.stdout)[-1000:]}"
+                f"RicksV11 render failed (rc={rc}): " + "\n".join(tail_lines)[-1000:]
             )
         shutil.rmtree(tmp_root, ignore_errors=True)
         shutil.copy2(animatic_mp4, out_mp4)

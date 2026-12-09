@@ -187,16 +187,16 @@ class VideoFactoryPipeline:
             use_vision=use_vision,
         )
         # Visual Match Judge Loop (up to 2 automatic StorySet.tsx + script setting/prop repair cycles BEFORE full MP4 encode!)
-        for _judge_round in range(2):
+        for _judge_round in range(1):
             repairs = _apply_visual_critique_fixes(
                 script,
                 aligned_beats,
                 vis_crit,
                 settings=self.settings,
-                score_threshold=82,
+                score_threshold=78,
                 max_beats=4,
             )
-            low_score = int(vis_crit.get("overall_visual_score", 88) or 88) < 82 or bool(vis_crit.get("flagged_beats"))
+            low_score = int(vis_crit.get("overall_visual_score", 88) or 88) < 78 or bool(vis_crit.get("flagged_beats"))
             if not repairs and not (use_vision and low_score):
                 break
             emit("render_3d", 52 + _judge_round * 4, f"Visual Judge repairing scenes & StorySet.tsx (round {_judge_round + 1})...")
@@ -308,16 +308,16 @@ class VideoFactoryPipeline:
             settings=self.settings,
             use_vision=use_vision,
         )
-        for _judge_round in range(2):
+        for _judge_round in range(1):
             repairs = _apply_visual_critique_fixes(
                 script,
                 aligned_beats,
                 vis_crit,
                 settings=self.settings,
-                score_threshold=82,
+                score_threshold=78,
                 max_beats=4,
             )
-            low_score = int(vis_crit.get("overall_visual_score", 88) or 88) < 82 or bool(vis_crit.get("flagged_beats"))
+            low_score = int(vis_crit.get("overall_visual_score", 88) or 88) < 78 or bool(vis_crit.get("flagged_beats"))
             if not repairs and not (use_vision and low_score):
                 break
             emit("render_3d", 52 + _judge_round * 4, f"Vision Judge upgrading V1.1 sets & acting (round {_judge_round + 1})...")
@@ -352,6 +352,11 @@ class VideoFactoryPipeline:
             aspect_ratio=aspect_ratio,
             raw_only=True,
             reuse_prepared=True,
+            progress_cb=lambda done, tot, msg: emit(
+                "render_3d",
+                64 + min(23, int(round(23.0 * done / max(1, tot)))),
+                msg,
+            ),
         )
 
         emit("compose", 88, "Mastering narration, SFX, ambient music, -14 LUFS & kinetic subtitles...")

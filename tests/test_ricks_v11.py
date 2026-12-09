@@ -261,3 +261,51 @@ def test_v11_episode_blueprint_compiler_and_ricks_checker(tmp_path: Path) -> Non
     assert len(cliches) == 2
     chk = evaluate_ricks_style(fake_mp4, words_list=bad_words, settings=cfg_mock_ff, out_json_path=out_json)
     assert chk["mocked"] is True and chk["passed"] is True
+
+
+def test_v11_render_video_streams_animatic_progress(tmp_path: Path, monkeypatch) -> None:
+    import creatoros.ricks_v11_renderer as rmod
+
+    script, aligned = _sample_v11_script()
+    kit_dir = tmp_path / "kit"
+    ep_dir = kit_dir / "episodes" / "prog_smoke"
+    (ep_dir / "out" / "plan").mkdir(parents=True, exist_ok=True)
+    (ep_dir / "film.json").write_text("{}", encoding="utf-8")
+    (ep_dir / "out" / "plan" / "camera_baked.json").write_text("{}", encoding="utf-8")
+    three_dir = kit_dir / "templates" / "threejs_film"
+    three_dir.mkdir(parents=True, exist_ok=True)
+    (three_dir / "render.mjs").write_text("", encoding="utf-8")
+
+    class _FakeProc:
+        def __init__(self) -> None:
+            self.stdout = iter([
+                "film: 100 frames at 30 fps, 1080x1920\n",
+                "ANIMATIC_PROGRESS 20/100 320 ms/frame\n",
+                "ANIMATIC_PROGRESS 100/100 310 ms/frame\n",
+            ])
+
+        def wait(self) -> int:
+            (ep_dir / "out" / "animatic.mp4").write_bytes(b"mp4")
+            return 0
+
+    monkeypatch.setattr(rmod.subprocess, "Popen", lambda *a, **kw: _FakeProc())
+    monkeypatch.setattr(rmod, "_playwright_chrome_exe", lambda: "chrome.exe")
+
+    cfg = Settings(workspace_dir=tmp_path, db_path=tmp_path / "c.db", cache_dir=tmp_path / ".c", GEMINI_API_KEY="", GROQ_API_KEY="")
+    renderer = RicksV11Renderer(kit_dir=kit_dir, settings=cfg)
+    events: list[tuple[int, int, str]] = []
+    out_mp4 = tmp_path / "raw.mp4"
+    res = renderer.render_video(
+        script,
+        aligned,
+        tmp_path / "narr.wav",
+        out_mp4,
+        job_name="prog_smoke",
+        reuse_prepared=True,
+        progress_cb=lambda d, t, m: events.append((d, t, m)),
+    )
+    assert res == out_mp4 and out_mp4.exists()
+    assert events == [
+        (20, 100, "Rendering 1080x1920 V1.1 3D animation frame 20/100 (320 ms/frame)..."),
+        (100, 100, "Rendering 1080x1920 V1.1 3D animation frame 100/100 (310 ms/frame)..."),
+    ]

@@ -52,12 +52,27 @@ if (has('--serve')) { console.log(`Open ${BASE}/kit/film_page.html?film=/ep/${pa
 
 let chromium; try { ({ chromium } = await import('playwright')); } catch { ({ chromium } = require(process.env.PLAYWRIGHT_DIR || '/opt/node-tools/node_modules/playwright')); }
 const [FW, FH] = film.size || [1080, 1920], scale = +val('--scale', has('--storyboard') ? 0.4 : 0.5), W = Math.round(FW * scale / 2) * 2, H = Math.round(FH * scale / 2) * 2;
-const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}), page = await browser.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: 1 });
+const gpuArgs = process.platform === 'win32'
+  ? ['--use-gl=angle', '--use-angle=d3d11', '--enable-webgl', '--ignore-gpu-blocklist']
+  : ['--enable-webgl', '--ignore-gpu-blocklist'];
+const launchBase = process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {};
+let browser;
+try {
+  browser = await chromium.launch({ ...launchBase, args: gpuArgs });
+} catch {
+  browser = await chromium.launch(launchBase);
+}
+const page = await browser.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: 1 });
 page.on('console', m => { if ((m.type() === 'warning' || m.type() === 'error') && !/GL Driver Message/.test(m.text())) console.log('[page]', m.text()); }); page.on('pageerror', e => console.log('[page error]', e.message));
 await page.goto(`${BASE}/kit/film_page.html`);
 const info = await page.evaluate(c => window.setup(c), { film: '/ep/' + path.basename(FILM), W, H, captions: !has('--no-captions'), sheets: SHEETS, epSets: fs.existsSync(path.join(EP, 'sets')) ? fs.readdirSync(path.join(EP, 'sets')) : [] });
 const stage = page.locator('#stage');
-const shot = async (f, file) => { await page.evaluate(f => window.renderFrame(f), f); await stage.screenshot({ path: file }); };
+const shot = async (f, file, jpegQuality = 0) => {
+  await page.evaluate(f => window.renderFrame(f), f);
+  const opts = { path: file, animations: 'disabled', timeout: 120000 };
+  if (jpegQuality > 0) { opts.type = 'jpeg'; opts.quality = jpegQuality; }
+  await stage.screenshot(opts);
+};
 console.log(`film: ${info.frames} frames at ${info.fps} fps, ${W}x${H}, cast ${info.cast.join(', ')}`);
 
 if (has('--frames')) {
@@ -102,10 +117,15 @@ if (has('--storyboard')) {
 
 if (has('--animatic')) {
   const step = +val('--step', 1), tmp = path.join(val('--tmp', process.env.FILM_TMP || os.tmpdir()), 'film_frames_' + process.pid); fs.mkdirSync(tmp, { recursive: true });   // frames go to a temp folder, never into the project
+  const usePng = has('--png'), ext = usePng ? 'png' : 'jpg', jq = usePng ? 0 : +val('--jpg-q', 92);
   const t0 = Date.now(); let n = 0;
-  for (let f = 0; f < info.frames; f += step) { await shot(f, path.join(tmp, `f_${String(n++).padStart(5, '0')}.png`)); if (n % 60 === 0) console.log(`  ${f}/${info.frames}  ${((Date.now() - t0) / n).toFixed(0)} ms/frame`); }
+  for (let f = 0; f < info.frames; f += step) {
+    await shot(f, path.join(tmp, `f_${String(n++).padStart(5, '0')}.${ext}`), jq);
+    if (n % 20 === 0 || f + step >= info.frames) console.log(`ANIMATIC_PROGRESS ${Math.min(info.frames, f + 1)}/${info.frames} ${((Date.now() - t0) / n).toFixed(0)} ms/frame`);
+  }
   const voice = ['voice/voice.wav', 'voice/voice.mp3'].map(v => path.join(EP, v)).find(fs.existsSync), mp4 = path.join(OUT, 'animatic.mp4');
-  const args = ['-y', '-v', 'error', '-framerate', String(info.fps / step), '-i', path.join(tmp, 'f_%05d.png'), ...(voice ? ['-i', voice, '-map', '0:v:0', '-map', '1:a:0', '-c:a', 'aac', '-af', 'apad', '-shortest']   /* kit 2026-11-13 (fireworks test): apad pads the voice with silence so -shortest ends on the LAST VIDEO frame; a 20.13 s voice cut a 21.2 s film */ : []), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '20', '-r', String(info.fps), mp4];
+  const vPreset = has('--fast-encode') ? 'ultrafast' : 'veryfast';
+  const args = ['-y', '-v', 'error', '-framerate', String(info.fps / step), '-i', path.join(tmp, `f_%05d.${ext}`), ...(voice ? ['-i', voice, '-map', '0:v:0', '-map', '1:a:0', '-c:a', 'aac', '-af', 'apad', '-shortest']   /* kit 2026-11-13 (fireworks test): apad pads the voice with silence so -shortest ends on the LAST VIDEO frame; a 20.13 s voice cut a 21.2 s film */ : []), '-c:v', 'libx264', '-preset', vPreset, '-pix_fmt', 'yuv420p', '-crf', has('--fast-encode') ? '17' : '20', '-r', String(info.fps), mp4];
   const r = spawnSync('ffmpeg', args, { stdio: 'inherit' }); fs.rmSync(tmp, { recursive: true, force: true });
   console.log(r.status === 0 ? `animatic -> ${mp4}  (${n} frames, ${((Date.now() - t0) / n).toFixed(0)} ms/frame${voice ? ', with voice' : ', silent: no voice/voice.wav'})` : 'ffmpeg failed');
 }
