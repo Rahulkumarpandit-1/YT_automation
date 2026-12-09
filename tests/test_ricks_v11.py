@@ -366,3 +366,49 @@ def test_v11_walking_props_and_sculpted_builders(tmp_path: Path) -> None:
     sculpt_src = (Path(__file__).resolve().parents[1] / "ricksclips-v11-kit" / "templates" / "threejs_film" / "sculpt3d.mjs").read_text(encoding="utf-8")
     for fn_name in ("sedan", "truck", "bird", "newsBoard", "fence", "crate"):
         assert fn_name in sculpt_src
+
+
+def test_v11_prop_deconfliction_and_frame_check_healing(tmp_path: Path, monkeypatch) -> None:
+    from creatoros.ricks_v11_architect import _deconflict_place_props, _prop_footprint, _push_actor_clear_of_props
+    import creatoros.ricks_v11_renderer as rmod
+
+    raw_props = [
+        {"name": "army_truck", "pos": [1.0, 1.4, 0.0], "desc": "Army truck"},
+        {"name": "car_sedan", "pos": [1.1, 1.5, 0.0], "desc": "Sedan"},
+        {"name": "emu", "pos": [1.2, 1.4, 0.0], "desc": "Emu bird"},
+        {"name": "news_board", "pos": [0.0, 0.9, 0.0], "desc": "Press board"},
+    ]
+    clean, pcoords, descs = _deconflict_place_props(raw_props)
+    assert len(clean) == 4
+    # Verify zero pairwise AABB overlap across resolved props
+    names = [p["name"] for p in clean]
+    for i in range(len(names)):
+        for j in range(i + 1, len(names)):
+            a, b = pcoords[names[i]], pcoords[names[j]]
+            hxa, hya = _prop_footprint(names[i], descs[names[i]])
+            hxb, hyb = _prop_footprint(names[j], descs[names[j]])
+            assert not (abs(a[0] - b[0]) < hxa + hxb and abs(a[1] - b[1]) < hya + hyb), (names[i], a, names[j], b)
+    # Actor placed inside truck must be pushed clear
+    cleared = _push_actor_clear_of_props(list(pcoords["army_truck"]), pcoords, descs)
+    hxt, hyt = _prop_footprint("army_truck", descs["army_truck"])
+    assert not (abs(cleared[0] - pcoords["army_truck"][0]) < hxt + 0.40 and abs(cleared[1] - pcoords["army_truck"][1]) < hyt + 0.40)
+
+    # Frame check healing pulls colliding actors/cameras cleanly out
+    ep = tmp_path / "ep"
+    ep.mkdir()
+    film = {
+        "fps": 30,
+        "acts": [{"who": "actor_0", "at": {"s": 1.0}, "pos": [-0.3, 1.2, 0.0], "visible": True}],
+        "takes": [{"id": "t1", "stations": [{"at": {"s": 1.0}, "pos": [-0.5, -1.5, 1.2], "lens": 25}]}],
+    }
+    (ep / "film.json").write_text(json.dumps(film), encoding="utf-8")
+    ren = RicksV11Renderer(kit_dir=tmp_path)
+    monkeypatch.setattr(rmod.RicksV11Renderer, "run_plan_gates", lambda self, d: {"passed": True})
+    heals = ren.heal_collisions_from_frame_checks(
+        ep,
+        {"rows": [{"status": "FAIL", "who": "actor_0", "check": "face_covered", "frame": 30}, {"status": "FAIL", "who": "actor_0", "check": "head_cut", "frame": 30}]},
+    )
+    assert heals >= 2
+    healed = json.loads((ep / "film.json").read_text(encoding="utf-8"))
+    assert healed["acts"][0]["pos"][1] < 1.2
+    assert healed["takes"][0]["stations"][0]["lens"] < 25

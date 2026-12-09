@@ -155,6 +155,98 @@ class RicksV11Renderer:
             "output": ((res.stdout or "") + "\n" + (res.stderr or ""))[-1000:],
         }
 
+    def run_frame_checks(self, ep_dir: Path) -> dict[str, Any]:
+        """Run V1.1 `tools/frame_checks/check.mjs` to catch `body_in_mesh`, `face_covered`, `head_cut`, `body_side`."""
+        chk_script = self.kit_dir / "tools" / "frame_checks" / "check.mjs"
+        film_json = ep_dir / "film.json"
+        if not chk_script.exists() or not film_json.exists():
+            return {"summary": {"fail": 0, "warn": 0, "pass": 0}, "rows": [], "available": False}
+        node = _node_bin()
+        res = subprocess.run(
+            [
+                node,
+                str(chk_script.resolve()),
+                str(film_json.resolve()),
+                "--no-crops",
+                "--scale",
+                "0.25",
+            ],
+            cwd=str(self.kit_dir),
+            env=self._chromium_env(),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        fc_json = ep_dir / "out" / "frame_checks.json"
+        if fc_json.exists():
+            try:
+                data = json.loads(fc_json.read_text(encoding="utf-8"))
+                data["available"] = True
+                data["returncode"] = res.returncode
+                return data
+            except Exception:
+                pass
+        return {
+            "summary": {"fail": 0, "warn": 0, "pass": 0},
+            "rows": [],
+            "available": False,
+            "error": ((res.stderr or "") + (res.stdout or ""))[-600:],
+        }
+
+    def heal_collisions_from_frame_checks(self, ep_dir: Path, fc_report: dict[str, Any]) -> int:
+        """Adjust colliding actor/camera marks in `film.json` and re-bake when `frame_checks` reports FAILs."""
+        fails = [r for r in (fc_report.get("rows") or []) if r.get("status") == "FAIL"]
+        if not fails:
+            return 0
+        film_path = ep_dir / "film.json"
+        if not film_path.exists():
+            return 0
+        film_dict = json.loads(film_path.read_text(encoding="utf-8"))
+        fps = float(film_dict.get("fps") or 30.0)
+
+        def _at_sec(at_val: Any) -> float:
+            if isinstance(at_val, dict):
+                return float(at_val.get("s") or 0.0)
+            if isinstance(at_val, (int, float)):
+                return float(at_val) / fps
+            return 0.0
+
+        heals = 0
+        for row in fails:
+            who = str(row.get("who") or "")
+            chk = str(row.get("check") or "")
+            fail_s = float(row.get("frame") or 0) / fps
+            if chk in ("body_in_mesh", "face_covered") and who:
+                # Shift actor acts near the collision toward the open foreground corridor
+                for act in (film_dict.get("acts") or []):
+                    if act.get("who") != who or not act.get("visible", True) or not isinstance(act.get("pos"), list):
+                        continue
+                    if abs(_at_sec(act.get("at")) - fail_s) <= 2.2:
+                        old_y = float(act["pos"][1])
+                        new_y = round(max(0.20, old_y - 0.55), 3)
+                        if abs(new_y - old_y) > 0.05:
+                            act["pos"][1] = new_y
+                            heals += 1
+                if chk == "face_covered":
+                    # Raise & step camera slightly back around covered shot so intervening geometry clears face rays
+                    for tk in (film_dict.get("takes") or []):
+                        for st in (tk.get("stations") or []):
+                            if abs(_at_sec(st.get("at")) - fail_s) <= 2.2 and isinstance(st.get("pos"), list):
+                                st["pos"][1] = round(float(st["pos"][1]) - 0.45, 3)
+                                st["pos"][2] = round(min(1.58, float(st["pos"][2]) + 0.16), 3)
+                                heals += 1
+            elif chk in ("head_cut", "body_side"):
+                for tk in (film_dict.get("takes") or []):
+                    for st in (tk.get("stations") or []):
+                        if abs(_at_sec(st.get("at")) - fail_s) <= 2.2 and isinstance(st.get("pos"), list):
+                            st["pos"][1] = round(float(st["pos"][1]) - 0.48, 3)
+                            st["lens"] = max(21, int(round(float(st.get("lens") or 24))) - 3)
+                            heals += 1
+        if heals:
+            film_path.write_text(json.dumps(film_dict, ensure_ascii=False, indent=1), encoding="utf-8")
+            self.run_plan_gates(ep_dir)
+        return heals
+
     def _chromium_env(self) -> dict[str, str]:
         env = dict(os.environ)
         try:

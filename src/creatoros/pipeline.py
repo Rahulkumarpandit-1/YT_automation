@@ -344,6 +344,18 @@ class VideoFactoryPipeline:
         except Exception:
             pass
 
+        emit("render_3d", 59, "Verifying 3D mesh, face occlusion & framing collisions (frame_checks)...")
+        ep_dir = v11.kit_dir / "episodes" / ep_job_name
+        try:
+            fc_rep = v11.run_frame_checks(ep_dir)
+            if fc_rep.get("summary", {}).get("fail", 0) > 0:
+                healed = v11.heal_collisions_from_frame_checks(ep_dir, fc_rep)
+                if healed:
+                    fc_rep = v11.run_frame_checks(ep_dir)
+            (work_dir / "frame_checks.json").write_text(json.dumps(fc_rep.get("summary", {}), indent=2), encoding="utf-8")
+        except Exception:
+            pass
+
         emit("render_3d", 64, "Rendering full 1080x1920 30fps RicksClips V1.1 animation...")
         v11_raw_mp4 = work_dir / "ricks_v11_raw.mp4"
         v11.render_video(

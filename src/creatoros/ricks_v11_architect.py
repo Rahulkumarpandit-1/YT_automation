@@ -16,7 +16,8 @@ _JS_FENCE_RE = re.compile(r"```(?:js|javascript|mjs)?\s*(.*?)```", re.DOTALL | r
 _CAST_BY_ROLE: list[tuple[tuple[str, ...], str, float]] = [
     (("king", "raja", "monarch"), "king", 1.82),
     (("queen", "rani"), "queen", 1.72),
-    (("prince", "knight", "guard", "soldier", "warrior"), "knight", 1.80),
+    (("knight", "prince", "warrior"), "knight", 1.80),
+    (("soldier", "army", "military", "commander", "general", "major", "troop", "guard"), "captain", 1.78),
     (("pharaoh",), "pharaoh", 1.80),
     (("emperor", "ruler"), "emperor", 1.82),
     (("einstein",), "einstein", 1.74),
@@ -1109,6 +1110,7 @@ MANDATORY TECHNICAL & QUALITY RULES (FOLLOW 100%):
    - `const {{ B2T, toon, pbr, relief, sky, trees, fx, sculpt, partFx }} = ctx;`
    - **`relief(kind, hex, opts)`**: 1st arg MUST be a preset string `'stone'|'cobble'|'brick'|'wood'|'mud'|'bark'|'grass'|'tile'|'plaster'`, 2nd arg hex `'#888888'`, 3rd optional `{{ scale: 1.4 }}`.
    - **`pbr.metal(preset)`**: arg MUST be a preset string `'iron'|'steel'|'bronze'|'gold'|'brass'|'wet'` — NEVER pass an object `{{...}}`!
+    - **NEVER TELEPORT PROPS TO `z=0` OR USE `anchors.*[1]` AS HEIGHT (`Y`):** Store `const fooBase = B2T(anchors.foo);` and ONLY animate by offsetting from `fooBase` (e.g. `foo.group.position.x = fooBase.x + Math.sin(t * 2) * 0.18;`), **NEVER** assign `foo.group.position.z = Math.sin(...)` (that puts the prop at `z=0` right in front of the camera lens blocking the actor's face!).
    - **NEVER FLOAT OR USE `anchors.*[1]` AS VERTICAL HEIGHT (`Y`):** `ctx.B2T([x, y, z])` maps plan `[x, y, z]` (`y = depth away`, `z = height above floor`) -> Three.js `[x, z, -y]`. In `update(f, t)`, if you animate a group placed via `B2T(anchors.foo)`, NEVER write `foo.position.y = anchors.foo[1]` (that lifts it 2m into the sky!) — vertical base is `anchors.foo[2] || 0` (`y = 0` on the ground!).
    - **`ctx.sculpt` Curved/Beveled Grounded Builders (USE THESE INSTEAD OF RAW BOXES/SPHERES!):**
      - **Animal / Bird / Emu / Ostrich:** `const bird = sculpt.bird({{ scale: 1.0, bodyColor: '#46372d' }}); bird.group.position.copy(B2T([x, y, 0])); scene.add(bird.group);` -> grounded toes at `y=0`, curved Lathe body + Tube neck + expressive eyes + `bird.step(t, 7.0)` walk animation!
@@ -1158,13 +1160,19 @@ MANDATORY TECHNICAL & QUALITY RULES (FOLLOW 100%):
             return build_deterministic_set_js(place_key, place_spec, script, beat_hints, beat_timings=beat_timings)
         if "relief(" not in code and "pbr.metal(" not in code and "toon(" not in code:
             return build_deterministic_set_js(place_key, place_spec, script, beat_hints, beat_timings=beat_timings)
-        # Sanitize common Three.js API mistakes (clouds.group / B2T(...)[0] / anchors.*[1] vertical Y float)
+        # Sanitize common Three.js API mistakes (clouds.group / B2T(...)[0] / anchors.*[1] float / bare position.z overwrite)
         code = re.sub(r"scene\.add\(\s*([A-Za-z_]\w*)\.group\s*\)\s*;?", lambda m: "" if "cloud" in m.group(1).lower() else m.group(0), code)
         code = re.sub(r"\b(clouds\w*)\.group\b", r"\1", code)
         code = re.sub(r"B2T\(([^)]+)\)\[0\]", r"B2T(\1).x", code)
         code = re.sub(r"B2T\(([^)]+)\)\[1\]", r"B2T(\1).y", code)
         code = re.sub(r"B2T\(([^)]+)\)\[2\]", r"B2T(\1).z", code)
         code = re.sub(r"\.position\.y\s*=\s*anchors\.([A-Za-z_]\w*)\[1\]", r".position.y = (anchors.\1[2] || 0)", code)
+        # Prevent `.position.z = Math.sin(...)` from overwriting B2T depth & teleporting props in front of camera at z=0!
+        code = re.sub(
+            r"([A-Za-z_]\w*(?:\.group)?)\.position\.z\s*=\s*Math\.(?:sin|cos)\([^;]+\)\s*[^;]*;",
+            r"/* depth z locked at B2T anchor */ \1.rotation.y = Math.sin(t * 1.4) * 0.04;",
+            code,
+        )
         return code
     except Exception:
         return build_deterministic_set_js(place_key, place_spec, script, beat_hints, beat_timings=beat_timings)
@@ -1290,6 +1298,111 @@ Return STRICT COMPACT JSON (omit null optional keys) covering `[0.0 .. {total_en
     return None
 
 
+def _prop_footprint(prop_name: str, desc: str = "") -> tuple[float, float]:
+    """Return conservative ground-plane `(half_x, half_y)` collision radii for a 3D set prop."""
+    low = f"{prop_name} {desc}".lower()
+    if any(k in low for k in ("car", "sedan", "truck", "van", "bus", "tank", "wagon", "train", "vehicle")):
+        return (2.05, 1.05)
+    if any(k in low for k in ("fence", "barrier", "wall", "railing", "hedge")):
+        return (2.35, 0.45)
+    if any(k in low for k in ("building", "house", "shop", "desk", "table", "counter", "stage", "stall")):
+        return (1.25, 0.72)
+    if any(k in low for k in ("emu", "bird", "ostrich", "horse", "cow", "animal", "lion", "dog")):
+        return (0.70, 0.55)
+    if any(k in low for k in ("board", "news", "sign", "kiosk", "monitor", "screen", "chalkboard")):
+        return (0.78, 0.50)
+    if any(k in low for k in ("tire", "wheel", "valve", "lever", "button", "knob", "switch", "notebook", "clock", "feather", "key", "book", "cup", "mug", "lamp")):
+        return (0.34, 0.30)
+    return (0.58, 0.48)
+
+
+def _deconflict_place_props(
+    raw_props: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], dict[str, list[float]], dict[str, str]]:
+    """Enforce zero X/Y prop-vs-prop overlap and keep actor foreground corridor clear."""
+    clean_props: list[dict[str, Any]] = []
+    pcoords: dict[str, list[float]] = {"center": [0.0, 0.5, 0.0]}
+    descs: dict[str, str] = {}
+    placed_boxes: list[tuple[float, float, float, float]] = []
+
+    for pr in raw_props:
+        if not isinstance(pr, dict) or not pr.get("name"):
+            continue
+        nm = str(pr["name"]).strip()
+        desc = str(pr.get("desc") or "").strip()
+        pos = pr.get("pos")
+        if not isinstance(pos, list) or len(pos) < 3:
+            pos = [0.6 if len(placed_boxes) % 2 == 0 else -0.8, 2.0 + len(placed_boxes) * 0.7, 0.0]
+        try:
+            px, py, pz = float(pos[0]), float(pos[1]), float(pos[2])
+        except Exception:
+            px, py, pz = 0.0, 2.2, 0.0
+        hx, hy = _prop_footprint(nm, desc)
+
+        # Anchor bulky ground props cleanly at z=0 so nothing floats, while preserving height on small interactive targets
+        is_small_reach = hx <= 0.36
+        if not is_small_reach and not any(k in nm.lower() for k in ("clock", "lamp", "bulb", "sign_hang", "balloon")):
+            pz = 0.0
+        else:
+            pz = max(0.0, min(2.4, pz))
+
+        # Keep foreground actor stage corridor clear (`y <= 1.45` only allowed if small interactable or clear laterally)
+        min_y_allowed = 2.45 if hx >= 1.8 else (1.95 if hy >= 0.5 else (1.05 if is_small_reach else 1.75))
+        if py < min_y_allowed and (not is_small_reach or abs(px) < 0.20):
+            py = min_y_allowed
+
+        # Push pairwise prop overlaps apart in depth (+Y) or laterally
+        for _ in range(12):
+            hit = next(
+                (
+                    (ox, oy, ohx, ohy)
+                    for ox, oy, ohx, ohy in placed_boxes
+                    if abs(px - ox) < (hx + ohx + 0.45) and abs(py - oy) < (hy + ohy + 0.40)
+                ),
+                None,
+            )
+            if not hit:
+                break
+            ox, oy, ohx, ohy = hit
+            if abs(px) <= 1.2 and (ox * px >= 0):
+                px = round(-px if abs(px) > 0.4 else (ohx + hx + 0.55 if ox <= 0 else -(ohx + hx + 0.55)), 2)
+            else:
+                py = round(max(py + 0.95, oy + hy + ohy + 0.50), 2)
+
+        final_pos = [round(px, 3), round(py, 3), round(pz, 3)]
+        placed_boxes.append((final_pos[0], final_pos[1], hx, hy))
+        pcoords[nm] = final_pos
+        descs[nm] = desc
+        clean_props.append({**pr, "name": nm, "pos": final_pos})
+    return clean_props, pcoords, descs
+
+
+def _push_actor_clear_of_props(
+    pos_xyz: list[float],
+    pcoords: dict[str, list[float]],
+    prop_descs: dict[str, str],
+) -> list[float]:
+    """Keep character inside open stage `[x in -1.45..0.85, y in 0.22..1.35]` outside every prop footprint."""
+    ax = round(max(-1.45, min(0.85, float(pos_xyz[0]))), 3)
+    ay = round(max(0.22, min(1.35, float(pos_xyz[1]))), 3)
+    az = max(0.0, min(0.8, float(pos_xyz[2])))
+    for p_nm, p_pt in pcoords.items():
+        if p_nm == "center":
+            continue
+        hx, hy = _prop_footprint(p_nm, prop_descs.get(p_nm, ""))
+        if abs(ax - p_pt[0]) < (hx + 0.46) and abs(ay - p_pt[1]) < (hy + 0.46):
+            front_y = p_pt[1] - (hy + 0.52)
+            if front_y >= 0.22:
+                ay = round(min(1.25, front_y), 3)
+            else:
+                side_x = (p_pt[0] - hx - 0.52) if p_pt[0] >= ax else (p_pt[0] + hx + 0.52)
+                if -1.45 <= side_x <= 0.85:
+                    ax = round(side_x, 3)
+                else:
+                    ay = 0.22
+    return [ax, ay, az]
+
+
 def _compile_blueprint_to_film_package(
     bp: dict[str, Any],
     script: VideoScript,
@@ -1323,11 +1436,25 @@ def _compile_blueprint_to_film_package(
     if not cast:
         cast["actor_0"] = {"puppet": "cast:khoddeder2", "height": 1.76, "heads_tall": 2.9}
     primary_who = next(iter(cast.keys()))
+    full_story_low = (f"{script.topic} " + " ".join(b.narration for b in script.beats)).lower()
+    wants_crowd = any(k in full_story_low for k in ("logon", "people", "crowd", "public", "everyone", "sab", "army", "soldiers", "villagers", "media", "city", "town", "park"))
+    extra_whos: list[str] = []
+    if wants_crowd and len(cast) < 4:
+        for ex_pup, ex_h in _BG_CROWD_ROTATION:
+            if ex_pup in used_puppets:
+                continue
+            ew = f"extra_{len(extra_whos)}"
+            cast[ew] = {"puppet": ex_pup, "height": ex_h, "heads_tall": 2.9}
+            used_puppets.add(ex_pup)
+            extra_whos.append(ew)
+            if len(extra_whos) >= 2:
+                break
 
     raw_places = bp.get("places") or {}
     places: dict[str, dict[str, Any]] = {}
     place_specs: dict[str, dict[str, Any]] = {}
     prop_coords_by_place: dict[str, dict[str, list[float]]] = {}
+    prop_descs_by_place: dict[str, dict[str, str]] = {}
 
     for pkey_raw, pinfo in raw_places.items():
         if not isinstance(pinfo, dict):
@@ -1343,6 +1470,7 @@ def _compile_blueprint_to_film_package(
             bdrop = float(pinfo.get("backdrop") or (7.5 if light == "interior" else 13.0))
         except Exception:
             bdrop = 12.0
+        clean_props, pcoords, pdescs = _deconflict_place_props(pinfo.get("props") or [])
         places[pkey] = {
             "set": pkey,
             "light": light,
@@ -1351,21 +1479,37 @@ def _compile_blueprint_to_film_package(
         }
         place_specs[pkey] = {
             **pinfo,
+            "props": clean_props,
             "kind": "interior" if light == "interior" else "street",
             "light": light,
             "sky_kind": sky_kind,
         }
-        pcoords: dict[str, list[float]] = {"center": [0.0, 0.5, 0.0]}
-        for pr in (pinfo.get("props") or []):
-            if isinstance(pr, dict) and pr.get("name") and isinstance(pr.get("pos"), list) and len(pr["pos"]) >= 3:
-                try:
-                    pcoords[str(pr["name"]).strip()] = [float(pr["pos"][0]), float(pr["pos"][1]), float(pr["pos"][2])]
-                except Exception:
-                    pass
         prop_coords_by_place[pkey] = pcoords
+        prop_descs_by_place[pkey] = pdescs
 
     if not places:
         return None
+    # If LLM emitted only 1 place for a >= 5 beat story, synthesize a distinct visual chapter place so scenery/lighting evolves
+    if len(places) == 1 and len(aligned_beats) >= 5 and len(bp.get("shots") or []) >= 2:
+        only_key = next(iter(places.keys()))
+        mid_key = f"{only_key.rsplit('_', 1)[0]}_golden" if not only_key.endswith("_golden") else f"{only_key.rsplit('_', 1)[0]}_morning"
+        mid_light = "golden" if places[only_key]["light"] != "golden" else "morning"
+        mid_sky = "dusk-storm" if mid_light == "golden" else "clear-day"
+        places[mid_key] = {
+            "set": mid_key,
+            "light": mid_light,
+            "sky_kind": mid_sky,
+            "backdrop": places[only_key]["backdrop"],
+        }
+        place_specs[mid_key] = {
+            **place_specs[only_key],
+            "light": mid_light,
+            "sky_kind": mid_sky,
+            "set_brief": f"{place_specs[only_key].get('set_brief', '')} (dramatic {mid_light} hour progression)",
+        }
+        prop_coords_by_place[mid_key] = dict(prop_coords_by_place[only_key])
+        prop_descs_by_place[mid_key] = dict(prop_descs_by_place[only_key])
+
     default_pkey = next(iter(places.keys()))
     raw_pkey_map = {str(k).strip().lower(): re.sub(r"[^a-zA-Z0-9_]+", "_", str(k).strip()).strip("_").lower() for k in raw_places}
 
@@ -1525,7 +1669,12 @@ def _compile_blueprint_to_film_package(
     for s_idx, sh in enumerate(raw_shots):
         pk_cand = raw_pkey_map.get(str(sh.get("place") or "").strip().lower(), default_pkey)
         pkey = pk_cand if pk_cand in places else default_pkey
+        if len(places) == 2 and pkey == default_pkey and (len(raw_shots) // 3) <= s_idx < (2 * len(raw_shots) // 3):
+            alt_keys = [k for k in places if k != default_pkey]
+            if alt_keys:
+                pkey = alt_keys[0]
         pcoords = prop_coords_by_place.get(pkey, {"center": [0.0, 0.5, 0.0]})
+        pdescs = prop_descs_by_place.get(pkey, {})
 
         t_start = 0.0 if s_idx == 0 else max(prev_t_start + 0.35, float(sh.get("t_start") or (prev_t_start + 1.5)))
         if t_start >= total_end_sec - 0.3:
@@ -1582,26 +1731,8 @@ def _compile_blueprint_to_film_package(
                 acts.append({"who": who, "at": at_val, "visible": False})
                 continue
 
-            pos_xyz = _vec3(raw_act.get("pos"), last_pos_by_who.get(who, [-0.65 if who == primary_who else 0.35, 0.78, 0.0]))
-            pos_xyz[0] = round(max(-1.45, min(0.85, pos_xyz[0])), 3)
-            pos_xyz[1] = round(max(0.25, min(1.45, pos_xyz[1])), 3)
-            pos_xyz[2] = max(0.0, min(0.8, pos_xyz[2]))
-            # Keep actors clear of obstacle centers WITHOUT pinning every beat to [-1.6, 0.25]
-            for p_nm, p_pt in pcoords.items():
-                if p_nm == "center":
-                    continue
-                is_vehicle = any(vk in p_nm.lower() for vk in ("car", "sedan", "truck", "van", "vehicle", "desk", "counter"))
-                if is_vehicle:
-                    if abs(pos_xyz[0] - p_pt[0]) < 1.35 and abs(pos_xyz[1] - p_pt[1]) < 0.85:
-                        pos_xyz[0] = round(max(-1.45, min(0.75, p_pt[0] - 1.45 if p_pt[0] > 0 else p_pt[0] + 1.45)), 3)
-                        pos_xyz[1] = round(max(0.30, min(1.25, p_pt[1] - 0.90)), 3)
-                    continue
-                pdx = pos_xyz[0] - p_pt[0]
-                pdy = pos_xyz[1] - p_pt[1]
-                pdist = (pdx * pdx + pdy * pdy) ** 0.5
-                if pdist < 0.50:
-                    pos_xyz[0] = round(max(-1.45, min(0.80, p_pt[0] + (-0.54 if pos_xyz[0] <= p_pt[0] else 0.54))), 3)
-                    pos_xyz[1] = round(max(0.30, min(1.30, p_pt[1] - 0.32)), 3)
+            pos_xyz = _vec3(raw_act.get("pos"), last_pos_by_who.get(who, [-0.65 if who == primary_who else 0.35, 0.68, 0.0]))
+            pos_xyz = _push_actor_clear_of_props(pos_xyz, pcoords, pdescs)
             # Keep multiple standing actors separated by >= 0.65m so bodies never intersect
             for ow, op in currently_visible.items():
                 if ow != who and abs(op[0] - pos_xyz[0]) < 0.65 and abs(op[1] - pos_xyz[1]) < 0.55:
@@ -1611,10 +1742,9 @@ def _compile_blueprint_to_film_package(
             # Ensure characters walk dynamically between beats/props instead of staying frozen on one coordinate
             if s_idx > 0 and prev_p and abs(prev_p[0] - pos_xyz[0]) <= 0.12 and abs(prev_p[1] - pos_xyz[1]) <= 0.12 and who == subj_who and at_s > 0.25:
                 step_dir = -0.46 if prev_p[0] > 0.15 else 0.46
-                cand_x = round(max(-1.40, min(0.80, prev_p[0] + step_dir)), 3)
-                cand_y = round(max(0.32, min(1.28, prev_p[1] + (0.22 if s_idx % 2 == 1 else -0.22))), 3)
-                if not any(abs(op[0] - cand_x) < 0.62 and abs(op[1] - cand_y) < 0.50 for ow, op in currently_visible.items() if ow != who):
-                    pos_xyz[0], pos_xyz[1] = cand_x, cand_y
+                cand_xyz = _push_actor_clear_of_props([prev_p[0] + step_dir, prev_p[1] + (0.18 if s_idx % 2 == 1 else -0.18), 0.0], pcoords, pdescs)
+                if not any(abs(op[0] - cand_xyz[0]) < 0.62 and abs(op[1] - cand_xyz[1]) < 0.50 for ow, op in currently_visible.items() if ow != who):
+                    pos_xyz = cand_xyz
             should_walk = bool(prev_p and (abs(prev_p[0] - pos_xyz[0]) > 0.20 or abs(prev_p[1] - pos_xyz[1]) > 0.20) and (at_s > 0.15))
             last_pos_by_who[who] = list(pos_xyz)
             currently_visible[who] = list(pos_xyz)
@@ -1735,6 +1865,33 @@ def _compile_blueprint_to_film_package(
                         "face": react_faces[(s_idx + v_idx) % len(react_faces)],
                         "visible": True,
                     })
+            if extra_whos and framing == "W" and s_idx >= 1 and len(currently_visible) < 3:
+                crowd_poses = ("point_out", "m:laugh/C", "cheer", "hands_hips")
+                for e_idx, ew in enumerate(extra_whos):
+                    if ew in seen_whos_in_shot or ew in currently_visible:
+                        continue
+                    base_ex = [-1.40 if e_idx % 2 == 0 else 0.78, 1.25, 0.0]
+                    ex_pos = _push_actor_clear_of_props(base_ex, pcoords, pdescs)
+                    if any(abs(op[0] - ex_pos[0]) < 0.70 and abs(op[1] - ex_pos[1]) < 0.55 for op in currently_visible.values()):
+                        continue
+                    currently_visible[ew] = ex_pos
+                    last_act_time_by_who[ew] = round(t_start + 0.1, 3)
+                    acts.append({
+                        "who": ew,
+                        "at": {"s": round(t_start + 0.1, 3)},
+                        "pos": ex_pos,
+                        "view": "34",
+                        "dir": 1 if ex_pos[0] < 0 else -1,
+                        "pose": crowd_poses[(s_idx + e_idx) % len(crowd_poses)],
+                        "face": "k:happy" if "hasi" in full_story_low or "laugh" in full_story_low else "k:open",
+                        "visible": True,
+                    })
+                    break
+            elif framing == "O":
+                for ew in extra_whos:
+                    if ew in currently_visible:
+                        currently_visible.pop(ew, None)
+                        acts.append({"who": ew, "at": {"s": round(t_start, 3)}, "visible": False})
         if not shot_visible_whos:
             shot_visible_whos = [subj_who]
             pos0 = list(currently_visible.get(subj_who) or last_pos_by_who.get(subj_who, [-0.35, 0.72, 0.0]))
