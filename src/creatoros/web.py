@@ -2428,7 +2428,13 @@ function scheduleNextPoll(busy) {
   clearTimeout(pollTimer);
   pollTimer = setTimeout(async () => {
     const pubOpen = !document.getElementById('tab-publish').classList.contains('hidden');
-    await Promise.all([loadHealth(), loadJobs(), pubOpen ? loadPublishAndAutomation() : Promise.resolve()]);
+    try {
+      await Promise.all([loadHealth(), loadJobs(), pubOpen ? loadPublishAndAutomation() : Promise.resolve()]);
+    } catch (_err) {
+      latestHealth = null;
+      renderMonitorBanner();
+      scheduleNextPoll(false);
+    }
   }, busy ? 1800 : 6000);
 }
 
