@@ -890,4 +890,47 @@ def test_asset_library_strips_placeholder_parts_and_synthesizes_crust_and_flood(
     assert any(p.get("motion") == "bob" for p in flood_bp)
 
 
+def test_sanitizer_strips_stage_labels_separates_leadin_and_never_splits_mid_quote() -> None:
+    from creatoros.llm import _find_clause_split_index, _sanitize_storyboard_payload
+
+    # 1) Screenplay `Name (tone): ...` prefix stripped and promoted to dialogue
+    # 2) Long beat mixing narrator lead-in + spoken quote splits cleanly into narrator + dialogue
+    # 3) Tiny comma fragment without terminal punctuation merges into the next beat
+    payload = {
+        "topic": "Parking sensor trap",
+        "beats": [
+            {"beat_id": "beat_1", "narration": "He wiped chalk clean every afternoon.", "setting": "city_avenue", "camera": "dramatic_zoom"},
+            {"beat_id": "beat_2", "narration": 'Warden (calm): "Mark it now, catch it later."', "setting": "city_avenue", "camera": "two_shot"},
+            {
+                "beat_id": "beat_3",
+                "narration": 'His neighbor sips her hot coffee and asks, "Why not just move the sedan?"',
+                "setting": "cafe_street",
+                "camera": "close_up",
+            },
+            {"beat_id": "beat_4", "narration": "At 9 AM sharp,", "speak_mode": "narrator", "setting": "city_avenue", "camera": "wide_shot"},
+            {"beat_id": "beat_5", "narration": "the digital valve sensor locked onto the rim.", "speak_mode": "narrator", "setting": "city_avenue", "camera": "over_shoulder"},
+        ],
+    }
+    _sanitize_storyboard_payload(payload, valid_facts=set(), valid_media=[], visual_style="ricks_v11", is_creative=True)
+    beats = payload["beats"]
+
+    assert beats[1]["narration"] == '"Mark it now, catch it later."'
+    assert beats[1]["speak_mode"] == "dialogue"
+
+    # beat_3 split cleanly into narrator setup + pure spoken quote
+    assert beats[2]["narration"] == "His neighbor sips her hot coffee."
+    assert beats[2]["speak_mode"] == "narrator"
+    assert beats[3]["narration"] == '"Why not just move the sedan?"'
+    assert beats[3]["speak_mode"] == "dialogue"
+
+    # Tiny unpunctuated comma fragment merged into next beat cleanly
+    assert beats[4]["narration"] == "At 9 AM sharp, the digital valve sensor locked onto the rim."
+
+    # 4) Clause splitter must never split mid-quote even if comma falls right near midpoint
+    quoted_words = 'He smiled and whispered, "Mark it now, catch it later, never look back."'.split()
+    split_i = _find_clause_split_index(quoted_words)
+    assert split_i is None or split_i == 4
+
+
+
 

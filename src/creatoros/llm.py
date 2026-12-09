@@ -1886,8 +1886,17 @@ def _sanitize_storyboard_payload(
         if beat.get("speak_mode") not in ("narrator", "dialogue"):
             beat["speak_mode"] = "narrator"
         raw_nar = str(beat.get("narration") or "").strip()
+        # Strip screenplay stage labels like `Warden (calm): "Mark..."` or `Driver: "Stop!"` before TTS
+        stage_m = re.match(
+            r'^(?:[A-Za-z][A-Za-z0-9 ._-]{0,20}\s*\([^)]{1,24}\)\s*:|[A-Za-z][A-Za-z_-]{1,18}\s*:\s*(?=["“\']))\s*(.+)$',
+            raw_nar,
+        )
+        if stage_m:
+            raw_nar = stage_m.group(1).strip()
+            beat["speak_mode"] = "dialogue"
         if not raw_nar:
             raw_nar = ""
+        beat["narration"] = raw_nar
         # Deterministic narration-to-setting grounding so spoken location matches rendered world
         nar_ctx = f"{raw_nar} {beat.get('caption', '')}".lower()
         if any(k in nar_ctx for k in ("meeting", "office", "boss", "desk", "cubicle", "मीटिंग", "ऑफिस", "बॉस", "डेस्क")):
@@ -2225,6 +2234,46 @@ def _sanitize_storyboard_payload(
             beat_index=i,
         )
 
+    # Separate narrator action lead-ins from quoted character speech (`Name sips coffee and asks, "..."`)
+    if is_creative and visual_style in ("cartoon", "remotion_kit", "ricks_v11"):
+        lead_quote_re = re.compile(
+            r'^(?P<lead>.+?)\s+(?:and\s+)?(?:asks|asks|replies|replied|shouts|shouted|whispers|whispered|yells|yelled|says|said|बोला|पूछा|कहा|चिल्लाया)\s*[,:]\s*(?P<quote>["“][^"”]+["”!?.,]*)\s*$',
+            re.IGNORECASE,
+        )
+        raw_lq = list(payload.get("beats") or [])
+        sep_beats: list[dict[str, Any]] = []
+        for bi, b in enumerate(raw_lq):
+            txt_b = str(b.get("narration") or "").strip()
+            m_lq = lead_quote_re.match(txt_b)
+            if not m_lq:
+                sep_beats.append(b)
+                continue
+            lead_part = re.sub(r'\s+\band\s*$', '', m_lq.group("lead").strip(), flags=re.IGNORECASE).strip(" ,;:-")
+            quote_part = m_lq.group("quote").strip()
+            if len(lead_part.split()) <= 3:
+                b_q = dict(b)
+                b_q["narration"] = quote_part
+                b_q["speak_mode"] = "dialogue"
+                sep_beats.append(b_q)
+            elif len(sep_beats) + (len(raw_lq) - bi) < 12:
+                b_lead = dict(b)
+                b_lead["narration"] = lead_part if lead_part.endswith((".", "!", "?", "।")) else lead_part + "."
+                b_lead["speak_mode"] = "narrator"
+                b_dlg = dict(b)
+                b_dlg["narration"] = quote_part
+                b_dlg["speak_mode"] = "dialogue"
+                b_dlg["headline"] = ""
+                b_dlg["stat_value"] = ""
+                b_dlg["stat_label"] = ""
+                b_dlg["cues"] = []
+                b_dlg["scene_type"] = SceneType.TIMELINE_CARD.value if b.get("scene_type") == SceneType.HOOK_CARD.value else b.get("scene_type", SceneType.TIMELINE_CARD.value)
+                sep_beats.extend([b_lead, b_dlg])
+            else:
+                sep_beats.append(b)
+        for idx_sb, sb_item in enumerate(sep_beats, start=1):
+            sb_item["beat_id"] = f"beat_{idx_sb}"
+        payload["beats"] = sep_beats
+
     # Merge tiny non-opening narrator sentence fragments (<= 4 words) into the adjacent beat smoothly
     if is_creative and len(payload.get("beats") or []) > 4:
         merged_beats: list[dict[str, Any]] = []
@@ -2305,12 +2354,21 @@ _CLAUSE_CONJUNCTIONS = {
 
 
 def _find_clause_split_index(words: list[str]) -> int | None:
-    """Return word index inside [4..len-4] at a natural punctuation or clause-conjunction boundary, else None."""
+    """Return word index inside [4..len-4] at a natural punctuation or clause-conjunction boundary outside quotes, else None."""
     n = len(words)
     if n < 9:
         return None
+    inside_quote: list[bool] = [False] * (n + 1)
+    q_straight = 0
+    q_curly = 0
+    for idx_w, w_tok in enumerate(words):
+        q_curly += w_tok.count("“") - w_tok.count("”")
+        q_straight ^= (w_tok.count('"') % 2)
+        inside_quote[idx_w + 1] = (q_curly > 0) or (q_straight == 1)
     mid_i = n // 2
-    valid_range = range(4, n - 3)
+    valid_range = [k for k in range(4, n - 3) if not inside_quote[k]]
+    if not valid_range:
+        return None
     punct_cands = [k for k in valid_range if words[k - 1].endswith(_CLAUSE_PUNCT_ENDINGS)]
     if punct_cands:
         return min(punct_cands, key=lambda k: abs(k - mid_i))
@@ -2784,7 +2842,7 @@ def generate_grounded_script(
             "- Move smoothly across **3 to 4 distinct visual locations/settings** per story (e.g., `apartment_room` -> `city_avenue` -> `cafe_street` -> `office_desk`) as scenes progress or flash back — NEVER trap every beat inside one static empty room! Create visual variety with 3-layer depth (foreground -> characters -> scenic background/roads/trees/buildings) plus switching `camera`, `action`, `mood`, `speak_mode`, and `cues`.\n"
             "NARRATOR vs CHARACTER SPEAKING RULE (CRITICAL — DO NOT LIP-FLAP DURING COMMENTARY!):\n"
             "- Use `speak_mode: 'narrator'` whenever the line is 3rd-person narrator OR internal thoughts describing what happens ('Every night he crept out...', 'I rushed home to check...'). Characters perform silent expressive `action` (`walk|run|shiver|type|sneak|film|water_plant|recoil`) with reactive faces and CLOSED mouths!\n"
-            "- Use `speak_mode: 'dialogue'` (AND pick the talking character index in `active_speaker`: 0, 1, or 2) whenever a character actually speaks out loud or confronts someone (e.g. 'Stop the engine!', 'Who are you?!', 'I did it because...'). Mix narrator setup + character dialogue naturally when characters converse or react vocally!\n"
+            "- Use `speak_mode: 'dialogue'` (AND pick the talking character index in `active_speaker`: 0, 1, or 2) whenever a character actually speaks out loud or confronts someone (e.g. 'Stop the engine!', 'Who are you?!', 'I did it because...'). NEVER put screenplay labels like 'Warden (calm):' or 'Driver:' inside `narration`, and NEVER mix 'Neighbor sips coffee and asks, \"...\"' on one beat—keep narrator actions (`narrator`) and pure spoken quotes (`dialogue`) on separate beats!\n"
             "- ALWAYS include at least 1 character in `cast` on story beats where a person acts or reacts (`cast: []` ONLY for pure wide vehicle/machine establishing shots).\n"
             "STORY-SPECIFIC IMMERSIVE PROCEDURAL WORLD & ACTION RULES (NEVER USE GENERIC REPEATED BACKDROPS!):\n"
             "- Design a custom `world_spec` object whenever a story takes place in a specific environment (forest, desert, border, runway, harbor, prison cell, hospital, kitchen, classroom, alley, vault, etc.) instead of forcing every beat into plain streets:\n"
