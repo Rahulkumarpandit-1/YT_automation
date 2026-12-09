@@ -245,6 +245,25 @@ class VideoFactoryPipeline:
             ab.visual_path = str(final_mp4)
         aligned_path.write_text(json.dumps([ab.model_dump() for ab in aligned_beats], indent=2), encoding="utf-8")
 
+        try:
+            from creatoros.ricks_checker import evaluate_ricks_style
+
+            words_json = v11.kit_dir / "episodes" / "auto_v11" / "voice" / "words.json"
+            w_list = json.loads(words_json.read_text(encoding="utf-8")) if words_json.exists() else None
+            rc_rep = evaluate_ricks_style(
+                final_mp4,
+                words_list=w_list,
+                settings=self.settings,
+                out_json_path=work_dir / "ricks_check.json",
+            )
+            emit(
+                "qa",
+                93,
+                f"RicksClips Benchmark: {rc_rep['score']}/100 (cam_moving={rc_rep['metrics'].get('camera_moving_share_pct', '?')}%, wpm={rc_rep['metrics'].get('speech_wpm', '?')})",
+            )
+        except Exception:
+            pass
+
         thumb_png = work_dir / "thumbnail.png"
         subprocess_mod = __import__("subprocess")
         subprocess_mod.run(
@@ -304,7 +323,12 @@ class VideoFactoryPipeline:
             emit("render_3d", 52 + _judge_round * 4, f"Vision Judge upgrading V1.1 sets & acting (round {_judge_round + 1})...")
             script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
             repaired_sets = v11.repair_sets_from_critique(script, aligned_beats, vis_crit)
-            v11.prepare_project(script, aligned_beats, set_overrides=repaired_sets)
+            v11.prepare_project(
+                script,
+                aligned_beats,
+                set_overrides=repaired_sets,
+                reuse_film_plan=True,
+            )
             v11.render_keyframes_preview(script, aligned_beats, vis_dir, reuse_sets=True)
             vis_crit = evaluate_rendered_keyframes(
                 script,
@@ -346,6 +370,25 @@ class VideoFactoryPipeline:
         for ab in aligned_beats:
             ab.visual_path = str(final_mp4)
         aligned_path.write_text(json.dumps([ab.model_dump() for ab in aligned_beats], indent=2), encoding="utf-8")
+
+        try:
+            from creatoros.ricks_checker import evaluate_ricks_style
+
+            words_json = v11.kit_dir / "episodes" / "auto_v11" / "voice" / "words.json"
+            w_list = json.loads(words_json.read_text(encoding="utf-8")) if words_json.exists() else None
+            rc_rep = evaluate_ricks_style(
+                final_mp4,
+                words_list=w_list,
+                settings=self.settings,
+                out_json_path=work_dir / "ricks_check.json",
+            )
+            emit(
+                "qa",
+                93,
+                f"RicksClips Benchmark: {rc_rep['score']}/100 (cam_moving={rc_rep['metrics'].get('camera_moving_share_pct', '?')}%, wpm={rc_rep['metrics'].get('speech_wpm', '?')})",
+            )
+        except Exception:
+            pass
 
         thumb_png = work_dir / "thumbnail.png"
         subprocess_mod = __import__("subprocess")

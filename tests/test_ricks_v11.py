@@ -161,3 +161,103 @@ def test_v11_prepare_project_gates_and_pbr_sets(tmp_path: Path) -> None:
             assert p.exists() and p.stat().st_size > 8000
     finally:
         shutil.rmtree(ep_dir, ignore_errors=True)
+
+
+def test_v11_episode_blueprint_compiler_and_ricks_checker(tmp_path: Path) -> None:
+    from creatoros.ricks_checker import evaluate_ricks_style
+    from creatoros.ricks_v11_architect import _compile_blueprint_to_film_package, _words_from_aligned
+
+    script, aligned = _sample_v11_script()
+    words_list = _words_from_aligned(aligned)
+    total_end = round(aligned[-1].end_sec + 0.35, 3)
+    cfg = Settings(workspace_dir=tmp_path, db_path=tmp_path / "c.db", cache_dir=tmp_path / ".c", GEMINI_API_KEY="", GROQ_API_KEY="")
+
+    bp = {
+        "camera_idea": {"name": "Valve Stem Reveal", "why": "Track wheel + notebook clocks", "signature": "Macro glow on red valve stem"},
+        "actors": [
+            {"who": "actor_0", "name": "Driver", "puppet": "business", "height": 1.76},
+            {"who": "actor_1", "name": "Warden", "puppet": "police", "height": 1.78},
+        ],
+        "places": {
+            "street_day": {
+                "light": "day",
+                "sky_kind": "clear-day",
+                "set_brief": "Sunny brick sidewalk with blue sedan & front right tire",
+                "props": [
+                    {"name": "front_tire", "pos": [0.35, 1.12, 0.34], "desc": "Front tire with red valve stem at 2 o'clock"},
+                    {"name": "parking_sign", "pos": [-1.1, 2.1, 1.5], "desc": "2 HOUR PARKING sign", "canvas_text": "2 HOUR PARKING"},
+                ],
+                "animated_events": [{"t0": 0.0, "t1": 2.0, "target": "front_tire", "behavior": "wipe_chalk", "detail": "scrub chalk"}],
+            },
+            "street_golden": {
+                "light": "golden",
+                "sky_kind": "dusk-storm",
+                "set_brief": "Golden afternoon curb beside sedan + spiral notebook",
+                "props": [
+                    {"name": "notebook_clocks", "pos": [0.0, 1.05, 1.1], "desc": "Notebook LTR 482 FRONT 2 BACK 7", "canvas_text": "LTR 482"},
+                ],
+                "animated_events": [],
+            },
+        },
+        "shots": [
+            {
+                "place": "street_day",
+                "t_start": 0.0,
+                "t_end": 2.6,
+                "framing": "W",
+                "target_prop": "front_tire",
+                "subject": "actor_0",
+                "cam_start": {"pos": [-0.8, -1.6, 1.15], "aim": [0.1, 0.9, 0.78], "lens": 24, "hold": 0.45},
+                "cam_end": {"pos": [-0.5, -1.3, 1.10], "aim": [0.2, 1.0, 0.65], "lens": 28, "travel": 0.6},
+                "acts": [
+                    {"who": "actor_0", "at_s": 0.0, "pos": [-0.32, 0.85, 0.0], "view": "34", "dir": 1, "pose": "bend_down", "face": "k:smirk", "hand_at_prop": "front_tire"},
+                ],
+                "fx": [{"at_s": 1.5, "kind": "glint", "target": "front_tire"}],
+                "highlights": [{"at_s": 1.3, "s": 0.9, "on": "front_tire", "flare": True}],
+            },
+            {
+                "place": "street_golden",
+                "t_start": 2.6,
+                "t_end": total_end,
+                "framing": "O",
+                "target_prop": "notebook_clocks",
+                "subject": "actor_1",
+                "cam_start": {"pos": [0.0, -0.25, 1.15], "aim": [0.0, 1.05, 1.1], "lens": 42, "hold": 0.45},
+                "cam_end": {"pos": [0.1, -0.15, 1.15], "aim": [0.0, 1.05, 1.1], "lens": 48, "travel": 0.55},
+                "acts": [
+                    {"who": "actor_1", "at_s": 2.6, "pos": [-0.55, 0.9, 0.0], "view": "34", "dir": 1, "pose": "m:write/A", "face": "k:open", "say": True},
+                ],
+                "transition": {"at_s": 2.6, "kind": "calendar", "days": 5, "label": "FRIDAY"},
+            },
+        ],
+    }
+    res = _compile_blueprint_to_film_package(bp, script, aligned, words_list, total_end, cfg)
+    assert res is not None
+    film_dict, set_modules, _ = res
+    assert film_dict["cast"]["actor_1"]["puppet"] == "cast:police_inspector"
+    assert set(film_dict["places"].keys()) == {"street_day", "street_golden"}
+    assert "hand_at" in film_dict and film_dict["hand_at"][0]["at"] == [0.35, 1.12, 0.34]
+    assert film_dict["transitions"][0]["kind"] == "calendar"
+    assert any("say" in a for a in film_dict["acts"])
+    assert "street_day" in set_modules and "street_golden" in set_modules
+
+    fake_ff = tmp_path / "ffmpeg.exe"
+    fake_ff.write_bytes(b"")
+    cfg_mock_ff = Settings(
+        workspace_dir=tmp_path,
+        db_path=tmp_path / "c.db",
+        cache_dir=tmp_path / ".c",
+        GEMINI_API_KEY="",
+        GROQ_API_KEY="",
+        CREATOROS_FFMPEG_BIN=str(fake_ff),
+        CREATOROS_FFPROBE_BIN=str(fake_ff),
+    )
+    fake_mp4 = tmp_path / "dummy.mp4"
+    fake_mp4.write_bytes(b"0")
+    out_json = tmp_path / "ricks_check.json"
+    from creatoros.ricks_checker import detect_script_cliches
+    bad_words = [{"w": "you", "s": 0.0, "e": 0.2}, {"w": "see", "s": 0.2, "e": 0.4}, {"w": "comment", "s": 0.5, "e": 0.8}]
+    cliches = detect_script_cliches(bad_words)
+    assert len(cliches) == 2
+    chk = evaluate_ricks_style(fake_mp4, words_list=bad_words, settings=cfg_mock_ff, out_json_path=out_json)
+    assert chk["mocked"] is True and chk["passed"] is True

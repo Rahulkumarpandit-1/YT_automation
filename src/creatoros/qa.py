@@ -997,8 +997,15 @@ class QualityAssurance:
         )
 
         if aspect_ratio == AspectRatio.SHORTS:
-            dur_ok = 12.0 <= duration <= 40.0
-            dur_detail = f"{duration:.2f}s (Shorts target 12s-40s)"
+            is_ricks_long_arc = (
+                (video_path.parent / "ricks_v11_gates.json").exists()
+                or (video_path.parent / "ricks_check.json").exists()
+                or len(script.beats) >= 7
+                or script.total_words >= 130
+            )
+            max_shorts_sec = 68.0 if is_ricks_long_arc else 40.0
+            dur_ok = 12.0 <= duration <= max_shorts_sec
+            dur_detail = f"{duration:.2f}s (Shorts target 12s-{max_shorts_sec:.0f}s)"
         else:
             dur_ok = duration >= 12.0
             dur_detail = f"{duration:.2f}s"

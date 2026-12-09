@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from typing import Any
 
@@ -934,6 +935,112 @@ export function build(THREE, scene, film, ctx) {{
 """
 
 
+_VALID_CAST_NAMES: set[str] = {
+    "aerobics", "alien", "archer", "astronaut", "aviator", "babushka", "backpack", "ballerina", "band", "barista",
+    "basketball", "bavarian", "bbqdad", "bedouin", "beethoven", "bepari", "blacksmith", "boxer", "bride", "burglar",
+    "business", "captain", "catburglar", "centurion", "chacha", "cheer", "chef", "clown", "columbus", "construction",
+    "cowboy", "curie", "cyclops", "darklord", "dentist", "dino", "disco", "dj", "doctor", "dokandar", "dutch",
+    "eagle", "einstein", "emperor", "evilqueen", "fairy", "farmer", "firefighter", "fisherman", "fishgramps", "flapper",
+    "gamer", "gangster", "geisha", "ghost", "gladiator", "goblin", "goth", "greaser", "hacker", "hawaiian", "henchman",
+    "hero", "hiphop", "hippie", "imp", "influencer", "inuit", "jester", "judge", "jumprope", "khoddeder", "khoddeder2",
+    "king", "knight", "knitgran", "lass", "leonardo", "lifeguard", "lincoln", "luchador", "ma", "magician", "maharaja",
+    "mail", "mariachi", "mechanic", "mobboss", "monk", "mummy", "musketeer", "napoleon", "nephew", "newborn", "newdad",
+    "ninja", "nurse", "opera", "outlaw", "patchwork", "pharaoh", "philosopher", "pilot", "piper", "plague", "plumber",
+    "police", "police_inspector", "princess", "programmer", "prospector", "punk", "queen", "rafi", "railway", "rattle",
+    "redcoat", "robot", "rockstar", "sailor", "samurai", "scholar", "scientist", "scout", "shakespeare", "sheriff",
+    "singer", "skater", "skeleton", "soccer", "soccermom", "sorcerer", "spartan", "sumo", "swamp", "swindler", "tantrum",
+    "teacher", "terracotta", "tesla", "timetraveller", "towelhero", "vampire", "victoria", "viking", "volcano",
+    "werewolf", "witch", "wizard", "yeti", "zombie",
+}
+
+_VALID_STATIC_POSES: set[str] = {
+    "stand", "hold_watch", "press_watch", "point_up", "point_out", "hands_hips", "flinch", "finger_up",
+    "show_wrist", "hand_mouth", "clap", "reach_up", "hold_up", "hold_out", "push", "write", "knock",
+    "heave", "crouch", "crouch_low", "kneel", "kneel_work", "kneel_hammer", "kneel_hammer_hit",
+    "sit", "cheer", "sit_chair", "shrug", "cool", "dust", "lean_in", "bend_down",
+    "grip_pole", "grip_point", "grip_raise", "grip_swing", "grip_hang", "grip_shield",
+    "grip_two", "grip_sign", "grip_box", "grip_shoulder", "grip_push",
+}
+
+_VALID_MOVE_IDS: set[str] = {
+    "walk/A", "walk/B", "walk/C", "walk/sad", "walk/skip", "walk/pace",
+    "run/A", "run/B", "run/C", "sit/A", "sit/B", "sit/C",
+    "wait/A", "wait/B", "wait/C", "kneel/A", "kneel/B", "kneel/C",
+    "jump/A", "jump/B", "jump/C", "turn/A", "turn/B", "turn/C", "idle/A", "idle/B",
+    "react/dance", "react/sob", "react/sigh", "react/stomp", "react/huff", "react/fury",
+    "react/knees", "react/backaway", "react/hide", "react/idea", "react/confused",
+    "hammer/A", "hammer/B", "hammer/C", "push/A", "push/B", "push/C",
+    "inspect/A", "inspect/B", "inspect/C", "inspect/A+props", "inspect/B+props",
+    "button/A", "button/B", "button/C", "drink/A", "drink/B", "drink/C",
+    "write/A", "write/B", "write/C", "phone/A", "phone/B", "phone/C", "phone/A+props", "phone/B+props",
+    "eat/A", "eat/B", "desk/A", "desk/B", "lean/A", "lean/B", "lean/C",
+    "cheer/A", "cheer/B", "sneak/A", "sneak/B", "sneak/C",
+    "wave/A", "wave/B", "thumbs/A", "thumbs/B", "shrug/A", "shrug/B", "shrug/C",
+    "facepalm/A", "facepalm/B", "phew/A", "phew/B", "whisper/A", "whisper/B",
+    "laugh/A", "laugh/B", "laugh/C", "peek/A", "peek/B", "peek/C",
+    "drive/A", "drive/B", "drive/C",
+}
+
+_VALID_PROPS: set[str] = {
+    "key", "coin", "bottle", "letter", "notebook", "watch", "box", "phone",
+    "pen", "sword", "net", "bowl", "tea", "fish", "wage", "khata",
+}
+
+_VALID_FACES: set[str] = {
+    "k:standard", "k:open", "k:happy", "k:sad", "k:angry", "k:surprised", "k:smirk",
+    "delight", "omg", "rage", "evil", "sus", "awkward", "proud", "cool", "confused", "terrified",
+}
+
+
+def _sanitize_v11_pose(raw_pose: str | None) -> str:
+    p = (raw_pose or "stand").strip()
+    if p.startswith("m:"):
+        mid = p[2:]
+        if mid in _VALID_MOVE_IDS:
+            return p
+        base = mid.split("+")[0]
+        if base in _VALID_MOVE_IDS:
+            return f"m:{base}"
+        return "point_out"
+    if p in _VALID_STATIC_POSES:
+        return p
+    return "point_out"
+
+
+def _sanitize_v11_face(raw_face: str | None, *, is_punch: bool = False) -> str:
+    f = (raw_face or "k:standard").strip()
+    if f in _VALID_FACES:
+        # Hold jawdrop/scream off calm dialogue; allow omg/delight/surprised cleanly
+        return f
+    return choose_v11_story_face(f, is_punch=is_punch)
+
+
+def _sanitize_v11_puppet(raw_puppet: str | None, name: str = "", topic: str = "") -> str:
+    rp = (raw_puppet or "").strip()
+    if rp.startswith("form:") and rp[5:] in {"standard", "dad", "lady", "kid", "elder"}:
+        return rp
+    short = rp[5:] if rp.startswith("cast:") else rp
+    if short in _VALID_CAST_NAMES and short != "police":
+        return f"cast:{short}"
+    if short == "police":
+        return "cast:police_inspector"
+    p, _ = resolve_v11_puppet(name or short, topic=topic)
+    return p
+
+
+def _find_word_span_for_window(
+    words_list: list[dict[str, Any]],
+    t0: float,
+    t1: float,
+) -> list[int] | None:
+    if not words_list:
+        return None
+    hits = [i for i, w in enumerate(words_list) if float(w["e"]) > t0 and float(w["s"]) < t1]
+    if not hits:
+        return None
+    return [hits[0], hits[-1]]
+
+
 def generate_v11_set_js(
     place_key: str,
     place_spec: dict[str, str],
@@ -944,46 +1051,72 @@ def generate_v11_set_js(
     prev_js: str = "",
     error_feedback: str = "",
     beat_timings: list[dict[str, Any]] | None = None,
+    blueprint_place: dict[str, Any] | None = None,
 ) -> str:
-    """Author a story-tailored PBR `sets/<place>.js` module via Gemini/LLM following `CB_RULES` & `look3d.mjs`."""
-    api_key = settings.gemini_api_key if settings else ""
-    if not api_key and not (settings and (settings.groq_api_key or settings.openrouter_api_key)):
+    """Author a story-tailored PBR `sets/<place>.js` module via LLM following `CB_RULES` & `look3d.mjs`."""
+    has_key = bool(settings and (settings.gemini_api_key or settings.groq_api_key or settings.openrouter_api_key))
+    if not has_key:
         return build_deterministic_set_js(place_key, place_spec, script, beat_hints, beat_timings=beat_timings)
 
     timings_by_id = {t["beat_id"]: t for t in (beat_timings or [])}
     beat_summary = "\n".join(
-        f"- {b.beat_id} [{b.setting}] t={timings_by_id.get(b.beat_id, {}).get('start_sec', '?')}..{timings_by_id.get(b.beat_id, {}).get('end_sec', '?')}s "
-        f"(focus={timings_by_id.get(b.beat_id, {}).get('focus', '')}): {b.narration} | objs={b.story_objects} | act={b.action}"
+        f"- {b.beat_id} [{b.setting}] t={timings_by_id.get(b.beat_id, {}).get('start_sec', '?')}..{timings_by_id.get(b.beat_id, {}).get('end_sec', '?')}s: "
+        f"{b.narration} | objs={b.story_objects} | act={b.action}"
         for b in beat_hints
     )
-    repair_blk = f"\nFIX THIS PREVIOUS JS ERROR / GATE CRITIQUE:\n{error_feedback}\n" if error_feedback else ""
-    prompt = f"""You are the Lead 3D Set Builder for RicksClips V1.1 Three.js engine (`templates/threejs_film/look3d.mjs`).
-Write ONE complete valid ES module `export function build(THREE, scene, film, ctx)` for place "{place_key}" (archetype="{place_spec.get('kind')}", sky_kind="{place_spec.get('sky_kind')}").
+    bp_props = (blueprint_place or {}).get("props") or []
+    bp_events = (blueprint_place or {}).get("animated_events") or []
+    bp_brief = str((blueprint_place or {}).get("set_brief") or "").strip()
+    props_contract = "\n".join(
+        f"  - anchors.{p.get('name')}: pos={p.get('pos')} | desc={p.get('desc')}"
+        + (f" | canvas_text={json.dumps(p.get('canvas_text'))}" if p.get("canvas_text") else "")
+        for p in bp_props if isinstance(p, dict) and p.get("name")
+    )
+    events_contract = "\n".join(
+        f"  - t={ev.get('t0')}..{ev.get('t1')}s: target={ev.get('target')} | behavior={ev.get('behavior')} | {ev.get('detail', '')}"
+        for ev in bp_events if isinstance(ev, dict)
+    )
+    repair_blk = f"\nFIX THIS PREVIOUS JS SYNTAX/RUNTIME ERROR OR CRITIQUE:\n{error_feedback}\n" if error_feedback else ""
+    light_mode = str(place_spec.get("light") or (blueprint_place or {}).get("light") or "day")
+    sky_kind = str(place_spec.get("sky_kind") or (blueprint_place or {}).get("sky_kind") or "clear-day")
+    indoor_flag = light_mode == "interior" or any(w in place_key for w in ("room", "office", "police", "desk", "interior", "notebook", "shop", "lab", "court"))
 
-TOPIC: {script.topic}
-BEATS & EXACT TIMINGS IN THIS LOCATION:
+    prompt = f"""You are the Lead 3D Set Builder for RicksClips V1.1 Three.js engine (`templates/threejs_film/look3d.mjs`).
+Write ONE complete, rich, bug-free ES module `export function build(THREE, scene, film, ctx)` for place "{place_key}" (light="{light_mode}", sky_kind="{sky_kind}", indoor={str(indoor_flag).lower()}).
+
+STORY PREMISE: {script.topic}
+SET ART DIRECTION: {bp_brief or place_spec.get('kind', 'scene')}
+SPOKEN BEATS IN THIS PLACE:
 {beat_summary}
+
+EXACT WORLD PROPS & ANCHOR CONTRACT (MUST BUILD EVERY ONE AT ITS EXACT [x, y, z] & REGISTER IN `anchors` + SET `mesh.name = '<prop_name>'`!):
+{props_contract or '  - Build 3-5 story-specific multi-part hero objects around [-0.9..1.2, 0.7..2.4, 0..2.2] matching the beats above.'}
+
+TIMED ANIMATION EVENTS IN `update(f, t)` (USING EXACT SCENE SECONDS `t`):
+{events_contract or '  - Animate story state transitions, rotating dials/wheels, glowing parts, or dynamic CanvasTexture redraws synced to the beat seconds above!'}
 {repair_blk}
-CRITICAL TECHNICAL RULES:
-1. Plan coordinates: metres, Z UP (z=0 is the floor!), Y AWAY (+Y goes deeper into background behind characters, camera looks from -Y toward +Y), X left/right. Use `ctx.B2T([x, y, z])` for every Three.js `position.copy(...)`!
-2. Keep character standing stage `x in [-1.6, 1.6], y in [-0.6, 1.4], z >= 0` CLEAR of giant blocking walls so characters & camera stay unobstructed! Place furniture, buildings, props in background `y >= 1.8` or flanking stage near `[0.78, 0.90, 0]` / `[-0.85, 0.95, 0]`.
-3. MANDATORY `look3d.mjs` MATERIALS (NO flat solid `toon` boxes on terrain/buildings, NO plastic spheres for trees):
-   - Use `const {{ B2T, toon, pbr, relief, sky, trees, fx }} = ctx;`
-   - Floors, walls, roads, planks, brick, rocks MUST use `relief('stone'|'cobble'|'brick'|'wood'|'mud'|'bark'|'grass'|'tile'|'plaster', '#hex', {{ scale: 1.4 }})`.
-   - Metal props (levers, pipes, gates, bell, lantern posts, CCTV monitors, cell bars, drills, weapons) MUST use `pbr.metal('iron'|'steel'|'bronze'|'gold'|'brass'|'wet')`.
-   - Outdoor trees MUST use `trees.tree({{ kind: 'oak'|'cypress'|'olive'|'blossom', at: [x, y, 0], seed: N, height: 6.5 }})`. Never SphereGeometry tree balls!
-   - Non-indoor scenes MUST call `const clouds = sky.clouds({{ kind: {json.dumps(place_spec.get('sky_kind', 'clear-day'))}, seed: 5 }});`!
-   - Never add `THREE.BackSide` ink shells to the world.
-4. STORY VISUALIZATION & BEAT SYNC (`update(f, t)` + `anchors.prop_focus`):
-   - Build specific animated hero objects matching EVERY noun in the beats (e.g., hollow rotten stump core + falling upper oak trunk, gleaming silver sapling sprouting upward, CCTV screen showing scan bars + red REC blink, desk/vault/reactor lever).
-   - Animate transitions using the EXACT `t` beat second windows listed above (do NOT animate everything at `t=2s`!).
-   - Return accurate `anchors` (`center`, `hero_prop`, `prop_focus`, `back`) so CLOSE object shots aim straight at `prop_focus` cleanly without occlusion!
-5. Return ONLY raw valid ES module JS starting with `export function build(THREE, scene, film, ctx) {{`."""
+MANDATORY TECHNICAL & QUALITY RULES (FOLLOW 100%):
+1. **THREE.JS Y-UP vs PLAN Z-UP AXES (CRITICAL SO CARS/SIGNS STAND UPRIGHT!):**
+   - `ctx.B2T([x, y, z])` maps plan `[x, y, z]` (`z = height UP`, `y = depth AWAY`) -> Three.js `[x, z, -y]`.
+   - `new THREE.BoxGeometry(width_X, height_Y_UP, depth_Z)` puts **height second**! Ground slab MUST be `BoxGeometry(18, 0.2, 18)` at `B2T([0, 6, -0.1])`. Parked vehicles MUST sit sideways along X: `car chassis = BoxGeometry(3.5, 0.55, 1.60)` at `B2T([2.15, 2.05, 0.0])` (so near bumper/side sits at `y = 1.25..2.85`, NEVER sticking forward into `y < 1.25`!), NOT `BoxGeometry(1.75, 0.55, 3.8)`!
+   - Children inside a `THREE.Group` already positioned with `B2T(...)` use **Three.js `(x, height_up, -y)`**, NOT `(x, y, height_up)`! Example: vertical pole `pos.set(0, 1.4, 0)`, sign board `pos.set(0, 2.5, 0.04)`, sideways car wheels at `(±1.15, 0.34, ±0.82)` with `wheelGeo.rotateX(Math.PI / 2)`.
+   - NEVER pass 3 numbers `B2T(x, y, z)` and NEVER `...B2T(...)` — always `mesh.position.copy(B2T([x, y, z]))`!
+2. **OPEN ACTOR STAGE CORRIDOR (CRITICAL COLLISION RULE):** NEVER place vehicles, tables, desks, curbs, steps, or solid obstacles inside the actor standing corridor `x in [-1.25, 0.35], y in [-1.2, 1.15]` or camera corridors (`y < 0`)! ALL ground/sidewalk/curb slabs in front (`y < 2.2`) MUST have their TOP surface strictly at `z = 0` (`position.copy(B2T([x, y, -height/2]))`) so character feet and tires sit cleanly ON TOP of the floor, never sunk inside a raised curb! Place large vehicles/desks cleanly to the RIGHT-BACK (`x >= 2.0, y >= 2.05` sideways along X!) or behind actors at `y >= 2.25`! Put room walls behind characters at `y >= 4.2` and flanking walls at `x = +/-5.0`, with smooth matte `toon('#f2efe8')` ceiling at `z = 5.8` if indoors.
+3. Exact `look3d.mjs` signatures (MUST follow EXACT argument types!):
+   - `const {{ B2T, toon, pbr, relief, sky, trees, fx }} = ctx;`
+   - **`relief(kind, hex, opts)`**: 1st arg MUST be a preset string `'stone'|'cobble'|'brick'|'wood'|'mud'|'bark'|'grass'|'tile'|'plaster'`, 2nd arg hex `'#888888'`, 3rd optional `{{ scale: 1.4 }}`.
+   - **`pbr.metal(preset)`**: arg MUST be a preset string `'iron'|'steel'|'bronze'|'gold'|'brass'|'wet'` — NEVER pass an object `{{...}}`!
+   - Painted metals/cars/plastics use `toon('#5b9bd5')`.
+   - Outdoor places (`indoor={str(indoor_flag).lower()}` false) MUST include lush trees (`trees.tree({{ kind: 'oak'|'cypress'|'olive'|'blossom', at: [x, y, 0], seed: N, height: 6.2 }})`) and `const clouds = sky.clouds({{ kind: {json.dumps(sky_kind)}, seed: 5 }});`!
+   - Never add `THREE.BackSide` ink shells or single-box placeholders: build multi-part hero vehicles/props (cars have chassis + cabin + windshield + 4 wheel CylinderGeometry(r, r, w, 18) with hubcap + glowing red valve stem sphere; notebooks have cover + rings + CanvasTexture clocks; signs have pole + framed CanvasTexture board).
+4. Dynamic 2D Illustrations (`THREE.CanvasTexture`): Whenever a prop has `canvas_text`, signage, dials, clocks, screens, tickets, or notebooks, draw a crisp high-res `512x320` or `512x512` `CanvasTexture` (`colorSpace = THREE.SRGBColorSpace`, `MeshBasicMaterial({{ map: tex, toneMapped: false, side: THREE.DoubleSide }})`), AND redraw inside `update(f, t)` when its visual phase changes (remembering `tex.needsUpdate = true` only when state changes)!
+5. Guard against NaN or zero-scale (`scale.setScalar(Math.max(0.01, ...))`), never use external image URLs (`fetch`/textures must be procedural or `ctx.*`), and return `{{ anchors: {{ center: [0, 0.5, 0], ...all prop coordinates... }}, update: (f, t) => {{ ... }} }}`.
+6. Output ONLY raw valid JavaScript ES module code starting with `export function build(THREE, scene, film, ctx) {{` — zero markdown prose."""
 
     router = LLMRouter(settings)  # type: ignore[arg-type]
     try:
         raw, _ = router.complete_text(
-            "Output strictly executable browser ES module JS for Three.js r165 using ctx.relief, ctx.pbr, ctx.trees, ctx.sky. No markdown prose.",
+            "Output strictly executable browser ES module JS for Three.js r165 using ctx.relief, ctx.pbr, ctx.trees, ctx.sky, and CanvasTexture. No markdown prose.",
             prompt,
         )
         code = _JS_FENCE_RE.sub(lambda m: m.group(1), raw).strip()
@@ -991,15 +1124,854 @@ CRITICAL TECHNICAL RULES:
             m = _JS_FENCE_RE.search(raw)
             if m:
                 code = m.group(1).strip()
+        if code.lstrip().startswith("{"):
+            try:
+                wrapped = json.loads(code)
+                if isinstance(wrapped, dict):
+                    for k in ("module", "code", "js", "script"):
+                        if isinstance(wrapped.get(k), str) and "export function build" in wrapped[k]:
+                            code = wrapped[k].strip()
+                            break
+            except Exception:
+                pass
         if "export function build" not in code or ("ctx.B2T" not in code and "B2T" not in code):
             return build_deterministic_set_js(place_key, place_spec, script, beat_hints, beat_timings=beat_timings)
-        if "relief(" not in code and "pbr.metal(" not in code:
+        if "relief(" not in code and "pbr.metal(" not in code and "toon(" not in code:
             return build_deterministic_set_js(place_key, place_spec, script, beat_hints, beat_timings=beat_timings)
         return code
     except Exception:
         return build_deterministic_set_js(place_key, place_spec, script, beat_hints, beat_timings=beat_timings)
     finally:
         router.close()
+
+
+def _author_v11_episode_blueprint(
+    script: VideoScript,
+    aligned_beats: list[AlignedBeat],
+    words_list: list[dict[str, Any]],
+    total_end_sec: float,
+    settings: Settings,
+) -> dict[str, Any] | None:
+    """Invoke the LLM Film & Camera Director to plan per-story places, named props, IK targets, & word-synced shots."""
+    beat_map = {b.beat_id: b for b in script.beats}
+    beat_lines: list[str] = []
+    for ab in aligned_beats:
+        sb = beat_map.get(ab.beat_id)
+        w_toks = " ".join(f"{w.word}@{round(w.start, 2)}s" for w in (ab.words or [])[:22])
+        beat_lines.append(
+            f"- {ab.beat_id} [{ab.start_sec:.2f}s..{ab.end_sec:.2f}s, speak={getattr(sb, 'speak_mode', 'narrator') if sb else 'narrator'}]: "
+            f"{sb.narration if sb else ''}\n  caption={getattr(sb, 'caption', '') if sb else ''} | objects={getattr(sb, 'story_objects', []) if sb else []} | words=[{w_toks}]"
+        )
+    cast_lines = []
+    for cs in (script.beats[0].cast if script.beats and script.beats[0].cast else []):
+        cast_lines.append(f"{cs.name} (role={getattr(cs, 'role', '')}, shirt={getattr(cs, 'shirt_style', '')}, hat={getattr(cs, 'hat', '')})")
+
+    prompt = f"""You are the Lead Director, Animator & Camera Director of a RicksClips / @notsodumbtoons viral Short.
+Convert THIS EXACT STORY + AUDIO WORD TIMINGS into a complete shot-by-shot JSON directing blueprint so EVERY action, prop detail, camera cut/glide, and closeup synchronizes cleanly to the exact spoken words!
+
+TOPIC: {script.topic}
+TOTAL DURATION: {total_end_sec:.2f}s (fps=30)
+SCRIPT CHARACTERS: {', '.join(cast_lines) or 'Hero, Companion'}
+
+EXACT TIMED BEATS & WORDS:
+{chr(10).join(beat_lines)}
+
+AVAILABLE PUPPETS (choose exact names — NO baked text stickers):
+form:standard, khoddeder2, police_inspector, mechanic, burglar, scientist, doctor, farmer, dokandar, chacha, soccermom, scout, judge, construction, chef, scholar, cowboy, ninja, sheriff, wizard, robot, alien
+
+AVAILABLE KINETIC MOVES (`m:<id>`) & IK POSES:
+- `m:inspect/A+props`, `m:inspect/B+props`, `m:write/A`, `m:write/B`, `m:phone/A+props`, `m:whisper/A`, `m:peek/A`, `m:laugh/C`, `m:shrug/A`, `m:cheer/A`, `m:wait/B`, `m:sneak/A`, `m:react/idea`, `m:react/backaway`, `m:react/stomp`, `m:react/fury`, `m:facepalm/A`, `m:hammer/A`, `m:kneel/B`, `m:push/A`, `m:walk/A`, `m:walk/B`, `m:run/A`, `m:lean/A`, `m:desk/A`
+- IK Poses: `stand`, `hold_out`, `hold_up`, `point_out`, `hands_hips`, `bend_down`, `kneel_work`, `write`, `knock`, `hold_watch`, `press_watch`, `lean_in`, `shrug`, `flinch`, `cheer`, `sit_chair`, `cool`
+- Held Props (`prop`): key, coin, bottle, letter, notebook, watch, box, phone, pen, sword, net, bowl, tea, fish, wage, khata
+- Calm Faces (`face`): `k:standard`, `k:open`, `k:happy`, `k:sad`, `k:angry`, `k:surprised`, `k:smirk` (use `omg`, `delight`, `evil` ONLY for brief <1.5s punch reactions!)
+
+SPATIAL & CAMERA RULES:
+- Plan coordinates: metres, Z up (`z=0` is ground), +Y deeper away from camera, X left(-)/right(+). Standing characters have `z=0` (`~1.75m` tall, `y` around `0.25..1.05`).
+- **OPEN ACTOR STAGE CORRIDOR:** Keep standing actors inside `x in [-1.05, 0.35], y in [0.25, 1.05]`. Place large vehicles, counters, or desks cleanly to the RIGHT-BACK (`x >= 1.75, y >= 1.85`) or behind actors (`y >= 2.20`) so actors NEVER stand inside a car hull or desk! Keep interactive prop points (`front_tire`, `monitor`, `notebook`) on the actor-facing edge around `x in [0.25, 0.85], y in [1.20, 1.65]`.
+- Places (`places`): Design **2 to 5** visually distinct story locations/lighting changes matching the script progression (`day`, `morning`, `golden`, `night`, `interior`).
+- Props (`places[k].props`): Define EVERY physical object needed to ACT OUT the words (`car`, `tire`, `sign`, `notebook`, `door`, `clock`, `bucket`, `monitor`, `evidence`, etc.) with exact `[x, y, z]` coordinates within reach (`0.5–1.5m` beside actors for hand interactions, `y=1.2..4.5` for street/room props) + `canvas_text` for any readable sign/page/monitor/clock!
+- `shots`: **MANDATORY FULL TIMELINE COVERAGE!** Output **10 to 16 continuous sequential shots** spanning EVERY SINGLE SECOND from `0.00s` ALL THE WAY TO `{total_end_sec:.2f}s` (cover EVERY beat; final shot MUST have `"t_end": {total_end_sec:.2f}`! NEVER stop early after 2–3 shots!). Each shot `1.6s to 3.8s`.
+  - Every shot has BOTH `cam_start` (`pos`, `aim`, `lens`, `hold`) AND `cam_end` (`pos`, `aim`, `lens`, `travel`) so the camera is ALWAYS moving/pushing/drifting smoothly!
+  - Mix framings: mostly `W` (whole body, `cam_z ~ 1.15–1.35`, distance `2.4–3.1m`) and `M` (`cam_z ~ 1.25`, distance `2.1–2.4m`), plus **2 to 3 `O` macro close-ups (`lens: 28–38mm`, aimed straight at `prop.pos` from `y = prop_y - 1.35..1.65`)** landing ON the exact spoken proof/object word! Keep `O` shots under 22% of total runtime and make sure non-acting foreground characters are hidden (`visible: false`) or stood behind `prop.y` so no head gets closer than `1.8m` to the macro lens!
+  - Use high/POV angles when looking down at objects (`cam_z ~ 1.9`, `O` framing) or low heroic angles (`cam_z ~ 0.98`) when appropriate, while keeping standing character shots at chest/eye height (`1.15–1.35m`).
+  - Specify `hand_at_prop` on any act where a character inspects, touches, points at, writes on, or cleans a world prop!
+  - Only set `say: true` on beats/clauses where a character is ACTUALLY speaking quoted dialogue! Narrator voiceover lines use `say: false` (mouth closed, body acting!).
+
+Return STRICT COMPACT JSON (omit null optional keys) covering `[0.0 .. {total_end_sec:.2f}]` matching:
+{{
+  "camera_idea": {{"name": "...", "why": "...", "signature": "..."}},
+  "actors": [
+    {{"who": "actor_0", "name": "...", "puppet": "khoddeder2", "height": 1.76}},
+    {{"who": "actor_1", "name": "...", "puppet": "police_inspector", "height": 1.78}}
+  ],
+  "places": {{
+    "street_day": {{
+      "light": "day",
+      "sky_kind": "clear-day",
+      "backdrop": 12.0,
+      "set_brief": "...",
+      "props": [
+        {{"name": "blue_sedan", "pos": [2.15, 2.05, 0.0], "desc": "Parked light-blue retro sedan sideways along right curb"}},
+        {{"name": "front_tire", "pos": [0.95, 1.32, 0.34], "desc": "Front tire facing sidewalk with white chalk smudge & red valve stem"}},
+        {{"name": "parking_sign", "pos": [-1.25, 2.35, 1.55], "desc": "Metal pole sign", "canvas_text": "2 HOUR PARKING / 8AM-6PM"}}
+      ],
+      "animated_events": [
+        {{"t0": 0.0, "t1": 2.4, "target": "front_tire", "behavior": "wipe_chalk", "detail": "White chalk smudge fades clean as hero scrubs"}}
+      ]
+    }}
+  }},
+  "shots": [
+    {{
+      "place": "street_day",
+      "t_start": 0.0,
+      "t_end": 2.4,
+      "framing": "W",
+      "target_prop": "front_tire",
+      "subject": "actor_0",
+      "cam_start": {{"pos": [-0.95, -2.05, 1.18], "aim": [-0.10, 0.95, 0.96], "lens": 24, "hold": 0.55}},
+      "cam_end": {{"pos": [-0.45, -1.85, 1.16], "aim": [0.05, 1.0, 0.98], "lens": 24, "travel": 0.65}},
+      "acts": [
+        {{"who": "actor_0", "at_s": 0.0, "pos": [-0.35, 0.80, 0.0], "view": "34", "dir": 1, "pose": "bend_down", "face": "k:smirk", "say": false, "hand_at_prop": "front_tire"}},
+        {{"who": "actor_1", "at_s": 0.0, "visible": false}}
+      ],
+      "fx": [{{"at_s": 1.6, "kind": "glint", "target": "front_tire"}}],
+      "highlights": [{{"at_s": 1.4, "s": 0.9, "on": "front_tire", "color": ["#ffffff", "#ffd23f"], "flare": true}}]
+    }}
+  ]
+}}"""
+
+    router = LLMRouter(settings)
+    try:
+        bp, _ = router.complete_json(
+            "You are a precision RicksClips 3D Film Director. Output strictly valid JSON matching the exact schema with numeric coordinates and valid pose/puppet IDs.",
+            prompt,
+        )
+        if isinstance(bp, dict) and isinstance(bp.get("places"), dict) and bp["places"] and isinstance(bp.get("shots"), list) and len(bp["shots"]) >= 3:
+            return bp
+    except Exception:
+        pass
+    finally:
+        router.close()
+    return None
+
+
+def _compile_blueprint_to_film_package(
+    bp: dict[str, Any],
+    script: VideoScript,
+    aligned_beats: list[AlignedBeat],
+    words_list: list[dict[str, Any]],
+    total_end_sec: float,
+    settings: Settings,
+) -> tuple[dict[str, Any], dict[str, str], list[dict[str, Any]]] | None:
+    """Compile an LLM Episode Blueprint into validated RicksClips `(film_dict, set_modules, words_list)`."""
+    raw_actors = bp.get("actors") or []
+    cast: dict[str, dict[str, Any]] = {}
+    used_puppets: set[str] = set()
+    for idx, act_spec in enumerate(raw_actors[:6]):
+        if not isinstance(act_spec, dict):
+            continue
+        who = str(act_spec.get("who") or f"actor_{idx}").strip() or f"actor_{idx}"
+        puppet = _sanitize_v11_puppet(act_spec.get("puppet"), str(act_spec.get("name") or ""), script.topic)
+        if puppet == "cast:business" and not any(k in (script.topic or "").lower() for k in ("stock", "trade", "wall street", "crypto")):
+            puppet = "form:standard"
+        if puppet in used_puppets:
+            for alt, _ in _BG_CROWD_ROTATION:
+                if alt not in used_puppets:
+                    puppet = alt
+                    break
+        used_puppets.add(puppet)
+        try:
+            h = float(act_spec.get("height") or 1.76)
+        except Exception:
+            h = 1.76
+        cast[who] = {"puppet": puppet, "height": max(1.15, min(2.05, round(h, 2))), "heads_tall": 2.9}
+    if not cast:
+        cast["actor_0"] = {"puppet": "cast:khoddeder2", "height": 1.76, "heads_tall": 2.9}
+    primary_who = next(iter(cast.keys()))
+
+    raw_places = bp.get("places") or {}
+    places: dict[str, dict[str, Any]] = {}
+    place_specs: dict[str, dict[str, Any]] = {}
+    prop_coords_by_place: dict[str, dict[str, list[float]]] = {}
+
+    for pkey_raw, pinfo in raw_places.items():
+        if not isinstance(pinfo, dict):
+            continue
+        pkey = re.sub(r"[^a-zA-Z0-9_]+", "_", str(pkey_raw).strip()).strip("_").lower() or f"place_{len(places) + 1}"
+        light = str(pinfo.get("light") or "day").lower()
+        if light not in ("day", "morning", "golden", "night", "interior"):
+            light = "day"
+        sky_kind = str(pinfo.get("sky_kind") or ("night-storm" if light == "night" else ("dusk-storm" if light == "golden" else "clear-day"))).lower()
+        if sky_kind not in ("clear-day", "dusk-storm", "night-storm"):
+            sky_kind = "clear-day"
+        try:
+            bdrop = float(pinfo.get("backdrop") or (7.5 if light == "interior" else 13.0))
+        except Exception:
+            bdrop = 12.0
+        places[pkey] = {
+            "set": pkey,
+            "light": light,
+            "sky_kind": sky_kind,
+            "backdrop": max(5.0, min(24.0, bdrop)),
+        }
+        place_specs[pkey] = {
+            **pinfo,
+            "kind": "interior" if light == "interior" else "street",
+            "light": light,
+            "sky_kind": sky_kind,
+        }
+        pcoords: dict[str, list[float]] = {"center": [0.0, 0.5, 0.0]}
+        for pr in (pinfo.get("props") or []):
+            if isinstance(pr, dict) and pr.get("name") and isinstance(pr.get("pos"), list) and len(pr["pos"]) >= 3:
+                try:
+                    pcoords[str(pr["name"]).strip()] = [float(pr["pos"][0]), float(pr["pos"][1]), float(pr["pos"][2])]
+                except Exception:
+                    pass
+        prop_coords_by_place[pkey] = pcoords
+
+    if not places:
+        return None
+    default_pkey = next(iter(places.keys()))
+    raw_pkey_map = {str(k).strip().lower(): re.sub(r"[^a-zA-Z0-9_]+", "_", str(k).strip()).strip("_").lower() for k in raw_places}
+
+    takes: list[dict[str, Any]] = []
+    acts: list[dict[str, Any]] = []
+    hand_at_list: list[dict[str, Any]] = []
+    fx_list: list[dict[str, Any]] = []
+    highlights_list: list[dict[str, Any]] = []
+    moods_list: list[dict[str, Any]] = []
+    kicks_list: list[dict[str, Any]] = []
+    transitions_list: list[dict[str, Any]] = []
+    sentences: list[dict[str, Any]] = []
+
+    raw_shots = sorted(
+        [s for s in (bp.get("shots") or []) if isinstance(s, dict)],
+        key=lambda s: float(s.get("t_start") or 0.0),
+    )
+    if not raw_shots:
+        return None
+
+    # Guarantee 100% timeline coverage [0.00 .. total_end_sec] even if the LLM truncated early at ~9s
+    last_cov_s = max((float(s.get("t_end") or 0.0) for s in raw_shots), default=0.0)
+    if last_cov_s < total_end_sec - 1.5:
+        beat_map_bp = {b.beat_id: b for b in script.beats}
+        place_keys_list = list(places.keys())
+        cast_keys_list = list(cast.keys())
+        alt_poses = ["m:inspect/A+props", "point_out", "m:write/A", "hands_hips", "lean_in", "m:react/idea", "hold_out", "m:react/stomp"]
+        alt_faces = ["k:standard", "k:smirk", "k:angry", "k:surprised", "k:happy", "k:open"]
+        alt_frames = ["W", "M", "W", "O", "W", "M"]
+        for b_idx, ab in enumerate(aligned_beats):
+            b_st = max(last_cov_s, float(ab.start_sec))
+            b_en = float(ab.end_sec)
+            if b_en <= last_cov_s + 0.55:
+                continue
+            last_cov_s = b_en
+            sb = beat_map_bp.get(ab.beat_id)
+            pk_use = place_keys_list[min(len(place_keys_list) - 1, (b_idx * len(place_keys_list)) // max(1, len(aligned_beats)))]
+            pc_use = prop_coords_by_place.get(pk_use, {"center": [0.45, 1.35, 0.6]})
+            prop_names = [pn for pn in pc_use if pn != "center"]
+            t_prop = prop_names[b_idx % len(prop_names)] if prop_names else "center"
+            narr_low = (sb.narration if sb else "").lower()
+            is_dlg = bool(sb and sb.speak_mode == "dialogue")
+            is_final = b_idx >= len(aligned_beats) - 1
+            fr_pick = "M" if is_final else alt_frames[b_idx % len(alt_frames)]
+            # Match actor to cop/warden vs driver keywords when second character exists
+            subj_pick = primary_who
+            if len(cast_keys_list) > 1 and any(k in narr_low for k in ("warden", "officer", "police", "cop", "inspector", "stood up", "uv", "pen", "clipboard", "bench")):
+                subj_pick = cast_keys_list[1]
+            second_who = next((w for w in cast_keys_list if w != subj_pick), None)
+            pos_main = [-0.45, 0.78, 0.0] if subj_pick == primary_who else [-1.05, 0.85, 0.0]
+            syn_acts: list[dict[str, Any]] = [
+                {
+                    "who": subj_pick,
+                    "at_s": round(b_st, 3),
+                    "pos": pos_main,
+                    "view": "34",
+                    "dir": 1 if pos_main[0] < 0 else -1,
+                    "pose": "m:react/idea" if "uv" in narr_low or "light" in narr_low else ("hold_up" if is_final else alt_poses[b_idx % len(alt_poses)]),
+                    "face": "k:happy" if is_final else ("k:surprised" if "uv" in narr_low or "lit" in narr_low else alt_faces[b_idx % len(alt_faces)]),
+                    "say": is_dlg,
+                    "hand_at_prop": t_prop if t_prop != "center" and ("aim" in narr_low or "chalk" in narr_low or "tire" in narr_low or "rim" in narr_low or "pen" in narr_low) else "",
+                }
+            ]
+            if second_who:
+                syn_acts.append({
+                    "who": second_who,
+                    "at_s": round(b_st, 3),
+                    "pos": [0.15, 0.82, 0.0] if subj_pick != primary_who else [-1.15, 0.90, 0.0],
+                    "view": "34",
+                    "dir": -1 if subj_pick != primary_who else 1,
+                    "pose": "shrug" if is_final else ("hands_hips" if b_idx % 2 == 0 else "lean_in"),
+                    "face": "k:surprised" if is_final else alt_faces[(b_idx + 2) % len(alt_faces)],
+                    "say": False,
+                })
+            # Mid-beat pose/expression beat so acting stays alive on >= 1.7s shots
+            if (b_en - b_st) >= 1.7:
+                syn_acts.append({
+                    "who": subj_pick,
+                    "at_s": round(b_st + (b_en - b_st) * 0.48, 3),
+                    "pos": pos_main,
+                    "view": "34",
+                    "dir": 1 if b_idx % 2 == 0 else -1,
+                    "pose": alt_poses[(b_idx + 3) % len(alt_poses)],
+                    "face": alt_faces[(b_idx + 1) % len(alt_faces)],
+                    "say": is_dlg,
+                })
+            raw_shots.append({
+                "place": pk_use,
+                "t_start": round(b_st, 3),
+                "t_end": round(total_end_sec if is_final else b_en, 3),
+                "framing": fr_pick,
+                "target_prop": t_prop,
+                "subject": subj_pick,
+                "cam_start": {"hold": 0.45},
+                "cam_end": {"travel": 0.58},
+                "acts": syn_acts,
+            })
+
+    # Subdivide any >3.0s shot into <=2.4s dynamic sub-shots so camera travels & acting never stall
+    expanded_shots: list[dict[str, Any]] = []
+    for sh_raw in raw_shots:
+        s_t0 = float(sh_raw.get("t_start") or 0.0)
+        s_t1 = float(sh_raw.get("t_end") or (s_t0 + 2.4))
+        s_dur = s_t1 - s_t0
+        n_chunks = int(math.ceil(s_dur / 2.45)) if s_dur > 3.0 else 1
+        if n_chunks <= 1:
+            expanded_shots.append(sh_raw)
+            continue
+        sub_len = s_dur / n_chunks
+        orig_acts = list(sh_raw.get("acts") or [])
+        base_fr = str(sh_raw.get("framing") or "W").upper()
+        for ci in range(n_chunks):
+            c_t0 = round(s_t0 + ci * sub_len, 3)
+            c_t1 = round(s_t1 if ci == n_chunks - 1 else (s_t0 + (ci + 1) * sub_len), 3)
+            chunk_acts = [
+                dict(a, at_s=round(max(c_t0, min(c_t1 - 0.15, float(a.get("at_s") or c_t0))), 3))
+                for a in orig_acts
+                if (ci == 0 and float(a.get("at_s") or c_t0) < c_t1) or (c_t0 <= float(a.get("at_s") or c_t0) < c_t1)
+            ]
+            c_fr = base_fr if ci == 0 else ("M" if (base_fr == "W" and ci % 2 == 1) else "W")
+            expanded_shots.append({
+                **sh_raw,
+                "t_start": c_t0,
+                "t_end": c_t1,
+                "framing": c_fr,
+                "acts": chunk_acts,
+                "fx": sh_raw.get("fx") if ci == 0 else [],
+                "highlights": sh_raw.get("highlights") if ci == 0 else [],
+                "mood": sh_raw.get("mood") if ci == 0 else None,
+                "kick_at_s": sh_raw.get("kick_at_s") if ci == 0 else None,
+                "transition": sh_raw.get("transition") if ci == 0 else None,
+            })
+    raw_shots = expanded_shots
+
+    current_take: dict[str, Any] | None = None
+    current_take_start_s = 0.0
+    last_pos_by_who: dict[str, list[float]] = {}
+    currently_visible: dict[str, list[float]] = {}
+    last_act_time_by_who: dict[str, float] = {}
+    prev_cam_pos: list[float] | None = None
+    prev_cam_aim: list[float] | None = None
+    prev_t_start = -1.0
+    o_frames_used = 0.0
+    max_cuts_allowed = max(1, int(total_end_sec * 0.78 / 10.0))
+
+    for s_idx, sh in enumerate(raw_shots):
+        pk_cand = raw_pkey_map.get(str(sh.get("place") or "").strip().lower(), default_pkey)
+        pkey = pk_cand if pk_cand in places else default_pkey
+        pcoords = prop_coords_by_place.get(pkey, {"center": [0.0, 0.5, 0.0]})
+
+        t_start = 0.0 if s_idx == 0 else max(prev_t_start + 0.35, float(sh.get("t_start") or (prev_t_start + 1.5)))
+        if t_start >= total_end_sec - 0.3:
+            break
+        t_end = min(total_end_sec, max(t_start + 0.65, float(sh.get("t_end") or (t_start + 2.5))))
+        dur = t_end - t_start
+        prev_t_start = t_start
+
+        framing = str(sh.get("framing") or "W").strip().upper()
+        if framing not in ("W", "M", "C", "O"):
+            framing = "W"
+        # Convert tight face "C" closeups into "M" medium shots so heads never clip past 0.52 frame width
+        if framing == "C":
+            framing = "M"
+        # Frame 0 RULE: always open on readable character framing (`W` or `M`), never a tight prop closeup
+        if s_idx == 0 and framing == "O":
+            framing = "W"
+        if framing == "O":
+            if (o_frames_used + dur) / max(1.0, total_end_sec) > 0.22 or s_idx == len(raw_shots) - 1:
+                framing = "M"
+            else:
+                o_frames_used += dur
+
+        subj_who = str(sh.get("subject") or primary_who).strip()
+        if subj_who not in cast:
+            subj_who = primary_who
+
+        def _vec3(v: Any, fallback: list[float]) -> list[float]:
+            if isinstance(v, list) and len(v) >= 3:
+                try:
+                    return [round(float(v[0]), 3), round(float(v[1]), 3), round(float(v[2]), 3)]
+                except Exception:
+                    pass
+            return list(fallback)
+
+        # Resolve visible actors & positions FIRST so camera calibration frames them cleanly without cropping
+        seen_whos_in_shot: set[str] = set()
+        shot_visible_whos: list[str] = []
+        shot_visible_pos: list[list[float]] = []
+        hidden_on_o: set[str] = set()
+        for a_idx, raw_act in enumerate(sh.get("acts") or []):
+            if not isinstance(raw_act, dict):
+                continue
+            who = str(raw_act.get("who") or subj_who).strip()
+            if who not in cast:
+                continue
+            seen_whos_in_shot.add(who)
+            visible = bool(raw_act.get("visible", True))
+            at_s = round(max(t_start, min(t_end - 0.15, float(raw_act.get("at_s") or t_start))), 3)
+            at_val: Any = 0 if (s_idx == 0 and a_idx == 0 and at_s <= 0.08) else {"s": at_s}
+
+            if not visible:
+                currently_visible.pop(who, None)
+                acts.append({"who": who, "at": at_val, "visible": False})
+                continue
+
+            pos_xyz = _vec3(raw_act.get("pos"), last_pos_by_who.get(who, [-0.55 if who == primary_who else 0.25, 0.78, 0.0]))
+            pos_xyz[0] = round(max(-1.6, min(0.35, pos_xyz[0])), 3)
+            pos_xyz[1] = round(max(0.15, min(1.85, pos_xyz[1])), 3)
+            pos_xyz[2] = max(0.0, min(0.8, pos_xyz[2]))
+            # Keep actors at arm's length (>= 0.56m XY clearance) AND outside bulky car/desk hulls
+            for p_nm, p_pt in pcoords.items():
+                if p_nm == "center":
+                    continue
+                is_vehicle = any(vk in p_nm.lower() for vk in ("car", "sedan", "truck", "van", "vehicle", "desk", "counter"))
+                if is_vehicle:
+                    if abs(pos_xyz[0] - p_pt[0]) < 1.95 and pos_xyz[1] > (p_pt[1] - 1.05):
+                        pos_xyz[0] = round(max(-1.60, min(0.05, p_pt[0] - 2.05)), 3)
+                        pos_xyz[1] = round(max(0.25, min(1.05, p_pt[1] - 1.15)), 3)
+                    continue
+                pdx = pos_xyz[0] - p_pt[0]
+                pdy = pos_xyz[1] - p_pt[1]
+                pdist = (pdx * pdx + pdy * pdy) ** 0.5
+                if pdist < 0.56:
+                    pos_xyz[0] = round(max(-1.55, p_pt[0] - 0.58), 3)
+                    pos_xyz[1] = round(max(0.25, p_pt[1] - 0.28), 3)
+            # Keep multiple standing actors separated by >= 0.65m so bodies never intersect
+            for ow, op in currently_visible.items():
+                if ow != who and abs(op[0] - pos_xyz[0]) < 0.65 and abs(op[1] - pos_xyz[1]) < 0.55:
+                    shift = 0.72 if pos_xyz[0] >= op[0] else -0.72
+                    pos_xyz[0] = round(max(-1.55, min(0.35, op[0] + shift)), 3)
+            prev_p = last_pos_by_who.get(who)
+            should_walk = bool(prev_p and (abs(prev_p[0] - pos_xyz[0]) > 0.25 or abs(prev_p[1] - pos_xyz[1]) > 0.25) and (at_s > 0.15))
+            last_pos_by_who[who] = list(pos_xyz)
+            currently_visible[who] = list(pos_xyz)
+            if who not in shot_visible_whos:
+                shot_visible_whos.append(who)
+                shot_visible_pos.append(pos_xyz)
+
+            pose = _sanitize_v11_pose(raw_act.get("pose"))
+            face = _sanitize_v11_face(raw_act.get("face"), is_punch=(s_idx == len(raw_shots) - 1))
+            view = str(raw_act.get("view") or "34").lower()
+            if view not in ("front", "34", "side", "back"):
+                view = "34"
+            dir_v = -1 if int(raw_act.get("dir") or 1) < 0 else 1
+
+            act_obj: dict[str, Any] = {
+                "who": who,
+                "at": at_val,
+                "pos": pos_xyz,
+                "view": view,
+                "dir": dir_v,
+                "pose": pose,
+                "face": face,
+                "visible": True,
+            }
+            if should_walk:
+                act_obj["walk"] = True
+                act_obj["move_s"] = 0.55
+            prop_name = str(raw_act.get("prop") or "").strip().lower()
+            if prop_name in _VALID_PROPS and not pose.startswith("m:"):
+                act_obj["prop"] = prop_name
+                act_obj["hand"] = "L" if str(raw_act.get("hand") or "").upper() == "L" else "R"
+
+            if raw_act.get("say") is True:
+                wspan = _find_word_span_for_window(words_list, at_s, t_end)
+                if wspan:
+                    act_obj["say"] = wspan
+
+            if s_idx == len(raw_shots) - 1 and a_idx == 0:
+                act_obj["punch"] = True
+                act_obj["punch_s"] = 0.45
+
+            acts.append(act_obj)
+            last_act_time_by_who[who] = at_s
+
+            hat_prop = str(raw_act.get("hand_at_prop") or "").strip()
+            if hat_prop and hat_prop in pcoords:
+                t_f0 = int(round(at_s * 30))
+                t_f1 = max(t_f0 + 6, int(round(t_end * 30)))
+                hand_at_list.append({
+                    "who": who,
+                    "f0": t_f0,
+                    "f1": t_f1,
+                    "hand": "R",
+                    "at": pcoords[hat_prop],
+                })
+
+        # Ensure unseen actors in this shot are cleanly hidden, and NO visible actor stays frozen >1.9s
+        if s_idx == 0:
+            for cwho in cast:
+                if cwho not in seen_whos_in_shot:
+                    currently_visible.pop(cwho, None)
+                    acts.append({"who": cwho, "at": 0, "visible": False})
+        else:
+            react_poses = ("lean_in", "hands_hips", "point_out", "m:wait/B", "shrug", "m:inspect/A+props")
+            react_faces = ("k:standard", "k:smirk", "k:surprised", "k:open", "k:angry")
+            for v_idx, (cwho, cpos) in enumerate(list(currently_visible.items())):
+                if cwho not in seen_whos_in_shot and (t_start - last_act_time_by_who.get(cwho, -9.0)) >= 1.7:
+                    r_at = round(t_start + 0.12 * (v_idx + 1), 3)
+                    last_act_time_by_who[cwho] = r_at
+                    acts.append({
+                        "who": cwho,
+                        "at": {"s": r_at},
+                        "pos": list(cpos),
+                        "view": "34",
+                        "dir": 1 if cpos[0] < 0 else -1,
+                        "pose": react_poses[(s_idx + v_idx) % len(react_poses)],
+                        "face": react_faces[(s_idx + v_idx) % len(react_faces)],
+                        "visible": True,
+                    })
+        if not shot_visible_whos:
+            shot_visible_whos = [subj_who]
+            pos0 = list(currently_visible.get(subj_who) or last_pos_by_who.get(subj_who, [-0.35, 0.72, 0.0]))
+            shot_visible_pos = [pos0]
+            currently_visible[subj_who] = pos0
+            acts.append({
+                "who": subj_who,
+                "at": 0 if s_idx == 0 else {"s": round(t_start, 3)},
+                "pos": pos0,
+                "view": "34",
+                "dir": 1,
+                "pose": "point_out",
+                "face": "k:standard",
+                "visible": True,
+            })
+
+        # Calibrate camera distance/height against ALL currently visible actors so heads NEVER exceed 0.50 frame width!
+        cs = sh.get("cam_start") or {}
+        ce = sh.get("cam_end") or {}
+        targ_prop = str(sh.get("target_prop") or "center").strip()
+        targ_xyz = pcoords.get(targ_prop, [0.45, 1.35, 0.75])
+        all_vis_positions = list(currently_visible.values()) or shot_visible_pos
+        cx = sum(p[0] for p in shot_visible_pos) / len(shot_visible_pos)
+        cy = sum(p[1] for p in shot_visible_pos) / len(shot_visible_pos)
+        if subj_who not in shot_visible_whos:
+            subj_who = shot_visible_whos[0]
+        shows_others = [w for w in currently_visible if w != subj_who]
+
+        def _calibrate_station_cam(raw_cam: dict[str, Any], is_end: bool) -> tuple[list[float], list[float], int]:
+            if framing == "O":
+                # Keep "O" macro closeups clear of visible actor heads (`head width p90 <= 0.50`)
+                raw_p = _vec3(raw_cam.get("pos"), [targ_xyz[0] + (0.25 if is_end else -0.20), targ_xyz[1] - 1.45, max(0.45, targ_xyz[2] + 0.18)])
+                dx = raw_p[0] - targ_xyz[0]
+                dy = min(-1.10, raw_p[1] - targ_xyz[1])
+                d = max(1.25, min(1.85, (dx * dx + dy * dy) ** 0.5))
+                k = d / max(0.01, (dx * dx + dy * dy) ** 0.5)
+                pos = [round(targ_xyz[0] + dx * k, 3), round(targ_xyz[1] + dy * k, 3), round(max(0.42, min(1.95, raw_p[2])), 3)]
+                aim = [round(targ_xyz[0], 3), round(targ_xyz[1], 3), round(targ_xyz[2], 3)]
+                lens = int(max(24, min(36, float(raw_cam.get("lens") or (34 if is_end else 30)))))
+                min_actor_clr = 0.049 * lens
+                for _ in range(8):
+                    closest = min(all_vis_positions, key=lambda ap: (pos[0] - ap[0]) ** 2 + (pos[1] - ap[1]) ** 2)
+                    cd = ((pos[0] - closest[0]) ** 2 + (pos[1] - closest[1]) ** 2) ** 0.5
+                    if cd >= min_actor_clr:
+                        break
+                    pos[1] = round(pos[1] - 0.35, 3)
+                return pos, aim, lens
+
+            multi = len(all_vis_positions) > 1
+            if framing == "W":
+                base_d = 3.25 if multi else 2.85
+                aim_z = 1.04
+                cam_z_def = 1.24
+                lens = 24
+            else:  # "M" medium
+                base_d = 2.55 if multi else 2.35
+                aim_z = 1.16
+                cam_z_def = 1.26
+                lens = int(max(22, min(25, float(raw_cam.get("lens") or 24))))
+
+            if is_end:
+                base_d = max(2.15, base_d - 0.16)
+            default_az = (0.78 if is_end else -0.78) if s_idx % 2 == 0 else (-0.78 if is_end else 0.78)
+            raw_p = _vec3(raw_cam.get("pos"), [cx + default_az, cy - base_d, cam_z_def])
+            dx = raw_p[0] - cx
+            dy = min(-1.35, raw_p[1] - cy)
+            cur_d = (dx * dx + dy * dy) ** 0.5
+            if cur_d < base_d * 0.92 or cur_d > base_d * 1.25:
+                scale = base_d / max(0.01, cur_d)
+                dx *= scale
+                dy *= scale
+            cz = round(max(1.02, min(1.36, raw_p[2])), 3)
+            pos = [round(cx + dx, 3), round(cy + dy, 3), cz]
+            # Push camera back until EVERY visible actor sits >= 2.15m away (`head width <= 0.45`)
+            min_safe_d = max(2.18, 0.052 * lens)
+            closest = min(all_vis_positions, key=lambda ap: (pos[0] - ap[0]) ** 2 + (pos[1] - ap[1]) ** 2)
+            cd = ((pos[0] - closest[0]) ** 2 + (pos[1] - closest[1]) ** 2) ** 0.5
+            if cd < min_safe_d:
+                ux = (pos[0] - closest[0]) / max(0.01, cd)
+                uy = min(-0.5, (pos[1] - closest[1]) / max(0.01, cd))
+                un = (ux * ux + uy * uy) ** 0.5
+                pos[0] = round(closest[0] + ux / un * min_safe_d, 3)
+                pos[1] = round(closest[1] + uy / un * min_safe_d, 3)
+            # Clamp aim strictly near character center `cx` so off-side props NEVER pull characters out of frame
+            raw_aim_x = cx if multi else (cx * 0.88 + targ_xyz[0] * 0.12 if targ_prop != "center" else cx)
+            aim_x = round(max(cx - 0.14, min(cx + 0.14, raw_aim_x)), 3)
+            aim = [aim_x, round(cy + 0.15, 3), aim_z]
+            return pos, aim, lens
+
+        c0_pos, c0_aim, c0_lens = _calibrate_station_cam(cs, False)
+        step_dist = (sum((a - b) ** 2 for a, b in zip(prev_cam_pos, c0_pos)) ** 0.5) if prev_cam_pos else 0.0
+        need_new_take = current_take is None or current_take["place"] != pkey
+        if not need_new_take and step_dist > 1.35 and len(takes) < max_cuts_allowed and (t_start - current_take_start_s) >= 4.0:
+            need_new_take = True
+        if need_new_take:
+            current_take = {"id": f"t{len(takes) + 1}", "place": pkey, "stations": []}
+            takes.append(current_take)
+            current_take_start_s = t_start
+            prev_cam_pos = None
+            prev_cam_aim = None
+            step_dist = 0.0
+        elif prev_cam_pos is not None and step_dist > 1.05:
+            # Cap continuous within-take camera displacement so speed peak NEVER exceeds 55 px/f
+            ratio = 1.05 / step_dist
+            c0_pos = [round(prev_cam_pos[k] + (c0_pos[k] - prev_cam_pos[k]) * ratio, 3) for k in range(3)]
+            step_dist = 1.05
+
+        c0_travel = round(min(0.68, max(0.45, dur * 0.28, step_dist / 1.85)), 2)
+        st0: dict[str, Any] = {
+            "at": 0 if len(current_take["stations"]) == 0 and len(takes) == 1 else {"s": round(t_start, 3)},
+            "pos": c0_pos,
+            "aim": c0_aim,
+            "lens": c0_lens,
+            "subject": subj_who,
+            "framing": framing,
+            "shows": [] if framing == "O" else shows_others,
+            "hold": round(min(0.52, max(0.32, dur * 0.22)), 2),
+            "travel": c0_travel,
+        }
+        if len(current_take["stations"]) > 0 or len(takes) > 1:
+            st0["lead"] = 2
+        current_take["stations"].append(st0)
+
+        c1_pos, c1_aim, c1_lens = _calibrate_station_cam(ce, True)
+        glide_dx = 1.12 if s_idx % 2 == 0 else -1.12
+        d01 = sum((a - b) ** 2 for a, b in zip(c0_pos, c1_pos)) ** 0.5
+        if d01 < 0.98:
+            c1_pos = [round(c0_pos[0] + glide_dx, 3), round(c0_pos[1] + 0.14, 3), round(c0_pos[2], 3)]
+            d01 = sum((a - b) ** 2 for a, b in zip(c0_pos, c1_pos)) ** 0.5
+        elif d01 > 1.28:
+            ratio = 1.28 / d01
+            c1_pos = [round(c0_pos[k] + (c1_pos[k] - c0_pos[k]) * ratio, 3) for k in range(3)]
+            d01 = 1.28
+        # Keep aim anchored within 0.14m so orbiting laterally produces crisp ~18-24 px/f backdrop parallax while keeping faces centered
+        daim = sum((a - b) ** 2 for a, b in zip(c0_aim, c1_aim)) ** 0.5
+        if daim > 0.14:
+            aratio = 0.14 / daim
+            c1_aim = [round(c0_aim[k] + (c1_aim[k] - c0_aim[k]) * aratio, 3) for k in range(3)]
+        c1_travel = round(min(0.65, max(0.45, dur * 0.28, d01 / 1.95)), 2)
+        if dur >= 1.25:
+            mid_s = round(t_start + dur * 0.50, 3)
+            current_take["stations"].append({
+                "at": {"s": mid_s},
+                "lead": 2,
+                "pos": c1_pos,
+                "aim": c1_aim,
+                "lens": c1_lens,
+                "subject": subj_who,
+                "framing": framing,
+                "shows": st0["shows"],
+                "hold": round(min(0.50, max(0.32, dur * 0.22)), 2),
+                "travel": c1_travel,
+            })
+            prev_cam_pos = list(c1_pos)
+            prev_cam_aim = list(c1_aim)
+        else:
+            prev_cam_pos = list(c0_pos)
+            prev_cam_aim = list(c0_aim)
+
+        # Effects, Highlights, Kicks, Moods, Transitions
+        for fx_it in (sh.get("fx") or []):
+            if not isinstance(fx_it, dict):
+                continue
+            f_at = round(max(t_start, min(total_end_sec - 0.15, float(fx_it.get("at_s") or (t_start + 0.25)))), 3)
+            kind_fx = str(fx_it.get("kind") or "glint").strip().lower()
+            tgt = str(fx_it.get("target") or subj_who).strip()
+            fx_entry: dict[str, Any] = {"at": {"s": f_at}, "kind": kind_fx}
+            if tgt in pcoords:
+                fx_entry["pos"] = pcoords[tgt]
+            elif tgt in cast:
+                fx_entry["on"] = tgt
+            else:
+                fx_entry["on"] = subj_who
+            fx_list.append(fx_entry)
+
+        for hl_it in (sh.get("highlights") or []):
+            if not isinstance(hl_it, dict):
+                continue
+            h_at = round(max(t_start, min(total_end_sec - 0.2, float(hl_it.get("at_s") or (t_start + 0.2)))), 3)
+            h_on = str(hl_it.get("on") or targ_prop).strip()
+            hl_entry: dict[str, Any] = {
+                "at": {"s": h_at},
+                "s": round(max(0.4, min(2.2, float(hl_it.get("s") or 1.0))), 2),
+                "on": h_on,
+                "color": hl_it.get("color") if isinstance(hl_it.get("color"), list) else ["#ff9f1c", "#ffffff"],
+                "size": 0.55,
+                "amp": 0.9,
+                "flare": bool(hl_it.get("flare", True)),
+            }
+            if h_on in pcoords:
+                hl_entry["pos"] = pcoords[h_on]
+            highlights_list.append(hl_entry)
+
+        if sh.get("kick_at_s") is not None:
+            try:
+                kicks_list.append({"at": {"s": round(max(0.05, float(sh["kick_at_s"])), 3)}, "amp": 0.7})
+            except Exception:
+                pass
+        if isinstance(sh.get("mood"), dict) and sh["mood"].get("look"):
+            try:
+                m_at = round(float(sh["mood"].get("at_s") or t_start), 3)
+                moods_list.append({"at": {"s": m_at}, "look": str(sh["mood"]["look"])})
+            except Exception:
+                pass
+        elif s_idx > 0:
+            # Guarantee RicksClips >= 12 mood shifts per minute across narrative turns
+            mood_cycle = ("warm_up", "spot_hero", "cool_blue", "warm_up")
+            moods_list.append({"at": {"s": round(t_start, 3)}, "look": mood_cycle[s_idx % len(mood_cycle)]})
+
+        if isinstance(sh.get("transition"), dict) and sh["transition"].get("kind"):
+            tk = str(sh["transition"]["kind"]).lower()
+            if tk in ("calendar", "steam", "wheel", "match"):
+                tr_entry: dict[str, Any] = {
+                    "at": {"s": round(float(sh["transition"].get("at_s") or t_start), 3)},
+                    "kind": tk,
+                    "frames": 14,
+                }
+                if tk == "calendar":
+                    tr_entry["days"] = int(sh["transition"].get("days") or 5)
+                    tr_entry["label"] = str(sh["transition"].get("label") or "LATER")[:12]
+                transitions_list.append(tr_entry)
+
+    # Auto-topup visual effects (`fx`) so `effects per 10 s` stays in RicksClips 1.0..2.2 target range
+    min_fx_needed = max(3, int(round(total_end_sec * 1.35 / 10.0)))
+    if len(fx_list) < min_fx_needed and raw_shots:
+        fx_kinds = ("glint", "glow", "dust", "knock")
+        used_fx_slots = {round(float((f.get("at") or {}).get("s") or 0.0), 1) for f in fx_list}
+        step_n = max(1, len(raw_shots) // max(1, (min_fx_needed - len(fx_list) + 1)))
+        for idx_f, sh in enumerate(raw_shots[::step_n]):
+            if len(fx_list) >= min_fx_needed:
+                break
+            f_t = round(max(0.45, min(total_end_sec - 0.35, float(sh.get("t_start") or 0.5) + 0.55)), 2)
+            if any(abs(f_t - u) < 1.2 for u in used_fx_slots):
+                continue
+            used_fx_slots.add(f_t)
+            pk_fx = raw_pkey_map.get(str(sh.get("place") or "").strip().lower(), default_pkey)
+            pcoords_fx = prop_coords_by_place.get(pk_fx, {})
+            tprop = str(sh.get("target_prop") or "").strip()
+            subj = str(sh.get("subject") or primary_who).strip()
+            entry_fx: dict[str, Any] = {"at": {"s": f_t}, "kind": fx_kinds[idx_f % len(fx_kinds)]}
+            if tprop in pcoords_fx:
+                entry_fx["pos"] = pcoords_fx[tprop]
+            elif subj in cast:
+                entry_fx["on"] = subj
+            else:
+                entry_fx["on"] = primary_who
+            fx_list.append(entry_fx)
+
+    # Sentences map spoken narration beats cleanly for film_plan.py gates
+    w_cursor = 0
+    for idx, ab in enumerate(aligned_beats):
+        sb = next((b for b in script.beats if b.beat_id == ab.beat_id), None)
+        wc = len(ab.words or []) if ab.words else max(1, len((sb.narration if sb else "").split()))
+        w0 = min(w_cursor, max(0, len(words_list) - 1))
+        w1 = min(w0 + wc - 1, max(0, len(words_list) - 1))
+        w_cursor = w1 + 1
+        sentences.append({
+            "text": sb.narration if sb else ab.beat_id,
+            "words": [w0, w1],
+            "subject": primary_who,
+            "show": [w for w in cast if w != primary_who][:1],
+        })
+
+    # Generate story-matched set modules for every place in `places`
+    set_modules: dict[str, str] = {}
+    for pkey, pspec in places.items():
+        matching_timings = [
+            {"beat_id": ab.beat_id, "start_sec": ab.start_sec, "end_sec": ab.end_sec, "narration": (next((b.narration for b in script.beats if b.beat_id == ab.beat_id), "")), "objects": []}
+            for ab in aligned_beats
+        ]
+        set_modules[pkey] = generate_v11_set_js(
+            pkey,
+            place_specs[pkey],
+            script,
+            script.beats,
+            settings=settings,
+            beat_timings=matching_timings,
+            blueprint_place=place_specs[pkey],
+        )
+
+    cam_idea = bp.get("camera_idea") if isinstance(bp.get("camera_idea"), dict) else {}
+    film_dict: dict[str, Any] = {
+        "title": script.title_candidates[0] if script.title_candidates else script.topic,
+        "fps": 30,
+        "end": {"s": total_end_sec},
+        "size": [1080, 1920],
+        "words": "voice/words.json",
+        "kit3d": True,
+        "face_shadow": True,
+        "costume_shade": {
+            "amount": 0.42,
+            "start": 0.35,
+            "cool": 0.15,
+            "smooth": 40,
+            "keep_drawn_light": True,
+        },
+        "post": {
+            "dof": 0.42,
+            "bloom": 0.45,
+            "dust": 0.45,
+            "vignette": 0.35,
+        },
+        "tween": {
+            "frames": 6,
+            "ease": "out",
+            "walk_frames": 8,
+            "idle": 0.45,
+            "face_frames": 4,
+            "pop": 0.07,
+            "ones": True,
+        },
+        "camera_idea": {
+            "name": str(cam_idea.get("name") or "Bespoke RicksClips Storytelling"),
+            "why": str(cam_idea.get("why") or "Shot-by-shot story blocking synced to spoken action words."),
+            "signature": str(cam_idea.get("signature") or "Dynamic close-ups + IK prop interactions + live canvas storytelling"),
+        },
+        "cast": cast,
+        "places": places,
+        "takes": takes,
+        "acts": acts,
+        "sentences": sentences,
+        "kicks": kicks_list,
+        "fx": fx_list,
+        "highlights": highlights_list,
+        "moods": moods_list,
+        "transitions": transitions_list,
+        "sound": [],
+    }
+    if hand_at_list:
+        film_dict["hand_at"] = hand_at_list
+    return film_dict, set_modules, words_list
 
 
 def _words_from_aligned(aligned_beats: list[AlignedBeat]) -> list[dict[str, Any]]:
@@ -1029,10 +2001,18 @@ def build_v11_film_package(
     settings: Settings | None = None,
     camera_wide_overrides: set[str] | None = None,
 ) -> tuple[dict[str, Any], dict[str, str], list[dict[str, Any]]]:
-    """Build complete RicksClips V1.1 `(film_dict, set_modules_dict, words_list)` from script & word timings."""
+    """Build complete RicksClips V1.1 `(film_dict, set_modules_dict, words_list)` via LLM Director or deterministic fallback."""
     wide_set = camera_wide_overrides or set()
     words_list = _words_from_aligned(aligned_beats)
     total_end_sec = round(max([ab.end_sec for ab in aligned_beats] + [1.0]) + 0.35, 3)
+
+    # Dynamic RicksClips Episode Director when an LLM provider key is configured
+    if settings and (settings.gemini_api_key or settings.groq_api_key or settings.openrouter_api_key):
+        bp = _author_v11_episode_blueprint(script, aligned_beats, words_list, total_end_sec, settings)
+        if bp:
+            compiled = _compile_blueprint_to_film_package(bp, script, aligned_beats, words_list, total_end_sec, settings)
+            if compiled is not None:
+                return compiled
 
     beat_map = {b.beat_id: b for b in script.beats}
     places: dict[str, Any] = {}

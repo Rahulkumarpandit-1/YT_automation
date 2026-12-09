@@ -57,7 +57,7 @@ class LLMRouter:
             providers.append("openrouter")
         return providers
 
-    def _call_gemini(self, system: str, prompt: str) -> str:
+    def _call_gemini(self, system: str, prompt: str, *, json_mode: bool = True) -> str:
         candidates = list(
             dict.fromkeys(
                 [
@@ -81,10 +81,11 @@ class LLMRouter:
                         json={
                             "system_instruction": {"parts": [{"text": system}]},
                             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                            "generationConfig": {
-                                "temperature": 0.65,
-                                "responseMimeType": "application/json",
-                            },
+                            "generationConfig": (
+                                {"temperature": 0.65, "responseMimeType": "application/json"}
+                                if json_mode
+                                else {"temperature": 0.4}
+                            ),
                         },
                         timeout=75.0,
                     )
@@ -126,41 +127,45 @@ class LLMRouter:
         assert last_exc is not None
         raise last_exc
 
-    def _call_openai_compat(self, url: str, api_key: str, model: str, system: str, prompt: str) -> str:
+    def _call_openai_compat(self, url: str, api_key: str, model: str, system: str, prompt: str, *, json_mode: bool = True) -> str:
+        payload: dict[str, Any] = {
+            "model": model,
+            "temperature": 0.4,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": prompt},
+            ],
+        }
+        if json_mode:
+            payload["response_format"] = {"type": "json_object"}
         resp = self.client.post(
             url,
             headers={"Authorization": f"Bearer {api_key}"},
-            json={
-                "model": model,
-                "temperature": 0.4,
-                "response_format": {"type": "json_object"},
-                "messages": [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": prompt},
-                ],
-            },
+            json=payload,
         )
         resp.raise_for_status()
         return resp.json()["choices"][0]["message"]["content"]
 
-    def _call_ollama(self, system: str, prompt: str) -> str:
+    def _call_ollama(self, system: str, prompt: str, *, json_mode: bool = True) -> str:
+        payload: dict[str, Any] = {
+            "model": self.settings.ollama_model,
+            "stream": False,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": prompt},
+            ],
+        }
+        if json_mode:
+            payload["format"] = "json"
         resp = self.client.post(
             f"{self.settings.ollama_base_url.rstrip('/')}/api/chat",
-            json={
-                "model": self.settings.ollama_model,
-                "stream": False,
-                "format": "json",
-                "messages": [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": prompt},
-                ],
-            },
+            json=payload,
             timeout=60.0,
         )
         resp.raise_for_status()
         return resp.json()["message"]["content"]
 
-    def _call_groq(self, system: str, prompt: str) -> str:
+    def _call_groq(self, system: str, prompt: str, *, json_mode: bool = True) -> str:
         """Try active Groq JSON models in priority order until one succeeds."""
         groq_models = ("openai/gpt-oss-120b", "qwen/qwen3.8-27b", "llama-3.3-70b-versatile")
         last_exc: Exception | None = None
@@ -172,6 +177,7 @@ class LLMRouter:
                     model_id,
                     system,
                     prompt,
+                    json_mode=json_mode,
                 )
             except Exception as exc:
                 last_exc = exc
@@ -219,6 +225,49 @@ class LLMRouter:
 
         try:
             return _extract_json_block(self._call_ollama(system, prompt)), "ollama"
+        except Exception as exc:
+            errors.append(f"ollama: {exc}")
+
+        raise RuntimeError("All LLM providers failed: " + " | ".join(errors))
+
+    def complete_text(self, system: str, prompt: str) -> tuple[str, str]:
+        """Try configured cloud providers then local Ollama, returning (raw_text, provider_name)."""
+        errors: list[str] = []
+        prefer_groq = (
+            bool(self.settings.groq_api_key)
+            and self.settings.groq_api_key.startswith("gsk_")
+            and (not self.settings.gemini_api_key or len(self.settings.gemini_api_key) >= 25)
+        )
+        order = ["groq", "gemini"] if prefer_groq else ["gemini", "groq"]
+
+        for prov in order:
+            if prov == "groq" and self.settings.groq_api_key:
+                try:
+                    return self._call_groq(system, prompt, json_mode=False), "groq"
+                except Exception as exc:
+                    errors.append(f"groq: {exc}")
+            elif prov == "gemini" and self.settings.gemini_api_key:
+                try:
+                    return self._call_gemini(system, prompt, json_mode=False), "gemini"
+                except Exception as exc:
+                    errors.append(f"gemini: {exc}")
+
+        if self.settings.openrouter_api_key:
+            try:
+                raw = self._call_openai_compat(
+                    "https://openrouter.ai/api/v1/chat/completions",
+                    self.settings.openrouter_api_key,
+                    "openrouter/free",
+                    system,
+                    prompt,
+                    json_mode=False,
+                )
+                return raw, "openrouter"
+            except Exception as exc:
+                errors.append(f"openrouter: {exc}")
+
+        try:
+            return self._call_ollama(system, prompt, json_mode=False), "ollama"
         except Exception as exc:
             errors.append(f"ollama: {exc}")
 
@@ -1184,42 +1233,42 @@ _STORY_STYLE_GUIDES = {
         "GENRE: Viral 'What If / High-Stakes Thought Experiment'. "
         "NEVER start with 'In this town' or 'इस शहर में लोग'. "
         "Beat 1 (7-12 words): Drop viewers straight INTO someone caught in an urgent dilemma WITH that rule ('Two hours late, I lied straight to my boss—not knowing his coffee mug flashes neon red at every lie!'). "
-        "Beats 2-5: Tight cause-and-effect escalation—ZERO warning bloat or slow filler; every step grows directly from testing or breaking the rule. "
-        "Final Beat: Sharp ironic reversal PLUS a crisp 4-7 word story-tied comment question (e.g. 'Would YOU dare take this deal? Comment!' / 'Aap hote toh kya bolte? Comment!')."
+        "Beats 2-5: Tight cause-and-effect escalation—ZERO warning bloat or slow filler; every step grows directly from testing or breaking the rule.\n"
+        "Final Beat: Sharp ironic physical payoff & visual callback to Beat 1 that stops cleanly on the final word (NO CTA / NO 'Comment!' in narration — put any debate poll ONLY in `pinned_comment`)."
     ),
     "alt_world": (
         "GENRE: 'In This Town / World' Alternate-Reality Visual Story (invent a fresh, logical rule—NEVER jump to unrelated fantasy hands or random nonsense!). "
         "OPENING HOOK RULE (MANDATORY): Beat 1 (8-14 words) MUST literally start with 'In this town, people...' (English), 'इस शहर में लोग...' (Hindi/Hinglish spoken `narration`), and 'Is shehar mein log...' (Hinglish `caption`/`headline`), fusing BOTH the bizarre rule AND a specific visual trouble right in Frame 1 (NEVER generic yelling like 'बचाओ! जानलेवा आफत आ गई!'). "
         "Make the town's physical/visual rule IMMEDIATELY obvious in frame 1 via `cast` (`scale` 0.25-2.0, `power_aura`, `float_y`, `badge_text`) and `custom_props` (contrasting scales & motions). "
         "Beats 2-6: Every escalation MUST strictly obey the town's ONE rule (if people shrink 5cm/day, show real size-related survival problems & a clever size-based twist—NEVER unrelated random monsters!). "
-        "Final Beat: Sharp visual reversal PLUS a fun 4-7 word viewer poll/question (e.g. 'Agar yeh aapke saath hota toh kya karte? Comment!')."
+        "Final Beat: Sharp ironic visual payoff stopping cleanly on the final word (NO 'Comment!' CTA in spoken script — put the viewer poll ONLY in `pinned_comment`)."
     ),
     "twist_story": (
         "GENRE: Airtight Plot-Twist Micro-Story (ZERO plot holes!). "
         "NEVER start with 'In this town' or 'इस शहर में लोग'. "
         "Beat 1 (7-12 words): Drop viewers straight into an unsettling contradiction or shocking physical clue right away. "
         "Beats 2-5: Tight cause-and-effect progression—cut slow greetings/warnings. Every object/clue MUST obey real-world logic (e.g. second-hand appliances behave like real appliances unless given a real logical explanation—never claim a fridge is a portal unless explained cleanly!). "
-        "Final Beat: Jaw-dropping reveal re-explaining Beat 1 cleanly PLUS a short 4-7 word viewer question ('Aapne pehle hi guess kiya? Comment!')."
+        "Final Beat: Jaw-dropping visual reveal re-explaining Beat 1 cleanly, stopping on the final outcome image (NO CTA / NO 'Comment!' in narration — put the question in `pinned_comment`)."
     ),
     "comedy_skit": (
         "GENRE: Laugh-Out-Loud Comedy Skit / Relatable Banter. "
         "NEVER start with 'In this town' or 'इस शहर में लोग'. "
         "Start right in the middle of an awkward crisis—never waste Beat 1 on slow introductions. "
         "Write authentic natural dialogue (bosses never call juniors 'भाई') using `speak_mode: 'dialogue'` flipping `active_speaker` between 0 and 1! "
-        "Final Beat: Ironic callback punchline PLUS a playful 4-7 word viewer question ('Tag your friend who lies like this!')."
+        "Final Beat: Ironic physical callback punchline ending on the last word (NO CTA / NO 'Comment!' in spoken script — put any poll in `pinned_comment`)."
     ),
     "horror": (
         "GENRE: Spine-Chilling Short Horror Story. "
         "STRICTLY FORBIDDEN: NEVER start Horror with 'इस शहर में लोग...' or 'In this town, people...'! Drop straight into 3 AM dread or an impossible terrifying anomaly (e.g. 'ठीक रात तीन बजे मेरी स्मार्टवॉच बजी—कमरे में दो लोग सांस ले रहे हैं!'). "
         "Beats 2-5: Tightly connected survival suspense (`arch_theme: 'spooky_haunted'`, `scene_palette: 'noir_night'` or `'tension_red'`, `dutch_tilt` & `handheld_shake`, `sneak` / `recoil` / `sweat`, `wide_eyed`). NEVER derail horror into goofy jokes! "
-        "Final Beat: Chilling logical twist revealing who/what was really there PLUS a 4-7 word hook question ('Aap bhaagte ya peeche mudkar dekhte?')."
+        "Final Beat: Chilling visual twist revealing who/what was really there, cutting sharply on the final word (put the viewer chill question ONLY in `pinned_comment`)."
     ),
     "mystery": (
         "GENRE: Gripping 30-Second Detective Mystery. "
         "NEVER start with 'In this town' or 'इस शहर में लोग'. "
         "Beat 1 (7-12 words): Unsettling impossible puzzle with a ticking clock or glaring contradiction. "
         "Beats 2-5: Tightly connected forensic clues (`close_up`, `dutch_tilt`, `peek`, `magnifying_glass`)—every clue MUST connect logically! "
-        "Final Beat: Clever 'wait, THAT proves it!' reveal explaining every clue cleanly PLUS a 4-7 word challenge ('Did you catch the clue? Comment!')."
+        "Final Beat: Clever physical proof reveal explaining every clue cleanly and ending right on the outcome image (put any challenge question ONLY in `pinned_comment`)."
     ),
     "movie_series": (
         "GENRE: High-Retention Movie / Series Story Breakdown & Survival/Plot Insight. "
@@ -1853,7 +1902,10 @@ def _sanitize_storyboard_payload(
             beat["setting"] = "workshop_lab"
         elif any(k in nar_ctx for k in ("bank", "vault", "locker", "बैंक", "तिजोरी")):
             beat["setting"] = "vault_bank"
-        if beat["speak_mode"] == "narrator" and re.match(r'^["“].+["”!?.,]*$', raw_nar):
+        if beat["speak_mode"] == "narrator" and (
+            re.match(r'^["“].+["”!?.,]*$', raw_nar)
+            or re.search(r'\b(?:asks|replies|shouts|whispers|yells|says|asked|replied|बोला|पूछा|कहा|चिल्लाया)\s*[,:]', raw_nar, re.IGNORECASE)
+        ):
             beat["speak_mode"] = "dialogue"
         if beat.get("weather") not in valid_weather:
             beat["weather"] = "auto"
@@ -2172,6 +2224,36 @@ def _sanitize_storyboard_payload(
             story_mode=str(payload.get("style_profile") or "auto"),
             beat_index=i,
         )
+
+    # Merge tiny non-opening narrator sentence fragments (<= 4 words) into the adjacent beat smoothly
+    if is_creative and len(payload.get("beats") or []) > 4:
+        merged_beats: list[dict[str, Any]] = []
+        raw_b = list(payload.get("beats") or [])
+        idx_m = 0
+        while idx_m < len(raw_b):
+            cur_b = dict(raw_b[idx_m])
+            n_toks = str(cur_b.get("narration") or "").split()
+            frag = str(cur_b.get("narration") or "").strip()
+            if (
+                idx_m > 0
+                and str(cur_b.get("speak_mode") or "narrator") == "narrator"
+                and len(n_toks) <= 4
+                and not frag.endswith((".", "!", "?", "।"))
+                and len(raw_b) - 1 >= 4
+            ):
+                if idx_m + 1 < len(raw_b):
+                    nxt_b = dict(raw_b[idx_m + 1])
+                    nxt_b["narration"] = f"{frag} {str(nxt_b.get('narration') or '').strip()}".strip()
+                    raw_b[idx_m + 1] = nxt_b
+                elif merged_beats:
+                    merged_beats[-1]["narration"] = f"{str(merged_beats[-1].get('narration') or '').strip()} {frag}".strip()
+                idx_m += 1
+                continue
+            merged_beats.append(cur_b)
+            idx_m += 1
+        for idx_mb, mb in enumerate(merged_beats, start=1):
+            mb["beat_id"] = f"beat_{idx_mb}"
+        payload["beats"] = merged_beats
 
     # Auto-split overly long (>= 18 words) creative animated beats only at natural clause/punctuation boundaries
     if is_creative and visual_style in ("cartoon", "remotion_kit", "ricks_v11"):
@@ -2670,33 +2752,31 @@ def generate_grounded_script(
         )
 
     if is_creative and visual_style in ("cartoon", "remotion_kit", "ricks_v11") and aspect_ratio == AspectRatio.SHORTS:
-        target_words = "85 to 125 words total STRICTLY (35-52 seconds spoken — tight RicksClips curiosity arc!)"
-        beat_count = "7 to 10 crisp punchy scenes (10-15 words per beat, 2.5-4.5s continuous visual takes!)"
+        target_words = "145 to 210 words total (42-60 seconds spoken at ~3.6 words/s — full RicksClips micro-story arc!)"
+        beat_count = "8 to 11 crisp actable scenes (14-22 words per beat, each with a specific physical verb, prop, and location transition!)"
         genre_guide = _STORY_STYLE_GUIDES.get(resolved_genre, _STORY_STYLE_GUIDES["twist_story"]) + (
-            "\nRICKS-CLIPS 5-BEAT VIRAL RETENTION FORMULA (MANDATORY — ZERO RANDOM NONSENSE!):\n"
-            "1. CONTRADICTION HOOK (Beat 1, <=12 words): Open with ONE contradiction ('He paid strangers to push empty carts' / 'This tiny window hole saves every passenger') — NEVER 'alien credits', 'AI vibecoding', or slow setup.\n"
-            "2. SKEPTICS LAUGH (Beats 2-3): Bystanders/boss/crowd mock the odd act with short quoted dialogue ('Tumhara dimag kharab hai?!' / 'You are ruining the shop!') + small exact details ('every 12 feet', '3 days').\n"
-            "3. ESCALATE IN THREES (Beats 4-5): Pressure doubles in concrete visible steps ('First one dropped. Then three. Then the whole street stopped.').\n"
-            "4. LOGICAL 'YOU SEE...' TURN (Beats 6-7): Reveal the clever real-world physics, human psychology, or strategy that makes viewers say 'WAIT THAT IS GENIUS!' (strict cause-and-effect, zero random sci-fi magic).\n"
-            "5. KARMA PAYOFF & LOOP (Final Beat): Skeptics left speechless / paying the price, ending cleanly into a story-specific viewer debate.\n"
+            "\nRICKS-CLIPS CINEMATIC STORYTELLING RULES (WRITE FOR THE CAMERA — ZERO FILLER / ZERO CLICHÉS!):\n"
+            "1. TRIPLE HOOK BEAT 1 (<=14 words): Past-tense physical deed + contradiction in frame 0 ('He wiped the parking warden's chalk off his own tire every two hours') — NEVER empty setup or dates.\n"
+            "2. PRESENT-TENSE REPLAY & MOCKERY (Beats 2-4): Switch into vivid present tense showing the rule, skeptics mocking in short quotes ('Why not just move the car?'), and specific numbers ('every two hours', 'five tickets').\n"
+            "3. ESCALATE IN STEPS WITH TIME MARKERS (Beats 5-7): Advance time visually ('Each time she passes...', 'All week...', 'But on Friday...') — every clause MUST show a real visible object or character action the camera can shoot!\n"
+            "4. MECHANICAL REVEAL WITHOUT CLICHÉS (Beats 8-10): Reveal the clever real-world physics/detail directly through concrete visuals ('Her page has a little clock for each wheel... the nozzle sits on the wheel and only moves when it rolls').\n"
+            "5. SHARPLY LANDED PAYOFF (Final Beat): End directly on the final ironic outcome image ('because his own wheel told on him'). ZERO 'Comment below!', ZERO outro CTA! Put any poll question strictly in `pinned_comment`.\n"
+            "STRICTLY BANNED PHRASES IN SPOKEN NARRATION: 'You see', 'Turns out', 'Actually', 'So phir', 'Comment', 'Subscribe', 'Like this video', 'Let us find out'!\n"
         )
         draft_system = (
-            "You are a master viral YouTube Shorts 3D animation storyteller whose videos stop viewers in 1 second and hold >100% retention.\n"
-            "Write ONE gripping, airtight, 100% LOGICAL 35-50 second story strictly matching the requested GENRE and LANGUAGE.\n"
-            "- RETENTION ARC (RULE -> EXPLOIT -> TRAP -> IRONY TWIST): Beat 1 drops mid-action with a concrete rule/anomaly; Beats 2-4 show the character testing/exploiting it; Beats 5-7 trigger a ticking-clock backfire or disaster; Final beats deliver a sharp irony twist or loop (NEVER a preachy moral!).\n"
-            "- SCROLL-STOPPER HOOK & ZERO-PLOT-HOLE RULES (MOST IMPORTANT PART!):\n"
-            "- BEAT 1 MUST FORCE VIEWERS TO STOP SCROLLING IN <3 SECONDS (7-12 words): Drop directly into the story's exact contradiction, shock, or trouble! BANNED Beat 1 clichés: 'बचाओ! जानलेवा आफत आ गई!', 'Help me!', 'Today we see...', or repeating the title flatly. NEVER use 'इस शहर में लोग' / 'In this town' outside ALT_WORLD!\n"
-            "- ZERO FILLER & NATURAL LANGUAGE PURITY (CRITICAL!): NEVER write empty transition beats like 'लेकिन असल कहानी तब शुरू हुई...' or 'But the real story started when...'. Every beat MUST deliver a concrete visible action! In Hindi/Hinglish narration, NEVER splice English crutches like 'Turns out,', 'So phir', or 'Actually' into Hindi sentences—use pure natural Hindi connectors ('पर', 'तभी', 'अगले ही पल', 'और फिर').\n"
-            "- TIGHT ESCALATION & 100% LOGIC (RULE OF 3 -> TWIST -> SEAMLESS LOOP): Escalate the stakes across 3 crisp physical beats (Attempt 1 -> Worse Consequence -> Peak Crisis) into a clever ironic twist whose ending flows back toward Beat 1!\n"
-            "- NATURAL CONVERSATIONAL HINDI (when Hinglish/Hindi): Sound like a crisp, witty Indian storyteller & believable characters—NEVER robotic Google-Translate Hindi (a boss never calls a junior 'भाई?' mid-scolding!).\n"
-            "- PAYOFF + COMMENT/LIKE TRIGGER (FINAL BEAT & PINNED COMMENT): Final beat MUST hit a clever twist PLUS end with a 4-7 word story-specific question ('Aap hote toh kya karte? Comment!', 'Kitne ka loan lete? Comment karo!', 'Sachi ya prank?') so viewers stop & reply. Also set `pinned_comment` to a provocative, fun story-tied poll question!\n"
+            "You are an elite RicksClips / @notsodumbtoons Shorts Storywriter & Visual Director.\n"
+            "Write ONE gripping, airtight, 100% logical 42-60 second story (145-210 words) strictly matching the requested GENRE and LANGUAGE.\n"
+            "- WRITE FOR THE CAMERA (MOST IMPORTANT RULE!): Every single sentence MUST describe an actable physical verb on a tangible prop in a real place (so 3D/2D animators can literally show every word!). Abstract philosophical filler is strictly forbidden.\n"
+            "- BANNED CLICHÉS: NEVER use 'You see', 'Turns out', 'Comment karo!', 'बचाओ!', 'Today we see', or 'In this town' (outside ALT_WORLD). Use natural direct storytelling connectors ('Every night...', 'Then on Friday...', 'पर अगली सुबह...', 'तभी...').\n"
+            "- NATURAL CONVERSATIONAL HINDI (when Hinglish/Hindi): Sound like a crisp, witty Indian storyteller & believable characters—NEVER robotic Google-Translate Hindi.\n"
+            "- CLEAN ENDING: End the spoken script sharply on the story's physical twist/irony (ZERO closing questions or 'Comment!' inside `narration`; put the story debate poll ONLY in `pinned_comment`).\n"
             f"{lang_voice_rule}"
             f"{genre_guide}\n{lang_block}"
         )
         draft_prompt = (
-            f"Create an original 3D animated YouTube Short storyboard strictly in genre [{resolved_genre.upper()}] for PREMISE: {dossier.topic}\n"
+            f"Create an original RicksClips animated YouTube Short storyboard strictly in genre [{resolved_genre.upper()}] for PREMISE: {dossier.topic}\n"
             f"{genre_guide}\n{lang_block}"
-            f"Length constraint: {target_words} across {beat_count} (AIM FOR ~65-80 words total, with Beat 1 <= 12 words under 4 seconds!).\n"
+            f"Length constraint: {target_words} across {beat_count} (Beat 1 <= 14 words opening mid-action!).\n"
             f"{example_block}"
             "STORY CONTINUITY & COHERENCE RULES (CRITICAL — VIEWERS MUST UNDERSTAND EVERY BEAT!):\n"
             "- Write ONE continuous, connected story from Beat 1 to the final beat: every beat must pick up directly from the beat before it using natural story bridges.\n"
@@ -2783,23 +2863,24 @@ def generate_grounded_script(
             "}"
         )
     elif visual_style in ("cartoon", "remotion_kit", "ricks_v11") and aspect_ratio == AspectRatio.SHORTS:
-        target_words = "90 to 125 words total (35-48 seconds spoken)"
-        beat_count = "6 to 8 fast visual beats (10-16 words per beat, 2.5-5s continuous takes)"
+        target_words = "145 to 210 words total (42-60 seconds spoken at ~3.6 words/s)"
+        beat_count = "8 to 11 crisp visual beats (14-22 words per beat, 2-4.5s each)"
         draft_system = (
-            "You are a master SegmentZero / Haze's Clips style curiosity YouTube Shorts storyteller. Write gripping, witty, "
-            "conversational true-story narration following the 5-step retention arc (Contradiction Hook -> Skeptics Laugh -> "
-            "Escalate in Threes -> Logical Physics/Engineering Turn -> Payoff & Loop). Every beat MUST translate directly "
-            "into concrete visible 3D objects, gauges, thermometers, blueprints, or actions (SHOW, DON'T TELL!). "
-            "Every factual claim MUST stay grounded in VERIFIED FACTS (never invent fake dates/names) and list valid source_fact_ids.\n"
+            "You are a master RicksClips true-story & curiosity YouTube Shorts storyteller. Write gripping, witty, "
+            "conversational narration grounded strictly in VERIFIED FACTS: Context-Lean-Snapback Hook -> Skeptics Laugh -> "
+            "Chronological Escalation -> Concrete Physical Mechanism Reveal -> Crisp Result Ending (NO 'You see' cliché, NO CTA!). "
+            "WRITE FOR THE CAMERA: Every clause MUST map cleanly to concrete 3D/2D objects, signs, clocks, diagrams, and physical actions. "
+            "Never invent fake dates or names, and list valid source_fact_ids.\n"
             f"{lang_block}"
         )
         draft_prompt = (
-            f"Create a fast-cut 3D cartoon storytelling JSON storyboard for aspect_ratio={aspect_ratio.value}.\n"
+            f"Create a fast-cut RicksClips 3D animated JSON storyboard for aspect_ratio={aspect_ratio.value}.\n"
             f"{lang_block}"
-            f"Length constraint: {target_words}, split across {beat_count} (STRICTLY AT LEAST 6 BEATS!).\n"
-            "STORYTELLING RULES (SEGMENT ZERO / HAZE'S CLIPS FORMULA):\n"
-            "- Beat 1 MUST open IN MEDIAS RES at the core paradox/contradiction (<12 words) — BAN dates/years or dry setup! Immediately follow with Beat 2 ('You see...') setting the high stakes.\n"
-            "- Include 2+ short quoted character dialogue lines (`speak_mode: 'dialogue'` with `active_speaker`) showing skeptics mocking or reacting!\n"
+            f"Length constraint: {target_words}, split across {beat_count} (AT LEAST 7 BEATS!).\n"
+            "STORYTELLING RULES (RICKSCLIPS D1 STANDARD):\n"
+            "- Beat 1 MUST open IN MEDIAS RES with an absurd concrete deed or paradox (<14 words) — BAN dates/years, 'Today we see', or calm setup! Switch into present-tense replay by Beat 2.\n"
+            "- Include 1-3 short quoted character dialogue lines (`speak_mode: 'dialogue'` with `active_speaker`) showing skeptics mocking or reacting!\n"
+            "- STRICTLY BANNED PHRASES IN SPOKEN NARRATION: 'You see', 'Turns out', 'Actually', 'Comment', 'Subscribe', or 'Like this'. Put any discussion prompt ONLY in `pinned_comment` and end Beat Last cleanly on the outcome sentence.\n"
             "- Write clean natural language — NEVER glue English + Devanagari inside one word. When Hinglish: `caption` & `title_candidates` MUST be pure Roman Latin Hinglish (ZERO Devanagari characters!).\n"
             "- Escalate sequentially (e.g. step 1 -> step 2 -> step 3 crisis) and reveal the logical cause-and-effect science/human trick before looping back to Beat 1.\n\n"
             "VISUAL VARIETY & STORY-MATCHED SCENE RULES (CRITICAL — NEVER USE UNRELATED BACKDROPS OR PROPS!):\n"
@@ -2945,8 +3026,9 @@ def generate_grounded_script(
             )
             has_dialogue = any(isinstance(b, dict) and str(b.get("speak_mode") or "") == "dialogue" for b in draft_beats)
             stiff_hinglish = any(isinstance(b, dict) and ("भाई?" in str(b.get("narration") or "") or "my friend" in str(b.get("caption") or "").lower()) for b in draft_beats)
-            last_nar = str((draft_beats[-1] if isinstance(draft_beats[-1], dict) else {}).get("narration") or "").lower()
-            has_cta_q = ("?" in last_nar or "comment" in last_nar or "बताओं" in last_nar or "बताओ" in last_nar or "करो" in last_nar) and bool(str(draft_json.get("pinned_comment") or "").strip())
+            all_narr = " ".join(str(b.get("narration") or "") for b in draft_beats if isinstance(b, dict)).lower()
+            no_cliches = not re.search(r"\byou\s+see\b|\bturns?\s+out\b|\bsubscribe\b|\bcomment\b|कमेंट", all_narr)
+            total_w_draft = sum(len(str(b.get("narration") or "").split()) for b in draft_beats if isinstance(b, dict))
             visual_obj_beats = sum(
                 1 for b in draft_beats
                 if isinstance(b, dict) and (b.get("story_objects") or b.get("custom_props") or b.get("world_spec"))
@@ -2962,7 +3044,9 @@ def generate_grounded_script(
                 and not repeats_premise_flatly
                 and not has_thin_filler
                 and not stiff_hinglish
-                and has_cta_q
+                and no_cliches
+                and total_w_draft >= 135
+                and bool(str(draft_json.get("pinned_comment") or "").strip())
                 and (has_dialogue or resolved_genre in ("horror", "movie_series"))
             ):
                 needs_critic = False
@@ -2973,13 +3057,13 @@ def generate_grounded_script(
         else:
             if is_creative:
                 critic_system = (
-                    f"You are a ruthless Viral Shorts Script Doctor, Logic Auditor & Retention Editor for genre [{resolved_genre.upper()}]. "
-                    "Inspect this draft end-to-end and rewrite weak parts so ANY scrolling viewer stops in <2 seconds, stays past the middle, AND leaves a comment:\n"
-                    "1. FIX WEAK OR OFF-GENRE HOOK (Beat 1 + `hook_candidates`): Ensure `hook_candidates` has 5 distinct <=10-word openers scored 1-10 across curiosity, specificity, clarity, emotional_pull with `visual_element`, and set Beat 1 `narration` to the winning opener! Must contain a concrete oddity/contradiction/number/threat/question; BAN dates, 'Ek...', 'A woman...', or scene setup!\n"
-                    "2. AUDIT LOGIC & CUT MIDDLE SLUMP (ZERO PLOT HOLES!): Check Beat 2 -> Finale for strict physical cause-and-effect! Delete filler threats/warnings and fix illogical twists.\n"
+                    f"You are a ruthless Viral Shorts Script Doctor, Logic Auditor & Visual Director for genre [{resolved_genre.upper()}]. "
+                    "Inspect this draft end-to-end and rewrite weak parts so every sentence reads naturally and animates visually:\n"
+                    "1. FIX WEAK OR OFF-GENRE HOOK (Beat 1 + `hook_candidates`): Ensure `hook_candidates` has 5 distinct <=14-word openers scored 1-10 across curiosity, specificity, clarity, emotional_pull with `visual_element`, and set Beat 1 `narration` to the winning opener! Must contain a concrete oddity/contradiction/number/threat/question; BAN dates, 'Ek...', 'A woman...', or scene setup!\n"
+                    "2. AUDIT LOGIC, EXPAND STORY DEPTH (145-210 WORDS), & KILL FILLER: Check Beat 2 -> Finale for strict physical cause-and-effect! Every beat MUST have concrete actable verbs & objects the camera can literally depict. Strip out ALL 'You see', 'Turns out', 'Comment!', and abstract fluff.\n"
                     "3. FIX NATURAL HINGLISH/HINDI: Make dialogue authentic (real boss/friend/neighbor tone, never 'भाई?' from an angry boss!), punchy, and emotionally expressive with mix of narrator + character `speak_mode: 'dialogue'`.\n"
-                    "4. FAST 2-SECOND CUTS & T=0 VISUALS: Place the strangest hook visual element cleanly in Beat 1's `story_objects`/`custom_props`/`stat_value` so it renders at t=0! And EVERY beat must have concrete matching `story_objects` / `custom_props` / `world_spec` visualizing what is spoken (never leave characters standing in an empty office_desk for an outdoor/science/earth-crust beat)!\n"
-                    "5. NAIL THE ENDING TWIST + COMMENT HOOK: Ensure the final beat delivers a genuinely clever, logical twist connected to Beat 1 AND ends with a short 4-7 word story-specific viewer question plus `pinned_comment`.\n"
+                    "4. FAST 2-3 SECOND CUTS & T=0 VISUALS: Place the strangest hook visual element cleanly in Beat 1's `story_objects` so it renders at t=0! And EVERY beat must have concrete matching `story_objects` matching what is spoken!\n"
+                    "5. LAND THE FINAL OUTCOME IMAGE CLEANLY: End the spoken script sharply on the final physical twist/result connected to Beat 1 (ZERO 'Comment!' / CTA inside narration — put any debate poll strictly in `pinned_comment`).\n"
                     "Keep character names/outfits consistent, keep `cues` trigger_phrases matching exact words inside updated `narration`, and vary `camera` shots!\n"
                     f"{lang_block}"
                 )
@@ -3024,9 +3108,9 @@ def generate_grounded_script(
         ):
             try:
                 exp_sys = (
-                    "You are a RicksClips Shorts Pacing Editor. Expand this short script into 7 to 8 fast visual beats "
-                    "(28-45s total, 12-16 words per beat, Beat 1 <= 11 words hook, cause-and-effect middle with short bystander dialogue, "
-                    "physical 'YOU SEE...' WHY explanation, sharp closing callback + comment question). Strictly respect any corrections in `fact_check_notes` (NO false claims!). Return exact same JSON schema."
+                    "You are a RicksClips Shorts Pacing Editor. Expand this short script into 8 to 10 fast actable visual beats "
+                    "(40-58s total, ~145-195 words total, Beat 1 <= 14 words hook, cause-and-effect middle with short bystander dialogue, "
+                    "clear visual mechanism reveal, sharp physical payoff ending on the last word with NO 'You see' cliché and NO CTA!). Strictly respect any corrections in `fact_check_notes` (NO false claims!). Return exact same JSON schema."
                 )
                 exp_json, _ = router.complete_json(exp_sys, f"VERIFIED FACTS:\n{context}\n\nEXPAND TO 7-8 BEATS:\n{json.dumps(payload, ensure_ascii=False)}")
                 if isinstance(exp_json, dict) and len(exp_json.get("beats") or []) >= 6:

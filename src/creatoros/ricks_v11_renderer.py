@@ -17,6 +17,7 @@ from creatoros.ricks_v11_architect import (
     build_deterministic_set_js,
     build_v11_film_package,
     classify_v11_place,
+    generate_v11_set_js,
 )
 
 V11_KIT_DIR = Path(__file__).resolve().parents[2] / "ricksclips-v11-kit"
@@ -50,29 +51,61 @@ class RicksV11Renderer:
         job_name: str = "auto_v11",
         wide_overrides: set[str] | None = None,
         set_overrides: dict[str, str] | None = None,
+        reuse_film_plan: bool = False,
     ) -> Path:
         """Build `episodes/<job_name>/` (`film.json`, `voice/words.json`, `sets/*.js`) and syntax-check sets."""
         ep_dir = self.kit_dir / "episodes" / job_name
         (ep_dir / "voice").mkdir(parents=True, exist_ok=True)
         (ep_dir / "sets").mkdir(parents=True, exist_ok=True)
 
-        film_dict, set_modules, words_list = build_v11_film_package(
-            script,
-            aligned_beats,
-            settings=None if set_overrides else self.settings,
-            camera_wide_overrides=wide_overrides,
-        )
-        if set_overrides:
-            for k, v in set_overrides.items():
-                if k in set_modules and v.strip():
-                    set_modules[k] = v
+        film_path = ep_dir / "film.json"
+        words_path = ep_dir / "voice" / "words.json"
+        if reuse_film_plan and film_path.exists() and words_path.exists() and set_overrides:
+            film_dict = json.loads(film_path.read_text(encoding="utf-8"))
+            words_list = json.loads(words_path.read_text(encoding="utf-8"))
+            set_modules = dict(set_overrides)
+        else:
+            film_dict, set_modules, words_list = build_v11_film_package(
+                script,
+                aligned_beats,
+                settings=None if set_overrides else self.settings,
+                camera_wide_overrides=wide_overrides,
+            )
+            if set_overrides:
+                for k, v in set_overrides.items():
+                    if k in set_modules and v.strip():
+                        set_modules[k] = v
 
         node = _node_bin()
         beat_map = {b.beat_id: b for b in script.beats}
+
+        def _check_esm_syntax(code_str: str, base_path: Path) -> subprocess.CompletedProcess[str]:
+            tmp_mjs = base_path.with_suffix(".check.mjs")
+            try:
+                tmp_mjs.write_text(code_str, encoding="utf-8")
+                return subprocess.run([node, "--check", str(tmp_mjs)], capture_output=True, text=True, check=False)
+            finally:
+                tmp_mjs.unlink(missing_ok=True)
+
         for pkey, js_code in set_modules.items():
             js_path = ep_dir / "sets" / f"{pkey}.js"
             js_path.write_text(js_code, encoding="utf-8")
-            chk = subprocess.run([node, "--check", str(js_path)], capture_output=True, text=True, check=False)
+            chk = _check_esm_syntax(js_code, js_path)
+            if chk.returncode != 0 and self.settings:
+                # One LLM syntax repair pass with exact Node error trace before deterministic fallback
+                matching_beats = [beat_map[ab.beat_id] for ab in aligned_beats if ab.beat_id in beat_map]
+                pspec = film_dict["places"].get(pkey, {"kind": "street", "sky_kind": "clear-day"})
+                repaired = generate_v11_set_js(
+                    pkey,
+                    pspec,
+                    script,
+                    matching_beats,
+                    settings=self.settings,
+                    prev_js=js_code,
+                    error_feedback=(chk.stderr or chk.stdout or "JavaScript syntax error")[-800:],
+                )
+                js_path.write_text(repaired, encoding="utf-8")
+                chk = _check_esm_syntax(repaired, js_path)
             if chk.returncode != 0:
                 # Deterministic syntax safety fallback using textured look3d builders
                 matching_beats = [beat_map[ab.beat_id] for ab in aligned_beats if ab.beat_id in beat_map]
@@ -80,8 +113,8 @@ class RicksV11Renderer:
                 fallback_js = build_deterministic_set_js(pkey, pspec, script, matching_beats)
                 js_path.write_text(fallback_js, encoding="utf-8")
 
-        (ep_dir / "voice" / "words.json").write_text(json.dumps(words_list, ensure_ascii=False, indent=1), encoding="utf-8")
-        (ep_dir / "film.json").write_text(json.dumps(film_dict, ensure_ascii=False, indent=1), encoding="utf-8")
+        words_path.write_text(json.dumps(words_list, ensure_ascii=False, indent=1), encoding="utf-8")
+        film_path.write_text(json.dumps(film_dict, ensure_ascii=False, indent=1), encoding="utf-8")
         return ep_dir
 
     def run_plan_gates(self, ep_dir: Path) -> dict[str, Any]:
@@ -145,7 +178,13 @@ class RicksV11Renderer:
         if reuse_sets and (ep_dir / "sets").exists():
             existing_sets = {p.stem: p.read_text(encoding="utf-8") for p in (ep_dir / "sets").glob("*.js")}
 
-        ep_dir = self.prepare_project(script, aligned_beats, job_name=job_name, set_overrides=existing_sets)
+        ep_dir = self.prepare_project(
+            script,
+            aligned_beats,
+            job_name=job_name,
+            set_overrides=existing_sets,
+            reuse_film_plan=bool(existing_sets),
+        )
         gate_info = self.run_plan_gates(ep_dir)
 
         cam_baked = json.loads((ep_dir / "out" / "plan" / "camera_baked.json").read_text(encoding="utf-8"))
