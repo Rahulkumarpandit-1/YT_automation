@@ -104,6 +104,18 @@ export const CAST = [
       ...[[-26, -24, 0], [12, -30, 1], [-10, -36, 2], [20, -16, 0]].map(([dx, dy, c]) => L(`M${x + dx},${y + dy} l7,-3`, 4, ['#2f8fd0', '#f5c518', '#3fae5a'][c])), fist(x, y + 18, 15),
       rect(u - 14, v - 60, 28, 50, '#161a28', 4, 5), L(`M${u - 6},${v - 60} l0,-26`, 5), fist(u, v)]; } },
 
+  // 5b POLICE INSPECTOR — clean uniform officer without mouth-blocking whistle or baked hip donut (full lip-sync + calm k:* facial acting)
+  { name: 'police_inspector', label: 'Police Inspector', form: 'dad', coat: '#2c3f72', face: 'standard',
+    hat: ({ cx, hy }) => [P(`M${cx - 104},${hy - 74} Q${cx - 112},${hy - 112} ${cx - 132},${hy - 142} Q${cx},${hy - 206} ${cx + 132},${hy - 142} Q${cx + 112},${hy - 112} ${cx + 104},${hy - 74} Z`, '#2c3f72', INK, 6), hl(`M${cx - 106},${hy - 148} Q${cx - 60},${hy - 176} ${cx - 10},${hy - 178}`, 7, .3), L(`M${cx - 108},${hy - 128} Q${cx},${hy - 150} ${cx + 108},${hy - 128}`, 3.4, '#1c2a52'),
+      rect(cx - 104, hy - 94, 208, 30, '#161a28', 5, 4), ...[0, 1, 2, 3, 4, 5, 6].map(k => rect(cx - 98 + k * 28, hy - 90 + (k % 2) * 11, 14, 11, '#f3efe6', 0, 0)),
+      P(`M${cx - 100},${hy - 64} Q${cx},${hy - 86} ${cx + 100},${hy - 64} Q${cx + 78},${hy - 36} ${cx},${hy - 40} Q${cx - 78},${hy - 36} ${cx - 100},${hy - 64} Z`, '#161a28', INK, 5), hl(`M${cx - 70},${hy - 62} Q${cx - 30},${hy - 72} ${cx + 10},${hy - 72}`, 5, .5),
+      P(`M${cx},${hy - 176} l26,14 l-4,34 l-22,14 l-22,-14 l-4,-34 Z`, GOLD, INK, 4.5), circ(cx, hy - 146, 9, GOLDL, 2.4)],
+    details: ({ cx, top, bot }) => [P(`M${cx - 20},${top + 6} L${cx - 50},${top + 34} L${cx - 6},${top + 44} Z M${cx + 20},${top + 6} L${cx + 50},${top + 34} L${cx + 6},${top + 44} Z`, '#3d5594', INK, 3.5),
+      P(`M${cx - 10},${top + 40} L${cx + 10},${top + 40} L${cx + 14},${top + 200} L${cx},${top + 222} L${cx - 14},${top + 200} Z`, '#161a28', INK, 3.4),
+      rect(cx + 40, top + 90, 64, 18, '#3d5594', 3.4, 2), P(`M${cx - 74},${top + 72} l9,19 21,3 -15,15 4,21 -19,-10 -19,10 4,-21 -15,-15 21,-3 Z`, GOLD, INK, 3.5),
+      rect(cx - 220, bot - 70, 440, 34, '#161a28', 4.5, 3), rect(cx - 22, bot - 76, 44, 46, GOLD, 4, 6), rect(cx + 70, bot - 86, 46, 52, '#161a28', 4, 6), ...[[cx - 120, bot - 26], [cx - 84, bot - 22]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="16" fill="none" stroke="${INK}" stroke-width="12"/><circle cx="${x}" cy="${y}" r="16" fill="none" stroke="${SILVER}" stroke-width="5"/>`)],
+    props: () => [] },
+
   // 6 CONSTRUCTION — hard hat, hi-vis vest, jackhammer + dust
   { name: 'construction', label: 'Construction Worker', form: 'standard', coat: '#f3812a', face: 'strain',
     hat: ({ cx, hy }) => { const Y = '#f5c518'; return [P(`M${cx - 128},${hy - 46} Q${cx},${hy - 76} ${cx + 128},${hy - 46} Q${cx + 132},${hy - 26} ${cx + 110},${hy - 28} Q${cx},${hy - 48} ${cx - 110},${hy - 28} Q${cx - 132},${hy - 26} ${cx - 128},${hy - 46} Z`, Y, INK, 6),

@@ -24,7 +24,7 @@ _CAST_BY_ROLE: list[tuple[tuple[str, ...], str, float]] = [
     (("scientist", "researcher", "prof", "chemist", "geologist", "physicist"), "scientist", 1.76),
     (("doctor", "surgeon", "medic"), "doctor", 1.78),
     (("nurse",), "nurse", 1.70),
-    (("police", "cop", "inspector", "officer", "havaldar", "daroga"), "police", 1.78),
+    (("police", "cop", "inspector", "officer", "havaldar", "daroga", "sergeant"), "police_inspector", 1.78),
     (("sheriff",), "sheriff", 1.80),
     (("detective", "investigator"), "outlaw", 1.78),
     (("pilot", "aviator", "captain", "baron"), "aviator", 1.78),
@@ -144,33 +144,88 @@ def map_v11_face(mood: str) -> str:
     return _MEME_FACE_MAP.get(m, "k:standard")
 
 
+def choose_v11_story_face(
+    mood: str,
+    *,
+    pose: str = "",
+    focus: str = "",
+    is_partner: bool = False,
+    is_punch: bool = False,
+) -> str:
+    """Choose RicksClips calm rig faces (`k:*`) for readable acting, saving meme bursts for short punch peaks."""
+    m = (mood or "").strip().lower()
+    p = (pose or "").strip().lower()
+    calm_map: dict[str, str] = {
+        "happy": "k:happy",
+        "excited": "k:happy",
+        "celebrate": "k:happy",
+        "laughing": "k:happy",
+        "proud": "k:smirk",
+        "smug": "k:smirk",
+        "smirk": "k:smirk",
+        "confident": "k:smirk",
+        "scheming": "k:smirk",
+        "mysterious": "k:smirk",
+        "swag": "k:smirk",
+        "angry": "k:angry",
+        "furious": "k:angry",
+        "skeptical": "k:angry",
+        "stern": "k:angry",
+        "sad": "k:sad",
+        "worried": "k:sad",
+        "tired": "k:sad",
+        "shock": "k:open",
+        "shocked": "k:open",
+        "stunned": "k:open",
+        "surprised": "k:surprised",
+        "wide_eyed": "k:surprised",
+        "panic": "k:open",
+        "scared": "k:sad",
+        "curious": "k:open",
+        "confused": "k:open",
+        "nervous": "k:open",
+        "awkward": "k:open",
+        "eerie": "k:open",
+        "neutral": "k:standard",
+    }
+    calm = calm_map.get(m, "k:standard")
+    if is_punch and focus not in ("hook_setup", "hook_action") and m in ("shocked", "shock", "wide_eyed"):
+        return "k:surprised"
+    if focus in ("hook_setup", "hook_action") and m in ("shocked", "shock"):
+        return "k:open"
+    return calm
+
+
 def map_v11_pose_and_prop(action: str, narration: str = "", objects: list[str] | None = None) -> tuple[str, str | None, str | None, str]:
     """Map story action + context -> (primary_pose, follow_pose, prop_name, hand)."""
     a = (action or "").strip().lower()
     txt = f"{a} {narration} {' '.join(objects or [])}".lower()
 
+    def _has_w(*kws: str) -> bool:
+        return any(re.search(rf"\b{re.escape(k)}\b", txt) for k in kws)
+
     prop: str | None = None
-    if any(k in txt for k in ("coin", "cash", "money", "rupee", "inr", "dollar", "paise", "paid", "bounty", "note")):
+    if _has_w("coin", "cash", "money", "rupee", "inr", "dollar", "paise", "paid", "bounty"):
         prop = "coin"
-    elif any(k in txt for k in ("letter", "blueprint", "paper", "map", "contract", "bill")):
+    elif _has_w("letter", "blueprint", "paper", "map", "contract", "bill", "claim", "scam", "document"):
         prop = "letter"
-    elif any(k in txt for k in ("book", "diary", "ledger", "khata", "kitab", "journal")):
+    elif _has_w("book", "diary", "ledger", "khata", "kitab", "journal"):
         prop = "khata"
-    elif any(k in txt for k in ("notebook", "pen", "write")):
+    elif _has_w("notebook", "pen", "write"):
         prop = "notebook"
-    elif any(k in txt for k in ("phone", "call", "text", "camera", "record")):
+    elif _has_w("phone", "call", "text", "mobile"):
         prop = "phone"
-    elif any(k in txt for k in ("watch", "clock", "timer", "countdown")):
+    elif _has_w("watch", "clock", "timer", "countdown"):
         prop = "watch"
-    elif any(k in txt for k in ("tea", "chai", "coffee", "cup", "mug")):
+    elif _has_w("tea", "chai", "coffee", "cup", "mug"):
         prop = "tea"
-    elif any(k in txt for k in ("bottle", "oil", "potion", "chemical", "acid", "serum")):
+    elif _has_w("bottle", "oil", "potion", "chemical", "acid", "serum"):
         prop = "bottle"
-    elif any(k in txt for k in ("key", "lock", "unlock")):
+    elif _has_w("key", "lock", "unlock"):
         prop = "key"
-    elif any(k in txt for k in ("sword", "knight", "blade", "duel")):
+    elif _has_w("sword", "knight", "blade", "duel"):
         prop = "sword"
-    elif any(k in txt for k in ("box", "chest", "package", "crate", "briefcase")):
+    elif _has_w("box", "chest", "package", "crate", "briefcase"):
         prop = "box"
 
     hand = "R" if prop else None
@@ -283,50 +338,83 @@ def _plan_beat_choreography(
 
     for idx, ab in enumerate(aligned_beats):
         sb = beat_map.get(ab.beat_id)
-        nar = (sb.narration if sb else (ab.subtitle_text or "")).strip()
+        cap_words = " ".join(str(getattr(w, "word", "") or "") for w in (ab.words or []))
+        sub = f"{getattr(sb, 'caption', '') or ''} {getattr(ab, 'subtitle_text', '') or ''} {cap_words}".strip()
+        nar = (sb.narration if sb else sub).strip()
         objs = " ".join(sb.story_objects or []) if sb else ""
         act_str = str(getattr(sb, "action", "") or "").lower()
         mood_str = str(getattr(sb, "mood", "") or "").lower()
-        txt = f"{nar} {objs} {act_str}".lower()
+        txt = f"{nar} {sub} {objs} {act_str}".lower()
         pkey = beat_place_key[ab.beat_id]
         kind = places.get(pkey, {}).get("set", "").split("_")[0]
 
-        is_chop = any(k in txt for k in ("chop", "axe", "kaat", "katwaya", "fell", "ped kaat"))
-        is_plant = any(k in txt for k in ("sapling", "paudha", "plant", "lagaya", "sprout", "silver plant", "chandi ka"))
-        is_rot = any(k in txt for k in ("rot", "rotten", "hollow", "sad chuka", "sada", "khokhla", "insect", "inside", "andar se", "evidence", "clue", "proof", "blueprint", "footprint"))
-        is_cctv = any(k in txt for k in ("cctv", "camera", "footage", "monitor", "video", "screen", "recording"))
-        is_money = any(k in txt for k in ("paisa", "paise", "rupaye", "hazaar", "paid", "stranger", "ajnabee", "coin", "cash", "money", "bribe"))
+        is_chop = any(k in txt for k in ("chop", "axe", "kaat", "katwaya", "fell", "ped kaat", "पेड़", "कुल्हाड़ी"))
+        is_plant = any(k in txt for k in ("sapling", "paudha", "plant", "lagaya", "sprout", "silver plant", "chandi ka", "पौधा", "चांदी"))
+        is_rot = any(k in txt for k in ("rot", "rotten", "hollow", "sad chuka", "sada", "khokhla", "insect", "inside", "andar se", "rotten_proof", "सड़", "खोखला"))
+        is_inspect_verb = any(k in txt for k in ("zoom", "inspect", "examine", "search", "dekho", "dhyan se", "samne", "ज़ूम", "ध्यान", "देखो", "सामने")) or act_str in ("inspect", "examine", "search")
+        is_cctv = any(k in txt for k in ("cctv", "footage", "monitor", "recording", "screen", "video", "स्क्रीन", "वीडियो", "फुटेज")) and (is_inspect_verb or idx == 0)
+        is_scam_reveal = any(k in txt for k in ("scam", "insurance", "claim", "malik", "owner", "asli chor", "truth", "sach", "fake", "exposed", "स्कैम", "इंसुरेंस", "मालिक", "असली"))
+        is_money = any(k in txt for k in ("paisa", "paise", "rupaye", "hazaar", "paid", "stranger", "ajnabee", "coin", "cash", "money", "bribe", "पैसे", "रुपये"))
+        is_smile_mock = any(k in txt for k in ("muskura", "smug", "smile", "mazaak", "paagal", "pagal", "kharab", "dimag", "laugh", "mock", "मुस्कुरा", "दिमाग"))
         is_storm = any(k in txt for k in ("storm", "toofan", "khatra", "danger", "thunder", "lightning", "bijli", "wind", "hawa"))
-        is_mock = any(k in txt for k in ("mazaak", "paagal", "pagal", "kharab", "dimag", "laugh", "mock", "kyu", "kyun", "bhai"))
         is_dialogue = _is_direct_character_speech(sb, nar)
 
         focus = "character_action"
         shot_mode = "W"
         target_anchor = "center"
-        hero_pos = [0.0, 0.25, 0.0]
-        partner_pos = [0.44, 0.34, 0.0]
+        hero_pos = [-0.46, 0.48, 0.0] if kind == "police" else [0.0, 0.25, 0.0]
+        partner_pos = [0.46, 0.50, 0.0]
         pose0, pose1, prop_kind, hand = map_v11_pose_and_prop(act_str or "present", nar, list(sb.story_objects or []) if sb else [])
 
         if idx == 0:
-            # Frame 0 RULE: open on hero + bystander in wide hook doing the strange setup act
+            # Frame 0 RULE: open on hero + partner in wide hook doing the setup act (never blocking own face!)
             focus = "hook_pay_crowd" if is_money else ("hook_action" if is_chop or is_cctv else "hook_setup")
             shot_mode = "W"
-            hero_pos = [-0.40, 0.28, 0.0]
-            partner_pos = [0.44, 0.34, 0.0]
+            hero_pos = [-0.50, 0.42, 0.0]
+            partner_pos = [0.48, 0.48, 0.0]
             if is_money:
                 pose0, pose1, prop_kind, hand = "hold_out", "hold_up", "coin", "R"
-            elif is_cctv:
-                pose0, pose1, prop_kind, hand = "m:inspect/A+props", "m:react/idea", None, None
-        elif is_rot or is_cctv or (act_str in ("inspect", "examine", "search") and object_inserts_used < 2):
-            focus = "cctv_evidence" if is_cctv else "rotten_proof"
-            target_anchor = "cctv_screen" if is_cctv else "rotten_core"
-            # Keep O framing <= 15% of total video (max 1-2 tight close-up beats of <= 1.3s + medium approach)
+            elif kind == "police" or is_cctv:
+                pose0, pose1, prop_kind, hand = "hold_out", "point_out", "phone", "R"
+        elif is_smile_mock and not is_inspect_verb:
+            focus = "crowd_reaction"
+            shot_mode = "M" if idx % 2 == 1 else "W"
+            hero_pos = [-0.52, 0.42, 0.0]
+            partner_pos = [0.48, 0.48, 0.0]
+            if is_dialogue and mood_str in ("angry", "furious", "skeptical"):
+                pose0, pose1 = _TRAINED_MOVES["angry"]
+            elif "muskura" in txt or mood_str in ("smug", "mysterious"):
+                pose0, pose1 = "point_out", "m:react/idea"
+            else:
+                pose0, pose1 = _TRAINED_MOVES["laugh"] if not is_dialogue else _TRAINED_MOVES["idea"]
+            prop_kind, hand = None, None
+        elif is_cctv and is_inspect_verb and not is_scam_reveal:
+            focus = "cctv_evidence"
+            target_anchor = "cctv_screen"
             shot_mode = "O" if (object_inserts_used < 2 and idx not in (0, total_beats - 1)) else "M"
             if shot_mode == "O":
                 object_inserts_used += 1
-            hero_pos = [-0.45, 0.42, 0.0] if not is_cctv else [-0.42, 0.45, 0.0]
-            pose0, pose1 = _TRAINED_MOVES["clue"] if not is_cctv else _TRAINED_MOVES["inspect"]
+            hero_pos = [-0.66, 0.56, 0.0]
+            pose0, pose1 = "lean_in", "point_out"
             prop_kind, hand = None, None
+        elif is_rot or (act_str in ("inspect", "examine", "search") and object_inserts_used < 2):
+            focus = "rotten_proof"
+            target_anchor = "rotten_core"
+            shot_mode = "O" if (object_inserts_used < 2 and idx not in (0, total_beats - 1)) else "M"
+            if shot_mode == "O":
+                object_inserts_used += 1
+            hero_pos = [-0.45, 0.42, 0.0]
+            pose0, pose1 = _TRAINED_MOVES["clue"]
+            prop_kind, hand = None, None
+        elif is_scam_reveal:
+            focus = "cctv_evidence" if kind == "police" else "payoff_resolve"
+            target_anchor = "cctv_screen" if kind == "police" else "prop_focus"
+            shot_mode = "O" if (kind == "police" and object_inserts_used < 2 and idx not in (0, total_beats - 1)) else ("M" if idx % 2 == 1 else "W")
+            if shot_mode == "O":
+                object_inserts_used += 1
+            hero_pos = [-0.54, 0.50, 0.0]
+            pose0, pose1 = ("hold_out", "m:react/idea") if "claim" in txt or "scam" in txt else _TRAINED_MOVES["idea"]
+            prop_kind, hand = ("letter", "R") if pose0 == "hold_out" else (None, None)
         elif is_chop:
             focus = "chop_oak"
             target_anchor = "hero_stump"
@@ -351,18 +439,11 @@ def _plan_beat_choreography(
             hero_pos = [-0.28, 0.32, 0.0]
             pose0, pose1 = _TRAINED_MOVES["panic"]
             prop_kind, hand = None, None
-        elif is_mock or mood_str in ("shocked", "confused", "laughing", "smug"):
-            focus = "crowd_reaction"
-            shot_mode = "M" if idx % 2 == 1 else "W"
-            hero_pos = [-0.40, 0.26, 0.0]
-            partner_pos = [0.44, 0.34, 0.0]
-            pose0, pose1 = _TRAINED_MOVES["laugh"] if is_mock and not is_dialogue else _TRAINED_MOVES["idea"]
-            prop_kind, hand = None, None
         elif idx == total_beats - 1:
             focus = "payoff_resolve"
             shot_mode = "W"
-            hero_pos = [0.0, 0.28, 0.0]
-            pose0, pose1 = ("m:thumbs/B", "m:cheer/A") if mood_str in ("happy", "excited", "proud") else ("m:react/idea", "m:thumbs/B")
+            hero_pos = [-0.24, 0.42, 0.0] if kind == "police" else [0.0, 0.28, 0.0]
+            pose0, pose1 = ("m:thumbs/B", "m:cheer/A") if mood_str in ("happy", "excited", "proud") else ("m:react/idea", "m:shrug/A")
             prop_kind, hand = None, None
         else:
             # Map remaining beats dynamically from Beat Action -> trained comedy move
@@ -420,6 +501,8 @@ def build_deterministic_set_js(
     rot_t0 = 12.0
     storm_t0 = 18.0
     cctv_t0 = 3.0
+    zoom_t0, zoom_t1 = 7.0, 11.2
+    scam_t0 = 11.5
     for bt in timings:
         btxt = f"{bt.get('narration', '')} {' '.join(bt.get('objects') or [])} {bt.get('focus', '')}".lower()
         s0, s1 = float(bt.get("start_sec", 0.0)), float(bt.get("end_sec", 2.0))
@@ -431,6 +514,10 @@ def build_deterministic_set_js(
             rot_t0 = s0
         elif any(w in btxt for w in ("storm", "toofan", "khatra", "storm_danger")):
             storm_t0 = s0
+        elif any(w in btxt for w in ("zoom", "dhyan se", "samne")):
+            zoom_t0, zoom_t1 = s0, max(s0 + 1.5, s1)
+        elif any(w in btxt for w in ("scam", "insurance", "claim", "malik", "owner", "asli chor")):
+            scam_t0 = min(scam_t0, s0) if scam_t0 != 11.5 else s0
         elif any(w in btxt for w in ("cctv", "footage", "cctv_evidence")):
             cctv_t0 = s0
     bolt_frame = max(30, int(round(storm_t0 * 30.0)) + 12)
@@ -467,53 +554,80 @@ export function build(THREE, scene, film, ctx) {{
     if (o.scale) m.scale.set(...o.scale);
     return add(m, name, role, o);
   }};
+  const canvasPlane = (name, w, h, resW, resH, drawFn, at, o = {{}}) => {{
+    const cv = document.createElement('canvas');
+    cv.width = resW; cv.height = resH;
+    const g = cv.getContext('2d');
+    drawFn(g, resW, resH, 0);
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    const mat = new THREE.MeshBasicMaterial({{ map: tex, side: THREE.DoubleSide, toneMapped: false }});
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+    m.position.copy(B2T(at));
+    if (o.rx) m.rotation.x = o.rx;
+    if (o.ry) m.rotation.y = o.ry;
+    add(m, name, o.role || 'lamp', {{ cast: false }});
+    return {{ mesh: m, canvas: cv, ctx2d: g, tex, w: resW, h: resH }};
+  }};
 
   const iron = pbr.metal('iron');
   const steel = pbr.metal('steel');
   const bronze = pbr.metal('bronze');
   const gold = pbr.metal('gold');
   const wet = pbr.metal('wet');
-  const wood = relief('wood', '#7a5638', {{ scale: 1.5 }});
-  const woodDark = relief('wood', '#4a3525', {{ scale: 1.4, seed: 2 }});
-  const cobble = relief('cobble', '#8c8378', {{ scale: 1.3 }});
-  const stone = relief('stone', '#aba090', {{ scale: 2.0, seed: 3 }});
-  const brick = relief('brick', '#9c5b43', {{ scale: 1.4 }});
-  const grass = relief('grass', '#587442', {{ scale: 2.6 }});
+  const wood = relief('wood', '#a87444', {{ scale: 1.4 }});
+  const woodDark = relief('wood', '#5c3f28', {{ scale: 1.4, seed: 2 }});
+  const cobble = relief('cobble', '#968c80', {{ scale: 1.3 }});
+  const stone = relief('stone', '#c4bbb0', {{ scale: 2.0, seed: 3 }});
+  const brick = relief('brick', '#9c5b43', {{ scale: 1.3 }});
+  const grass = relief('grass', '#5e7e46', {{ scale: 2.6 }});
   const mud = relief('mud', '#755c44', {{ scale: 2.4 }});
-  const plaster = relief('plaster', '#dfd4bc', {{ scale: 2.2 }});
+  const plaster = relief('plaster', '#ebe2cf', {{ scale: 2.4 }});
   const bark = relief('bark', '#5c412d', {{ scale: 1.0 }});
-  const tile = relief('tile', '#8b4533', {{ scale: 1.6 }});
+  const tile = relief('tile', '#c6cdd6', {{ scale: 1.6 }});
 
   const kind = {json.dumps(kind)};
   const indoor = ['room', 'library', 'lab', 'office', 'shop', 'police'].includes(kind);
 
-  // 1. Multi-layered PBR Ground & Depth Borders
+  // 1. Multi-layered PBR Ground & Depth Borders (RicksClips bright painted brick/plaster + clean tile ceiling)
   if (indoor) {{
-    box('floor_planks', 'wood', 14, 14, 0.2, [0, 3.0, -0.2], (kind === 'lab' || kind === 'police') ? stone : wood, {{ cast: false }});
-    box('ceiling_slab', 'plaster', 14, 14, 0.2, [0, 3.0, 4.7], plaster, {{ cast: false }});
-    for (const [fx, fy] of [[-1.6, 2.4], [1.6, 2.4]]) {{
-      const fixt = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.08, 0.35), new THREE.MeshBasicMaterial({{ color: '#fff8e2' }}));
-      fixt.position.copy(B2T([fx, fy, 4.56]));
+    const wallMat = kind === 'library'
+      ? woodDark
+      : (kind === 'police' || kind === 'office')
+        ? relief('brick', '#5c9fa3', {{ scale: 0.85 }})
+        : plaster;
+    const floorMat = (kind === 'lab' || kind === 'police' || kind === 'office')
+      ? relief('tile', '#cfd6de', {{ scale: 1.4 }})
+      : wood;
+    const ceilMat = toon('#f2efe8');
+    box('floor_planks', 'wood', 14, 14, 0.2, [0, 3.0, -0.2], floorMat, {{ cast: false }});
+    box('ceiling_slab', 'stone', 14, 14, 0.2, [0, 3.0, 5.8], ceilMat, {{ cast: false }});
+    for (const [fx, fy] of [[-1.7, 2.2], [1.7, 2.2]]) {{
+      box('light_trim', 'metal', 1.46, 0.36, 0.06, [fx, fy, 5.66], steel, {{ cast: false }});
+      const fixt = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.04, 0.28), new THREE.MeshBasicMaterial({{ color: '#ffffff', toneMapped: false }}));
+      fixt.position.copy(B2T([fx, fy, 5.64]));
       add(fixt, 'ceiling_light', 'lamp', {{ cast: false }});
     }}
-    box('wall_back', 'plaster', 14, 0.35, 4.8, [0, 7.2, 0], kind === 'library' ? woodDark : (kind === 'police' ? relief('plaster', '#ccd4dd', {{ scale: 2.0 }}) : plaster), {{ cast: false }});
-    box('wall_left', 'plaster', 0.35, 14, 4.8, [-5.6, 2.0, 0], kind === 'library' ? woodDark : plaster, {{ cast: false }});
-    box('wall_right', 'plaster', 0.35, 14, 4.8, [5.6, 2.0, 0], kind === 'library' ? woodDark : plaster, {{ cast: false }});
-    box('wainscot_back', 'wood', 13.6, 0.12, 1.05, [0, 6.95, 0], kind === 'police' ? iron : woodDark, {{ cast: false }});
-    box('rug_center', 'cloth', 3.6, 2.8, 0.02, [0, 0.6, 0], toon(kind === 'police' ? '#273a54' : (kind === 'lab' ? '#3a546a' : '#82342c')), {{ cast: false }});
-    box('win_frame', 'wood', 2.2, 0.18, 1.85, [-2.6, 6.98, 1.5], woodDark);
-    const pane = new THREE.Mesh(new THREE.PlaneGeometry(1.85, 1.5), new THREE.MeshBasicMaterial({{ color: '#cce4f6' }}));
-    pane.position.copy(B2T([-2.6, 6.9, 2.4]));
+    box('wall_back', 'brick', 14, 0.35, 6.0, [0, 5.8, 0], wallMat, {{ cast: false }});
+    box('wall_left', 'brick', 0.35, 14, 6.0, [-5.2, 2.0, 0], wallMat, {{ cast: false }});
+    box('wall_right', 'brick', 0.35, 14, 6.0, [5.2, 2.0, 0], wallMat, {{ cast: false }});
+    box('wainscot_back', 'wood', 13.6, 0.14, 0.96, [0, 5.62, 0], kind === 'police' ? woodDark : wood, {{ cast: false }});
+    box('base_trim', 'metal', 13.6, 0.16, 0.10, [0, 5.61, 0.96], steel, {{ cast: false }});
+    // Framed window on back wall (left side, clear of center board) + morning sunlight glow
+    box('win_frame', 'wood', 1.85, 0.18, 1.70, [-2.75, 5.60, 1.38], wood);
+    const pane = new THREE.Mesh(new THREE.PlaneGeometry(1.58, 1.42), new THREE.MeshBasicMaterial({{ color: '#bfe2fa', toneMapped: false }}));
+    pane.position.copy(B2T([-2.75, 5.50, 2.23]));
     add(pane, 'window_glass', 'lamp', {{ cast: false }});
-    box('win_mullion_v', 'wood', 0.08, 0.2, 1.55, [-2.6, 6.9, 1.6], woodDark);
-    box('win_mullion_h', 'wood', 1.9, 0.2, 0.08, [-2.6, 6.9, 2.38], woodDark);
-    // Warm overhead precinct light panel so interior faces and props stay crisp & bright
-    const ceilFill = new THREE.PointLight('#fff6e5', 3.2, 18, 1.2);
-    ceilFill.position.copy(B2T([0.0, 1.2, 3.6]));
+    box('win_mullion_v', 'wood', 0.07, 0.20, 1.46, [-2.75, 5.50, 1.48], woodDark);
+    box('win_mullion_h', 'wood', 1.64, 0.20, 0.07, [-2.75, 5.50, 2.20], woodDark);
+    // Warm overhead + directional window fills so 2D cards & desk hardware stay crisp & natural
+    const ceilFill = new THREE.PointLight('#fff8eb', 3.4, 20, 1.0);
+    ceilFill.position.copy(B2T([-0.3, 0.8, 4.2]));
     scene.add(ceilFill);
-    const deskFill = new THREE.PointLight('#d8f0ff', 1.8, 10, 1.4);
-    deskFill.position.copy(B2T([0.65, 1.8, 2.2]));
-    scene.add(deskFill);
+    const frontFill = new THREE.PointLight('#eaf4ff', 1.9, 14, 1.2);
+    frontFill.position.copy(B2T([0.4, -0.4, 2.4]));
+    scene.add(frontFill);
   }} else if (kind === 'desert') {{
     box('desert_sand', 'ground', 90, 90, 0.2, [0, 22, -0.2], mud, {{ cast: false }});
     box('desert_road', 'stone', 2.4, 24, 0.03, [0, 4, 0], cobble, {{ cast: false }});
@@ -574,41 +688,95 @@ export function build(THREE, scene, film, ctx) {{
       add(bulb, 'lamp_globe', 'lamp', {{ cast: false }});
     }}
   }} else if ({'true' if has_police else 'false'}) {{
-    // Precinct station: sergeant desk + animated CCTV monitor + holding cell bars + evidence board
-    box('police_desk', 'wood', 2.4, 0.9, 0.85, [0.45, 2.6, 0], woodDark);
-    box('desk_top', 'wood', 2.48, 0.98, 0.06, [0.45, 2.6, 0.84], wood);
-    // Animated CCTV monitor console on desk at [0.85, 2.55, 0.9] facing camera (-Y)
-    box('cctv_housing', 'metal', 1.25, 0.30, 0.86, [0.85, 2.58, 0.90], iron);
-    box('cctv_bezel', 'metal', 1.12, 0.06, 0.74, [0.85, 2.41, 0.96], steel);
-    const scr = new THREE.Mesh(new THREE.PlaneGeometry(1.02, 0.66), new THREE.MeshBasicMaterial({{ color: '#14495e', side: THREE.DoubleSide }}));
-    scr.position.copy(B2T([0.85, 2.36, 1.33]));
-    add(scr, 'cctv_screen_bg', 'lamp', {{ cast: false }});
-    // Crisp suspect figure silhouette & loot sack inside CCTV monitor screen
-    const figHead = new THREE.Mesh(new THREE.CircleGeometry(0.11, 16), new THREE.MeshBasicMaterial({{ color: '#dff9ff', side: THREE.DoubleSide }}));
-    figHead.position.copy(B2T([0.78, 2.35, 1.44]));
-    add(figHead, 'cctv_fig_head', 'lamp', {{ cast: false }});
-    const figBody = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.26), new THREE.MeshBasicMaterial({{ color: '#a5f3fc', side: THREE.DoubleSide }}));
-    figBody.position.copy(B2T([0.78, 2.35, 1.22]));
-    add(figBody, 'cctv_fig_body', 'lamp', {{ cast: false }});
-    const lootSack = new THREE.Mesh(new THREE.CircleGeometry(0.10, 14), new THREE.MeshBasicMaterial({{ color: '#fde68a', side: THREE.DoubleSide }}));
-    lootSack.position.copy(B2T([0.96, 2.35, 1.26]));
-    add(lootSack, 'cctv_sack', 'lamp', {{ cast: false }});
-    const scanBand = new THREE.Mesh(new THREE.PlaneGeometry(0.98, 0.09), new THREE.MeshBasicMaterial({{ color: '#67e8f9', transparent: true, opacity: 0.75, side: THREE.DoubleSide }}));
-    scanBand.position.copy(B2T([0.85, 2.34, 1.33]));
-    add(scanBand, 'cctv_scan', 'lamp', {{ cast: false }});
-    const recDot = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), new THREE.MeshBasicMaterial({{ color: '#ff3b3b' }}));
-    recDot.position.copy(B2T([0.46, 2.34, 1.56]));
-    add(recDot, 'cctv_rec', 'lamp', {{ cast: false }});
-    // Cell bars on right wall + case evidence board behind desk
+    // Interactive Police Precinct: foreground-reachable desk [0.42, 1.38] + dynamic CanvasTexture CCTV screen + desk papers + cell bars + clock
+    box('police_desk', 'wood', 2.15, 0.78, 0.78, [0.42, 1.42, 0], woodDark);
+    box('desk_top', 'wood', 2.24, 0.86, 0.06, [0.42, 1.42, 0.78], wood);
+    // Crisp CanvasTexture Case File / Insurance Claim sheet on desk
+    canvasPlane('claim_paper', 0.44, 0.34, 256, 200, (g, W, H) => {{
+      g.fillStyle = '#fbf6e8'; g.fillRect(0, 0, W, H);
+      g.strokeStyle = '#231218'; g.lineWidth = 6; g.strokeRect(4, 4, W - 8, H - 8);
+      g.fillStyle = '#1f2937'; g.font = 'bold 24px sans-serif'; g.fillText('CLAIM #402', 20, 42);
+      g.fillStyle = '#6b7280'; for (let i = 0; i < 3; i++) g.fillRect(20, 68 + i * 26, W - 56, 8);
+      g.strokeStyle = '#dc2626'; g.lineWidth = 5; g.strokeRect(W - 128, H - 62, 108, 42);
+      g.fillStyle = '#dc2626'; g.font = 'bold 20px sans-serif'; g.fillText('SCAM?!', W - 114, H - 34);
+    }}, [-0.24, 1.26, 0.855], {{ rx: -Math.PI / 2 + 0.02 }});
+    // Desk mug + telephone prop
+    cyl('desk_mug', 'metal', 0.055, 0.12, [-0.52, 1.32, 0.84], stone);
+    box('desk_kbd', 'metal', 0.48, 0.18, 0.03, [0.55, 1.18, 0.84], steel);
+    // Monitor stand + beveled housing at [0.55, 1.34, 0.84], glowing screen facing -Y at y=1.18, z=1.22
+    cyl('cctv_stand', 'metal', 0.08, 0.14, [0.55, 1.34, 0.84], iron);
+    box('cctv_housing', 'metal', 1.12, 0.24, 0.74, [0.55, 1.34, 0.94], iron);
+    box('cctv_bezel', 'metal', 1.04, 0.04, 0.66, [0.55, 1.21, 0.98], steel);
+    const drawCctv = (g, W, H, state) => {{
+      const ph = state.phase || 1;
+      const pulse = state.recOn ? 1 : 0;
+      g.fillStyle = ph === 3 ? '#261420' : '#0f3042';
+      g.fillRect(0, 0, W, H);
+      // subtle CRT grid lines
+      g.strokeStyle = 'rgba(103,232,249,0.12)'; g.lineWidth = 1.5;
+      for (let y = 0; y < H; y += 20) {{ g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }}
+      for (let x = 0; x < W; x += 32) {{ g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }}
+      // store shelves & counter inside security feed
+      const zm = ph >= 2 ? 1.55 : 1.0;
+      g.save();
+      g.translate(W * 0.5, H * 0.56);
+      g.scale(zm, zm);
+      g.fillStyle = '#1d4d63'; g.fillRect(-200, -45, 400, 125);
+      // Shop counter
+      g.fillStyle = '#36687f'; g.fillRect(-140, 28, 280, 52);
+      // Culprit figure: in phase 1 masked, in phase 2+ zoomed & revealed as suit shop owner!
+      g.fillStyle = '#231218'; g.beginPath(); g.arc(-10, -34, 34, 0, 7); g.fill();
+      g.fillStyle = '#fef6ee'; g.beginPath(); g.arc(-10, -34, 29, 0, 7); g.fill();
+      if (ph === 1) {{
+        // bandit mask + loot sack
+        g.fillStyle = '#18181b'; g.fillRect(-38, -46, 56, 18);
+        g.fillStyle = '#fde68a'; g.beginPath(); g.arc(46, 14, 24, 0, 7); g.fill();
+        g.fillStyle = '#15803d'; g.font = 'bold 26px sans-serif'; g.fillText('$', 38, 23);
+      }} else {{
+        // Revealed OWNER in tie & suit (zoomed target!)
+        g.fillStyle = '#231218'; g.beginPath(); g.arc(-20, -38, 4.5, 0, 7); g.arc(0, -38, 4.5, 0, 7); g.fill();
+        g.strokeStyle = '#231218'; g.lineWidth = 3.5; g.beginPath(); g.moveTo(-26, -48); g.lineTo(-12, -45); g.moveTo(10, -48); g.lineTo(-4, -45); g.stroke();
+        g.beginPath(); g.arc(-10, -24, 9, 0.1, Math.PI - 0.1); g.stroke();
+        g.fillStyle = '#991b1b'; g.fillRect(-38, -4, 56, 62);
+        g.fillStyle = '#facc15'; g.fillRect(-15, -2, 10, 44);
+      }}
+      g.restore();
+      if (ph >= 2) {{
+        g.strokeStyle = '#ff4d4f'; g.lineWidth = 5; g.strokeRect(W * 0.28, H * 0.18, W * 0.42, H * 0.62);
+        g.fillStyle = '#fef08a'; g.font = 'bold 24px sans-serif';
+        g.fillText(ph === 2 ? 'ZOOM 2.2x : OWNER!' : 'INSURANCE SCAM!', 24, H - 22);
+      }}
+      // top bar HUD
+      g.fillStyle = 'rgba(0,0,0,0.45)'; g.fillRect(0, 0, W, 42);
+      g.fillStyle = '#e0f2fe'; g.font = 'bold 22px monospace'; g.fillText('CAM-03  02:14:09', 52, 29);
+      if (pulse) {{ g.fillStyle = '#ef4444'; g.beginPath(); g.arc(26, 21, 10, 0, 7); g.fill(); }}
+      g.fillStyle = '#38bdf8'; g.fillRect(0, Math.round(H * 0.88), Math.round(W * (ph === 1 ? 0.35 : ph === 2 ? 0.68 : 0.96)), 6);
+    }};
+    const cctvScr = canvasPlane('cctv_screen_panel', 0.96, 0.60, 512, 320, (g, W, H) => drawCctv(g, W, H, {{ phase: 1, recOn: true }}), [0.55, 1.18, 1.31]);
+    dynamicObjs.cctv = {{ ...cctvScr, draw: drawCctv, lastSig: '' }};
+    // Wall clock cleanly positioned top-right clear of window & board
+    const clockView = canvasPlane('wall_clock', 0.62, 0.62, 256, 256, (g, W, H) => {{
+      g.clearRect(0, 0, W, H);
+      g.fillStyle = '#fbf6e8'; g.beginPath(); g.arc(128, 128, 114, 0, 7); g.fill();
+      g.strokeStyle = '#3f2c1e'; g.lineWidth = 14; g.stroke();
+      g.strokeStyle = '#231218'; g.lineWidth = 7; g.beginPath(); g.moveTo(128, 128); g.lineTo(128, 62); g.moveTo(128, 128); g.lineTo(176, 148); g.stroke();
+    }}, [1.65, 5.56, 2.55]);
+    // Cell bars on right wall + crisp WANTED/CASE bulletin board centered cleanly between window and clock
     for (let bi = 0; bi < 6; bi++) {{
-      cyl('cell_bar', 'metal', 0.04, 3.1, [2.4 + bi * 0.38, 5.4, 0], steel);
+      cyl('cell_bar', 'metal', 0.04, 3.2, [2.45 + bi * 0.36, 4.6, 0], steel);
     }}
-    box('cell_rail', 'metal', 2.4, 0.1, 0.1, [3.35, 5.4, 2.95], iron);
-    box('evidence_board', 'wood', 2.4, 0.12, 1.4, [-1.5, 6.85, 1.45], wood);
-    box('board_paper_1', 'plaster', 0.65, 0.04, 0.8, [-1.9, 6.76, 1.65], plaster);
-    box('board_paper_2', 'plaster', 0.55, 0.04, 0.5, [-1.1, 6.76, 1.85], plaster);
-    dynamicObjs.cctvScan = scanBand;
-    dynamicObjs.cctvRec = recDot;
+    box('cell_rail', 'metal', 2.2, 0.1, 0.1, [3.35, 4.6, 3.05], iron);
+    box('evidence_board', 'wood', 1.85, 0.10, 1.18, [-0.15, 5.58, 1.48], wood);
+    canvasPlane('board_wanted', 0.58, 0.76, 256, 320, (g, W, H) => {{
+      g.fillStyle = '#f7edd4'; g.fillRect(0, 0, W, H);
+      g.strokeStyle = '#231218'; g.lineWidth = 6; g.strokeRect(4, 4, W - 8, H - 8);
+      g.fillStyle = '#b91c1c'; g.font = 'bold 34px sans-serif'; g.fillText('CASE LOG', 40, 48);
+      g.strokeStyle = '#231218'; g.lineWidth = 4; g.strokeRect(44, 72, W - 88, 130);
+      g.beginPath(); g.arc(128, 128, 36, 0, 7); g.stroke();
+      g.fillStyle = '#374151'; g.font = 'bold 22px sans-serif'; g.fillText('CCTV PROOF', 54, 255);
+    }}, [-0.45, 5.50, 2.08]);
+    dynamicObjs.cctvScan = null;
+    dynamicObjs.cctvRec = null;
   }} else if (kind === 'library' || kind === 'office' || kind === 'lab') {{
     for (const bx of [-3.4, -0.2, 3.0]) {{
       box('shelf_frame', 'wood', 2.4, 0.55, 3.2, [bx, 6.5, 0], woodDark);
@@ -714,16 +882,17 @@ export function build(THREE, scene, film, ctx) {{
   const CHOP_T0 = {chop_t0:.2f}, CHOP_T1 = {chop_t1:.2f};
   const PLANT_T0 = {plant_t0:.2f}, PLANT_T1 = {plant_t1:.2f};
   const ROT_T0 = {rot_t0:.2f}, STORM_T0 = {storm_t0:.2f};
+  const ZOOM_T0 = {zoom_t0:.2f}, SCAM_T0 = {scam_t0:.2f};
 
   return {{
     anchors: {{
       center: [0, 0.5, 0],
-      hero_prop: {('[0.82, 0.92, 0.58]' if has_cut_tree else ('[0.85, 2.36, 1.33]' if has_police else '[-0.92, 0.72, 0.45]'))},
+      hero_prop: {('[0.82, 0.92, 0.58]' if has_cut_tree else ('[0.55, 1.18, 1.31]' if has_police else '[-0.92, 0.72, 0.45]'))},
       rotten_core: [0.82, 0.92, 0.58],
       sapling: [-0.92, 0.72, 0.48],
-      cctv_screen: [0.85, 2.36, 1.33],
-      prop_focus: {('[0.85, 2.36, 1.33]' if has_police else ('[0.82, 0.92, 0.58]' if has_cut_tree else '[-0.92, 0.72, 0.48]'))},
-      back: [0, 6.0, 0],
+      cctv_screen: [0.55, 1.18, 1.31],
+      prop_focus: {('[0.55, 1.18, 1.31]' if has_police else ('[0.82, 0.92, 0.58]' if has_cut_tree else '[-0.92, 0.72, 0.48]'))},
+      back: [0, 5.5, 0],
     }},
     update: (f, t) => {{
       if (dynamicObjs.upperTree) {{
@@ -745,12 +914,15 @@ export function build(THREE, scene, film, ctx) {{
         dynamicObjs.sapling.scale.setScalar(growFrac);
         dynamicObjs.sapling.rotation.y = t >= PLANT_T0 ? Math.sin(t * 2.2) * 0.12 : 0;
       }}
-      if (dynamicObjs.cctvScan) {{
-        const span = ((t * 0.65) % 1.0) - 0.5;
-        dynamicObjs.cctvScan.position.copy(B2T([0.85, 2.35, 1.33 + span * 0.44]));
-      }}
-      if (dynamicObjs.cctvRec) {{
-        dynamicObjs.cctvRec.visible = (Math.floor(t * 2.5) % 2) === 0;
+      if (dynamicObjs.cctv) {{
+        const ph = t >= SCAM_T0 ? 3 : (t >= ZOOM_T0 ? 2 : 1);
+        const recOn = (Math.floor(t * 2.5) % 2) === 0;
+        const sig = ph + ':' + (recOn ? 1 : 0);
+        if (sig !== dynamicObjs.cctv.lastSig) {{
+          dynamicObjs.cctv.lastSig = sig;
+          dynamicObjs.cctv.draw(dynamicObjs.cctv.ctx2d, dynamicObjs.cctv.w, dynamicObjs.cctv.h, {{ phase: ph, recOn }});
+          dynamicObjs.cctv.tex.needsUpdate = true;
+        }}
       }}
       if (dynamicObjs.lever) {{
         dynamicObjs.lever.rotation.x = Math.sin(t * 1.4) * 0.45;
@@ -840,7 +1012,7 @@ def _words_from_aligned(aligned_beats: list[AlignedBeat]) -> list[dict[str, Any]
                 if tok:
                     words_out.append({"w": tok, "s": round(float(wt.start), 3), "e": round(float(wt.end), 3)})
         else:
-            toks = [t for t in (ab.subtitle_text or "").split() if t.strip()]
+            toks = [t for t in (getattr(ab, "subtitle_text", "") or "").split() if t.strip()]
             if toks:
                 step = max(0.08, ab.duration_sec / len(toks))
                 for ti, tok in enumerate(toks):
@@ -944,9 +1116,10 @@ def build_v11_film_package(
         "hero_stump": [0.82, 0.92, 0.58],
         "rotten_core": [0.82, 0.92, 0.58],
         "sapling": [-0.92, 0.72, 0.48],
-        "cctv_screen": [0.85, 2.36, 1.33],
-        "prop_focus": [0.82, 0.92, 0.58],
+        "cctv_screen": [0.55, 1.18, 1.31],
+        "prop_focus": [0.55, 1.18, 1.31],
     }
+    highlights_list: list[dict[str, Any]] = []
 
     word_cursor = 0
     current_take: dict[str, Any] | None = None
@@ -959,7 +1132,7 @@ def build_v11_film_package(
         is_public = any(k in pkey for k in ("forest", "village", "street", "station", "airfield"))
 
         # Sentence word span mapping
-        w_count = len([w for w in ab.words]) if ab.words else max(1, len((ab.subtitle_text or ab.beat_id).split()))
+        w_count = len([w for w in ab.words]) if ab.words else max(1, len((getattr(ab, "subtitle_text", "") or ab.beat_id).split()))
         w0 = word_cursor
         w1 = max(w0, word_cursor + w_count - 1)
         word_cursor = w1 + 1
@@ -979,7 +1152,7 @@ def build_v11_film_package(
         partner_who = beat_whos[1] if len(beat_whos) > 1 else None
 
         # Character placement (moved dynamically by PICTURE_PLAN + physical walk between positions)
-        lead_pos = list(plan_row["hero_pos"]) if not partner_who else [-0.40, 0.28, 0.0]
+        lead_pos = list(plan_row["hero_pos"])
         partner_pos = list(plan_row["partner_pos"])
 
         nar = plan_row["narration"]
@@ -987,7 +1160,13 @@ def build_v11_film_package(
         pose1 = plan_row["pose1"]
         prop_kind = plan_row["prop"]
         hand = plan_row["hand"]
-        face0 = map_v11_face(sb.mood if sb else "cool")
+        is_punch = bool(idx == len(aligned_beats) - 1 or (sb and sb.mood in ("shocked", "furious", "excited")))
+        face0 = choose_v11_story_face(
+            sb.mood if sb else "neutral",
+            pose=pose0,
+            focus=plan_row["focus"],
+            is_punch=is_punch,
+        )
         is_diag = bool(plan_row["is_direct_speech"])
         spk_idx = min(len(beat_whos) - 1, max(0, int(sb.active_speaker if sb else 0)))
         spk_who = beat_whos[spk_idx]
@@ -1017,22 +1196,23 @@ def build_v11_film_package(
             act_open["hand"] = hand
         if words_list and is_diag and (not partner_who or spk_who == lead_who):
             act_open["say"] = [w0, w1]
-        if idx == len(aligned_beats) - 1 or (sb and sb.mood in ("shocked", "furious", "excited")):
+        if is_punch:
             act_open["punch"] = True
             act_open["punch_s"] = 0.45
         acts.append(act_open)
 
-        # Mid-beat kinetic pose + expression change on the peak action word
+        # Mid-beat kinetic pose + calm expression change on the peak action word
         if ab.duration_sec >= 1.35 and pose1 and pose1 != pose0:
             mid_s = round(ab.start_sec + ab.duration_sec * 0.46, 3)
+            mid_mood = (
+                "curious" if pose1 in ("flinch", "hand_mouth", "m:react/backaway", "m:facepalm/A", "m:react/idea", "point_out")
+                else ("happy" if pose1 in ("cheer", "clap", "hold_up", "m:cheer/A", "m:thumbs/B") else (sb.mood if sb else "neutral"))
+            )
             act_mid: dict[str, Any] = {
                 "who": lead_who,
                 "at": {"s": mid_s},
                 "pose": pose1,
-                "face": (
-                    "jawdrop" if pose1 in ("flinch", "hand_mouth", "m:react/backaway", "m:facepalm/A")
-                    else ("proud" if pose1 in ("cheer", "clap", "hold_up", "m:cheer/A", "m:thumbs/B") else face0)
-                ),
+                "face": choose_v11_story_face(mid_mood, pose=pose1, focus=plan_row["focus"], is_punch=False),
                 "view": "front" if pose1 in ("cheer", "clap", "shrug", "m:cheer/A", "m:shrug/A") else "34",
             }
             if prop_kind and hand and not str(pose1).startswith("m:"):
@@ -1040,10 +1220,16 @@ def build_v11_film_package(
                 act_mid["hand"] = hand
             acts.append(act_mid)
 
-        # Partner reacting / interacting
+        # Partner reacting / interacting with natural calm facial expressions (no constant screaming jawdrop!)
         if partner_who:
-            p_face = "terrified" if face0 in ("rage", "cool", "evil") else "jawdrop"
-            p_pose = "m:react/backaway" if face0 in ("rage", "shocked") else ("m:laugh/C" if plan_row["focus"] == "crowd_reaction" else "m:shrug/A")
+            p_mood = "angry" if (sb and sb.mood in ("smug", "mysterious") and not is_diag) else (
+                (sb.mood if is_diag and spk_who == partner_who and sb else ("surprised" if "angry" in face0 else "curious"))
+            )
+            p_pose = (
+                "m:react/stomp" if (is_diag and spk_who == partner_who and p_mood == "angry")
+                else ("m:react/backaway" if face0 in ("rage", "k:angry") else ("m:shrug/A" if plan_row["focus"] == "crowd_reaction" else "lean_in"))
+            )
+            p_face = choose_v11_story_face(p_mood, pose=p_pose, focus=plan_row["focus"], is_partner=True)
             p_act: dict[str, Any] = {
                 "who": partner_who,
                 "at": 0 if idx == 0 else {"s": round(ab.start_sec, 3)},
@@ -1095,15 +1281,15 @@ def build_v11_film_package(
         else:
             framing = "M" if shot_mode == "M" else "W"
 
-        dist = 2.75 if partner_who else (2.15 if framing == "W" else 1.78)
-        cam_z = 0.92 if framing == "W" else 1.02
+        dist = 2.65 if partner_who else (2.15 if framing == "W" else 1.78)
+        cam_z = 1.24 if framing == "W" else 1.28
         az_x = 0.0 if partner_who else (-1.15 if idx % 2 == 0 else 1.15)
         duo_mid_x = ((lead_pos[0] + partner_pos[0]) * 0.5) if partner_who else s_pos[0]
         aim_x = round(duo_mid_x if partner_who else ((duo_mid_x * 0.72 + targ_xyz[0] * 0.28) if (shot_mode in ("O", "O_mid") or targ_key != "center") else duo_mid_x), 3)
         st_open: dict[str, Any] = {
             "at": 0 if len(current_take["stations"]) == 0 and len(takes) == 1 else {"s": round(ab.start_sec, 3)},
             "pos": [round(duo_mid_x + az_x, 3), round(s_pos[1] - dist, 3), cam_z],
-            "aim": [aim_x, round(s_pos[1] + 0.28, 3), 1.16 if framing == "W" else 1.22],
+            "aim": [aim_x, round(s_pos[1] + 0.30, 3), 1.16 if framing == "W" else 1.22],
             "lens": 24,
             "subject": subj_w,
             "framing": framing,
@@ -1119,26 +1305,45 @@ def build_v11_film_package(
         if ab.duration_sec >= 2.0:
             mid_s = round(ab.start_sec + ab.duration_sec * 0.50, 3)
             if shot_mode in ("O", "O_mid"):
+                close_pos = (
+                    [round(targ_xyz[0], 3), round(targ_xyz[1] - 1.24, 3), round(targ_xyz[2] + 0.01, 3)]
+                    if targ_key == "cctv_screen"
+                    else [round(targ_xyz[0] - 0.18, 3), round(targ_xyz[1] - 1.38, 3), round(targ_xyz[2] + 0.14, 3)]
+                )
                 current_take["stations"].append({
                     "at": {"s": mid_s},
                     "lead": 2,
-                    "pos": [round(targ_xyz[0] - 0.18, 3), round(targ_xyz[1] - 1.38, 3), round(targ_xyz[2] + 0.14, 3)],
+                    "pos": close_pos,
                     "aim": [round(targ_xyz[0], 3), round(targ_xyz[1], 3), round(targ_xyz[2], 3)],
-                    "lens": 28,
+                    "lens": 26 if targ_key == "cctv_screen" else 28,
                     "subject": lead_who,
                     "framing": "O",
                     "shows": [],
                     "hold": 0.72,
                     "travel": 0.42,
                 })
+                hl_target = {
+                    "cctv_screen": "cctv_screen_panel",
+                    "rotten_core": "hero_rotten_cavity",
+                    "sapling": "sapling_stem",
+                }.get(targ_key, "cctv_screen_panel")
+                highlights_list.append({
+                    "at": {"s": mid_s},
+                    "s": 1.1,
+                    "on": hl_target,
+                    "color": ["#ffd23f", "#ffffff"],
+                    "size": 0.55,
+                    "amp": 0.85,
+                    "flare": True,
+                })
             else:
                 framing2 = "M" if framing == "W" else "W"
-                dist2 = 1.78 if framing2 == "M" else 2.20
+                dist2 = 1.82 if framing2 == "M" else 2.25
                 current_take["stations"].append({
                     "at": {"s": mid_s},
                     "lead": 2,
-                    "pos": [round(s_pos[0] - az_x, 3), round(s_pos[1] - dist2, 3), 0.96],
-                    "aim": [round(s_pos[0], 3), round(s_pos[1] + 0.25, 3), 1.20 if framing2 == "M" else 1.16],
+                    "pos": [round(s_pos[0] - az_x, 3), round(s_pos[1] - dist2, 3), 1.26],
+                    "aim": [round(s_pos[0], 3), round(s_pos[1] + 0.28, 3), 1.20 if framing2 == "M" else 1.18],
                     "lens": 24,
                     "subject": lead_who,
                     "framing": framing2,
@@ -1184,7 +1389,20 @@ def build_v11_film_package(
         "size": [1080, 1920],
         "words": "voice/words.json",
         "kit3d": True,
-        "face_shadow": False,
+        "face_shadow": True,
+        "costume_shade": {
+            "amount": 0.42,
+            "start": 0.35,
+            "cool": 0.15,
+            "smooth": 40,
+            "keep_drawn_light": True,
+        },
+        "post": {
+            "dof": 0.42,
+            "bloom": 0.45,
+            "dust": 0.45,
+            "vignette": 0.35,
+        },
         "tween": {
             "frames": 6,
             "ease": "out",
@@ -1206,6 +1424,7 @@ def build_v11_film_package(
         "sentences": sentences,
         "kicks": kicks,
         "fx": fx_list,
+        "highlights": highlights_list,
         "moods": moods_list,
         "sound": sound_list,
     }

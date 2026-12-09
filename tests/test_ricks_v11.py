@@ -17,6 +17,7 @@ from creatoros.models import (
 )
 from creatoros.ricks_v11_architect import (
     build_v11_film_package,
+    choose_v11_story_face,
     classify_v11_place,
     map_v11_face,
     map_v11_pose_and_prop,
@@ -103,11 +104,16 @@ def _sample_v11_script() -> tuple[VideoScript, list[AlignedBeat]]:
 def test_v11_cast_face_pose_and_place_mapping() -> None:
     p1, h1 = resolve_v11_puppet("Nikola Tesla", role="scientist")
     p2, _ = resolve_v11_puppet("King Vikram", role="monarch")
+    p3, _ = resolve_v11_puppet("Inspector Vijay", role="police")
     assert p1 == "cast:tesla" and h1 >= 1.75
     assert p2 == "cast:king"
+    assert p3 == "cast:police_inspector"
 
     assert map_v11_face("shocked") == "jawdrop"
     assert map_v11_face("angry") == "rage"
+    assert choose_v11_story_face("shocked", pose="m:inspect/A+props", focus="cctv_evidence") == "k:open"
+    assert choose_v11_story_face("shocked", focus="payoff_resolve", is_punch=True) == "k:surprised"
+    assert choose_v11_story_face("angry", is_partner=True) == "k:angry"
     pose0, pose1, prop, hand = map_v11_pose_and_prop("chop", "chop the tree with axe", ["oak"])
     assert pose0 == "kneel_hammer" and pose1 == "kneel_hammer_hit" and hand == "R"
     pose_p, _, prop_p, _ = map_v11_pose_and_prop("present", "he paid coins", ["coin"])
@@ -131,7 +137,8 @@ def test_v11_prepare_project_gates_and_pbr_sets(tmp_path: Path) -> None:
     film_dict, set_modules, words_list = build_v11_film_package(script, aligned, settings=None)
 
     assert film_dict["kit3d"] is True
-    assert film_dict["face_shadow"] is False
+    assert film_dict["face_shadow"] is True
+    assert "costume_shade" in film_dict and "post" in film_dict
     assert len(words_list) >= 15
     assert any("actor_0" in a["who"] for a in film_dict["acts"])
     assert any("extra_0" in a["who"] for a in film_dict["acts"])
