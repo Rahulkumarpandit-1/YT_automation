@@ -1,0 +1,137 @@
+[
+  {
+    "beat": 1,
+    "s0": 0.0,
+    "s1": 4.105,
+    "f0": 0,
+    "f1": 123,
+    "text": "Usne kaanch ki boond par bhaari hammer maara, par hammer khud uchhal gaya!",
+    "hi": "उसने कांच की बूंद पर भारी हैमर मारा, पर हैमर खुद उछल गया!"
+  },
+  {
+    "beat": 2,
+    "s0": 4.105,
+    "s1": 7.275,
+    "f0": 123,
+    "f1": 218,
+    "text": "Dekho, ye aam glass nahi, aag se bani ajeeb paheli thi.",
+    "hi": "देखो, ये आम ग्लास नहीं, आग से बनी अजीब पहेली थी।"
+  },
+  {
+    "beat": 3,
+    "s0": 7.275,
+    "s1": 10.41,
+    "f0": 218,
+    "f1": 312,
+    "text": "Sabko laga boond footegi, par ek kharoch tak nahi aayi!",
+    "hi": "सबको लगा बूंद फूटेगी, पर एक खरोंच तक नहीं आई!"
+  },
+  {
+    "beat": 4,
+    "s0": 10.41,
+    "s1": 15.23,
+    "f0": 312,
+    "f1": 457,
+    "text": "Tabhi bada lohar hans pada, Hato, ye kaam mere ghan ka hai!",
+    "hi": "तभी बड़ा लोहार हँस पड़ा, हटो, ये काम मेरे घन का है!"
+  },
+  {
+    "beat": 5,
+    "s0": 15.23,
+    "s1": 19.215,
+    "f0": 457,
+    "f1": 576,
+    "text": "Usne poori taqat se ghan ghumaya aur lohe se chingariyan udi.",
+    "hi": "उसने पूरी ताकत से घन घुमाया और लोहे से चिंगारियां उड़ीं।"
+  },
+  {
+    "beat": 6,
+    "s0": 19.215,
+    "s1": 22.87,
+    "f0": 576,
+    "f1": 686,
+    "text": "Dhool hati to sab sann the, boond ab bhi chamak rahi thi!",
+    "hi": "धूल हटी तो सब सन्न थे, बूंद अब भी चमक रही थी!"
+  },
+  {
+    "beat": 7,
+    "s0": 22.87,
+    "s1": 25.175,
+    "f0": 686,
+    "f1": 755,
+    "text": "Aakhir ye kaanch bana kis bala se hai?",
+    "hi": "आखिर ये कांच बना किस बला से है?"
+  },
+  {
+    "beat": 8,
+    "s0": 25.175,
+    "s1": 28.11,
+    "f0": 755,
+    "f1": 843,
+    "text": "Asli raaz iske andar ki physics mein chhipa hai.",
+    "hi": "असली राज़ इसके अंदर की फिज़िक्स में छिपा है।"
+  },
+  {
+    "beat": 9,
+    "s0": 28.11,
+    "s1": 32.805,
+    "f0": 843,
+    "f1": 984,
+    "text": "Khaulta kaanch thande paani mein girte hi bahar se jamkar faulad ban jata hai.",
+    "hi": "खौलता कांच ठंडे पानी में गिरते ही बाहर से जमकर फौलाद बन जाता है।"
+  },
+  {
+    "beat": 10,
+    "s0": 32.805,
+    "s1": 37.775,
+    "f0": 984,
+    "f1": 1133,
+    "text": "Andar ka garam kaanch baad mein sikudkar ek khinche spring jaisa tanaav banata hai.",
+    "hi": "अंदर का गर्म कांच बाद में सिकुड़कर एक खिंचे स्प्रिंग जैसा तनाव बनाता है।"
+  },
+  {
+    "beat": 11,
+    "s0": 37.775,
+    "s1": 41.26,
+    "f0": 1133,
+    "f1": 1238,
+    "text": "Baahri kavach 15,000 Newton ka waar bhi rok leta hai.",
+    "hi": "बाहरी कवच पंद्रह हज़ार न्यूटन का वार भी रोक लेता है।"
+  },
+  {
+    "beat": 12,
+    "s0": 41.26,
+    "s1": 44.54,
+    "f0": 1238,
+    "f1": 1336,
+    "text": "Par patli poonchh par ye parat baal se bhi patli hoti hai!",
+    "hi": "पर पतली पूंछ पर ये परत बाल से भी पतली होती है!"
+  },
+  {
+    "beat": 13,
+    "s0": 44.54,
+    "s1": 48.445,
+    "f0": 1336,
+    "f1": 1453,
+    "text": "Toh usne chimti uthayi aur poonchh ko bas halka-sa daba diya!",
+    "hi": "तो उसने चिमटी उठाई और पूंछ को बस हल्का-सा दबा दिया!"
+  },
+  {
+    "beat": 14,
+    "s0": 48.445,
+    "s1": 53.155,
+    "f0": 1453,
+    "f1": 1595,
+    "text": "1,700 m/s se daraarein daudi aur boond dhool bankar ud gayi!",
+    "hi": "सत्रह सौ मीटर प्रति सेकंड से दरारें दौड़ीं और बूंद धूल बनकर उड़ गई!"
+  },
+  {
+    "beat": 15,
+    "s0": 53.155,
+    "s1": 57.569,
+    "f0": 1595,
+    "f1": 1727,
+    "text": "Ab bhaari hammer par bas safed dhool thi, aur saamne ek nayi boond.",
+    "hi": "अब भारी हैमर पर बस सफ़ेद धूल थी, और सामने एक नई बूंद।"
+  }
+]

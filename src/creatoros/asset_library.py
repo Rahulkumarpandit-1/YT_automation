@@ -19,7 +19,18 @@ BUILTIN_STORY_OBJECTS = {
     "vault_door", "phone", "laptop",
     "document", "book", "blueprint", "briefcase", "letter", "clipboard", "contract",
     "server", "database", "firewall", "clock", "timer",
+    # Native RicksClips V1.1 sculpt3d/zones3d objects & human/ground nouns (do not synthesize random primitive blobs)
+    "car", "stopped_car", "sedan", "truck", "semi_truck", "bus", "traffic_light",
+    "coffee_mug", "coffee", "tea_glass", "tea_cup", "cup", "mug", "office_door", "door",
+    "street_lamp", "lamp", "building", "buildings", "cottage", "shop", "pavement",
+    "road", "street", "sidewalk", "hand", "hands", "shoes", "shoe", "wristwatch",
+    "watch", "crow", "crows", "bird", "birds", "flock", "frozen_crowd", "crowd",
+    "frozen_pedestrians", "frozen_friend", "hero_figure", "boss_figure", "hero_hand",
+    "airplane", "jet", "plane", "mall_showcase", "escalator", "check_in_counter",
+    "luggage_cart", "hospital_bed", "shopping_cart", "shelf_aisle", "brain_holo",
 }
+
+_SKIP_SYNTH_SUBSTRINGS = ("_figure", "_crowd", "_pedestrian", "_hand", "pedestrian", "pavement", "sidewalk")
 
 _GEO_CATALOG_PATH = Path(__file__).resolve().parents[2] / "assets" / "geo" / "catalog.json"
 ASSETS_MODELS_DIR = Path(__file__).resolve().parents[2] / "assets" / "models"
@@ -480,7 +491,7 @@ def resolve_and_cache_missing_assets(
             continue
         for obj in b.get("story_objects") or []:
             k = _canon_key(str(obj))
-            if not k or k in BUILTIN_STORY_OBJECTS or k in resolved_cache or k in resolved_glb:
+            if not k or k in BUILTIN_STORY_OBJECTS or any(sub in k for sub in _SKIP_SYNTH_SUBSTRINGS) or k in resolved_cache or k in resolved_glb:
                 continue
             glb_path = find_cached_glb(k) or (
                 fetch_free_glb_asset(k, poly_pizza_key=poly_key, sketchfab_token=sf_token)

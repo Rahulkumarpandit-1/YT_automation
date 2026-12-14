@@ -121,25 +121,42 @@ def detect_script_cliches(words_list: list[dict[str, Any]] | None) -> list[str]:
     return issues
 
 
+# Metrics whose reference bands were measured on English narration only. For Hindi/Hinglish they are
+# still reported, but are informational: they neither count toward the score nor produce warnings.
+_ENGLISH_ONLY_METRICS = {"speech_wpm", "max_pause_s"}
+
+
 def evaluate_ricks_style(
     video_path: Path,
     *,
     words_list: list[dict[str, Any]] | None = None,
     settings: Settings | None = None,
     out_json_path: Path | None = None,
+    language: str | None = None,
 ) -> dict[str, Any]:
     """Run Rick's Clips quantitative checks (`Beerwerd/ricks-clips-checker` port) and return report dict."""
     cfg = settings or Settings()
     ffmpeg_bin = cfg.resolve_ffmpeg()
     ffprobe_bin = cfg.resolve_ffprobe()
 
-    if (ffmpeg_bin.exists() and ffmpeg_bin.stat().st_size == 0) or not video_path.exists():
+    if ffmpeg_bin.exists() and ffmpeg_bin.stat().st_size == 0:
+        # Zero-byte ffmpeg stub (test environments only).
         return {
             "score": 90,
             "passed": True,
             "mocked": True,
             "checks": [],
             "warnings": [],
+            "metrics": {},
+        }
+    if not video_path.exists():
+        # A missing video must never look like a pass.
+        return {
+            "score": 0,
+            "passed": False,
+            "mocked": False,
+            "checks": [],
+            "warnings": [f"video file not found: {video_path}"],
             "metrics": {},
         }
 
@@ -217,25 +234,29 @@ def evaluate_ricks_style(
         ]
         metrics["max_pause_s"] = round(max(gaps) if gaps else 0.0, 3)
 
+    non_english = (language or "").strip().lower() in ("hi", "hinglish")
     in_range_cnt = 0
     measured_cnt = 0
     for key, (lo, hi, unit) in RICKS_BENCHMARK_BANDS.items():
         if key not in metrics:
             continue
-        measured_cnt += 1
         val = metrics[key]
         ok = lo <= val <= hi
-        if ok:
-            in_range_cnt += 1
-        else:
-            direction = "low" if val < lo else "high"
-            warnings.append(f"{key}={val}{unit} ({direction}; Rick target {lo}-{hi}{unit})")
+        informational = non_english and key in _ENGLISH_ONLY_METRICS
+        if not informational:
+            measured_cnt += 1
+            if ok:
+                in_range_cnt += 1
+            else:
+                direction = "low" if val < lo else "high"
+                warnings.append(f"{key}={val}{unit} ({direction}; Rick target {lo}-{hi}{unit})")
         checks.append({
             "metric": key,
             "yours": val,
             "target": [lo, hi],
             "unit": unit,
             "in_range": ok,
+            "informational": informational,
         })
 
     if cliche_issues:

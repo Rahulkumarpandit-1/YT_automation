@@ -2,11 +2,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 from typing import Any
 
+logger = logging.getLogger(__name__)
+
 from creatoros.config import Settings
+from creatoros.fallbacks import record_fallback
 from creatoros.llm import LLMRouter
 from creatoros.models import AlignedBeat, StoryboardBeat, VideoScript
 
@@ -31,47 +35,75 @@ _CAST_BY_ROLE: list[tuple[tuple[str, ...], str, float]] = [
     (("detective", "investigator"), "outlaw", 1.78),
     (("pilot", "aviator", "captain", "baron"), "aviator", 1.78),
     (("astronaut", "cosmonaut"), "astronaut", 1.78),
+    (("driver", "trucker", "commuter", "motorist"), "bepari", 1.76),
     (("engineer", "worker", "builder", "miner", "foreman", "contractor"), "construction", 1.78),
     (("mechanic",), "mechanic", 1.78),
     (("blacksmith", "woodcut", "lumber", "chopper"), "blacksmith", 1.82),
     (("farmer", "villager", "peasant", "gardener", "planter"), "farmer", 1.76),
     (("teacher", "librarian", "scholar", "historian", "archivist"), "scholar", 1.76),
     (("judge", "lawyer", "magistrate"), "judge", 1.80),
-    (("boss", "manager", "ceo", "banker", "billionaire", "owner", "merchant"), "business", 1.78),
+    (("boss", "manager", "ceo", "banker", "billionaire", "owner", "merchant"), "form:dad", 1.78),
     (("chef", "cook"), "chef", 1.76),
     (("barista", "waiter", "clerk", "cashier", "shopkeeper", "vendor"), "dokandar", 1.74),
     (("coder", "developer", "programmer", "hacker", "intern"), "programmer", 1.74),
-    (("kid", "child", "boy", "student", "teen"), "scout", 1.32),
+    (("gamer", "gaming", "video game", "console", "controller", "streamer"), "gamer", 1.64),
+    (("scout", "girl scout", "cookie", "campfire"), "scout", 1.32),
+    (("kid", "child", "boy", "student", "teen"), "gamer", 1.58),
     (("old", "elder", "grandpa", "baba", "chacha"), "chacha", 1.70),
-    (("woman", "girl", "lady", "mom", "mother"), "soccermom", 1.70),
+    (("soccer mom", "soccer_mom", "sports mom"), "soccermom", 1.70),
+    (("mom", "mother", "woman", "lady", "shopper"), "form:lady", 1.68),
+    (("girl", "daughter", "influencer"), "cast:influencer", 1.66),
     (("wizard", "mage", "sorcerer"), "wizard", 1.80),
     (("robot", "ai", "android"), "robot", 1.78),
     (("alien",), "alien", 1.72),
     (("ghost", "spirit"), "ghost", 1.74),
     (("burglar", "thief", "robber", "chor"), "burglar", 1.76),
     (("swindler", "conman", "scammer"), "swindler", 1.76),
-    (("bystander", "stranger", "crowd", "friend", "neighbor", "neighbour", "man", "guy"), "bepari", 1.76),
+    (("bystander", "stranger", "crowd", "friend", "neighbor", "neighbour", "man", "guy"), "form:standard", 1.74),
 ]
 
 _BG_CROWD_ROTATION: list[tuple[str, float]] = [
-    ("cast:farmer", 1.75),
-    ("cast:chacha", 1.68),
     ("cast:dokandar", 1.72),
-    ("cast:sheriff", 1.79),
-    ("cast:chef", 1.74),
-    ("cast:mechanic", 1.77),
+    ("form:dad", 1.76),
+    ("cast:chacha", 1.68),
     ("cast:knitgran", 1.66),
     ("cast:fishgramps", 1.70),
+    ("form:standard", 1.74),
+    ("form:lady", 1.68),
+    ("form:elder", 1.70),
 ]
+
+_HISTORICAL_CROWD_ROTATION: list[tuple[str, float]] = [
+    ("cast:blacksmith", 1.80),
+    ("cast:monk", 1.74),
+    ("cast:outlaw", 1.76),
+    ("form:standard", 1.74),
+    ("form:lady", 1.68),
+    ("form:elder", 1.70),
+    ("form:kid", 1.42),
+]
+
+
+def _is_historical_era(blob: str) -> bool:
+    low = (blob or "").lower()
+    if re.search(r"\b(?:1[0-7]\d{2}|18[0-6]\d)\b", low):
+        return True
+    return any(k in low for k in ("medieval", "ancient", "century", "plague", "empire", "kingdom", "victorian", "renaissance"))
+
+
+def _is_diner_story(blob: str) -> bool:
+    low = (blob or "").lower()
+    return any(k in low for k in ("diner", "cafe", "coffee", "restaurant", "latte", "espresso", "waitress", "tea stall", "chai"))
 
 # Verified motion_styles move IDs in ricksclips-v11-kit/templates/motion_styles/library.mjs
 _TRAINED_MOVES: dict[str, tuple[str, str]] = {
     "chop": ("m:hammer/A", "m:hammer/B"),
-    "inspect": ("m:inspect/A+props", "m:inspect/B+props"),
+    "inspect": ("point_out", "m:react/idea"),
     "clue": ("m:inspect/B+props", "m:react/idea"),
     "plant": ("kneel_work", "m:cheer/A"),
     "money": ("hold_out", "m:thumbs/B"),
     "phone": ("m:phone/A+props", "m:phone/B+props"),
+    "film": ("m:phone/A+props", "m:phone/B+props"),
     "write": ("write", "m:react/idea"),
     "panic": ("m:react/backaway", "m:react/hide"),
     "shock": ("m:react/backaway", "m:facepalm/A"),
@@ -83,9 +115,43 @@ _TRAINED_MOVES: dict[str, tuple[str, str]] = {
     "celebrate": ("m:cheer/A", "m:react/dance"),
     "angry": ("m:react/stomp", "m:react/fury"),
     "push": ("m:push/A", "m:thumbs/B"),
-    "wait": ("m:wait/B", "m:shrug/A"),
+    "wait": ("hands_hips", "m:shrug/A"),
     "kneel": ("m:kneel/B", "m:react/idea"),
     "button": ("m:button/A", "m:button/B"),
+    "sit": ("sit_chair", "m:sit/A"),
+    "gaming": ("sit_chair", "cheer"),
+    "game": ("sit_chair", "cheer"),
+    "laptop": ("sit_chair", "m:desk/A"),
+    "code": ("sit_chair", "m:desk/A"),
+    "coding": ("sit_chair", "m:desk/A"),
+    "type": ("sit_chair", "m:write/A"),
+    "desk": ("m:desk/A", "m:desk/B"),
+    "bored": ("m:shrug/A", "hands_hips"),
+    "clock": ("point_up", "hold_watch"),
+    "watch": ("hold_watch", "press_watch"),
+    "market": ("m:counter/A", "m:push/A"),
+    "shop": ("m:counter/A", "m:push/A"),
+    "buy": ("m:counter/A", "hold_out"),
+    "cart": ("m:push/A", "hold_out"),
+    "brain": ("m:react/idea", "point_up"),
+    "control": ("m:react/idea", "point_out"),
+    "focus": ("m:react/idea", "point_up"),
+    "eat": ("m:eat/A", "m:cheer/A"),
+    "drink": ("m:drink/A", "hold_out"),
+    "coffee": ("m:drink/A", "hold_out"),
+    "carry": ("m:carry/A", "hold_out"),
+    "handshake": ("m:handshake/A", "m:wave/A"),
+    "queue": ("m:phone/A+props", "hands_hips"),
+    "drive": ("m:drive/A", "m:turn/A"),
+    "truck": ("m:drive/A", "point_out"),
+    "sleep": ("m:sleep/A", "m:idle/A"),
+    "dig": ("m:dig/A", "kneel_work"),
+    "sweep": ("m:sweep/A", "hands_hips"),
+    "pour": ("m:pour/A", "hold_out"),
+    "bike": ("m:bike/A", "m:cheer/A"),
+    "ladder": ("m:ladder/A", "reach_up"),
+    "sunset": ("m:sunset/A", "point_out"),
+    "explain": ("m:board/A", "point_out"),
 }
 
 _MEME_FACE_MAP: dict[str, str] = {
@@ -129,16 +195,25 @@ def resolve_v11_puppet(name: str, role: str = "", shirt_style: str = "", hat: st
         return bool(re.search(rf"\b{re.escape(kw)}\b", hay))
 
     blob = f"{name} {role} {shirt_style} {hat}".lower()
+    hist = _is_historical_era(f"{blob} {topic}")
     for keys, cast_name, height in _CAST_BY_ROLE:
         if any(_has_kw(blob, k) for k in keys):
+            if cast_name.startswith("form:"):
+                return cast_name, height
+            if hist and cast_name in ("bepari", "khoddeder2", "soccermom", "aviator"):
+                return "form:standard", height
             return f"cast:{cast_name}", height
     if _has_kw(blob, "hero") or _has_kw(blob, "protagonist") or _has_kw(blob, "narrator") or _has_kw(blob, "main"):
-        return "cast:khoddeder2", 1.76
+        return ("form:standard", 1.74) if hist else ("cast:khoddeder2", 1.76)
     tlow = (topic or "").lower()
     for keys, cast_name, height in _CAST_BY_ROLE:
         if any(_has_kw(tlow, k) for k in keys):
+            if cast_name.startswith("form:"):
+                return cast_name, height
+            if hist and cast_name in ("bepari", "khoddeder2", "soccermom", "aviator"):
+                return "form:standard", height
             return f"cast:{cast_name}", height
-    return "cast:bepari", 1.76
+    return "form:standard", 1.74
 
 
 def map_v11_face(mood: str) -> str:
@@ -232,6 +307,8 @@ def map_v11_pose_and_prop(action: str, narration: str = "", objects: list[str] |
 
     hand = "R" if prop else None
 
+    if a in ("pour", "drink", "sip") or _has_w("sip", "drink", "coffee", "tea", "chai", "mug"):
+        return "m:drink/A", "hold_out", prop or "tea", "R"
     if a in ("chop", "cut", "axe", "hack") or any(k in txt for k in ("chop", "axe", "katwaya", "cut down")):
         return "kneel_hammer", "kneel_hammer_hit", None, "R"
     if a in ("dig", "plant", "shovel", "bury") or any(k in txt for k in ("plant", "sapling", "paudha", "dig", "roots", "seed")):
@@ -242,9 +319,23 @@ def map_v11_pose_and_prop(action: str, narration: str = "", objects: list[str] |
         return "bend_down", "finger_up", prop, hand
     if a in ("read", "write"):
         return "write", "hold_up", prop or "notebook", "R"
+    if _has_w("laptop", "code", "coding", "type", "typing", "program", "programmer", "keyboard", "computer", "लैपटॉप"):
+        return "sit_chair", "m:write/A", None, None
+    if _has_w("gaming", "video game", "controller", "console", "gamer", "arcade", "गेम", "वीडियो गेम") or (
+        _has_w("play", "playing", "played", "खेल", "खेला") and _has_w("game", "games", "गेम")
+    ):
+        return "sit_chair", "cheer", None, None
+    if a in ("sit", "wait") or _has_w("sit", "sits", "sat", "seated", "chair", "sofa", "couch", "बैठ", "बैठा", "बैठते", "कुर्सी", "सोफा", "सोफ़ा"):
+        if _has_w("phone", "mobile"):
+            return "sit_chair", "m:wait/C", "phone", "R"
+        return "sit_chair", "m:wait/C" if _has_w("wait", "waiting", "bored", "इंतज़ार", "बोर") else "m:sit/C", None, None
     if a in ("phone", "call", "text"):
         return "hold_watch", "point_out", "phone", "R"
-    if a in ("celebrate", "dance", "cheer", "eureka", "discover", "idea"):
+    if _has_w("watch", "clock", "timer", "countdown", "hour", "hours", "घड़ी"):
+        return "hold_watch", "press_watch", "watch", "R"
+    if a in ("dance", "dancing", "boogie") or _has_w("dance", "dancing", "danced", "naach", "nach") or "नाच" in txt:
+        return "m:react/dance", "m:cheer/A", None, None
+    if a in ("celebrate", "cheer", "eureka", "discover", "idea"):
         return "cheer", "clap", None, None
     if a in ("recoil", "panic", "shock", "jump", "scared"):
         return "flinch", "hand_mouth", None, None
@@ -272,8 +363,10 @@ def classify_v11_place(sb: StoryboardBeat | None, topic: str) -> dict[str, str]:
     pal = (sb.scene_palette if sb else "warm_day").lower()
     weather = str(getattr(sb, "weather", "clear") or "clear").lower() if sb else "clear"
 
-    # Decide time-of-day & storm strictly from THIS beat's weather/palette/narration (not global topic!)
+    # Keep scenes brightly lit in RicksClips daylight unless beat literally specifies storm/sunset/night!
     storm_words = ("storm", "toofan", "thunder", "lightning", "rain", "barish", "dark sky", "aasman kala", "bijli")
+    sunrise_words = ("sunrise", "dawn", "daybreak", "morning sun", "सूर्योदय", "सुबह")
+    sunset_words = ("sunset", "dusk", "evening", "shaam", "twilight", "golden hour", "सूर्यास्त")
     is_storm = weather in ("rain", "storm") or any(w in beat_txt for w in storm_words)
     is_night = pal == "noir_night" or any(w in beat_txt for w in ("night", "raat", "midnight", "3 am", "3:14"))
     if is_storm:
@@ -281,17 +374,75 @@ def classify_v11_place(sb: StoryboardBeat | None, topic: str) -> dict[str, str]:
         sky_kind = "night-storm" if light == "night" else "dusk-storm"
     elif is_night:
         light, sky_kind = "night", "night-storm"
-    elif pal in ("sunset_gold", "tension_red"):
-        light, sky_kind = "golden", "dusk-storm"
+    elif any(w in beat_txt for w in sunrise_words):
+        light, sky_kind = "sunrise", "sunrise"
+    elif any(w in beat_txt for w in sunset_words):
+        light, sky_kind = "golden", "golden-sunset"
     else:
         light, sky_kind = "day", "clear-day"
 
-    # Match rich place archetypes (police/indoor precincts checked BEFORE train 'station'!)
+    # Prioritize explicit scene / object signals BEFORE sb.biome so stale LLM biome tags never force rooms onto streets!
+    biome = (getattr(sb, "biome", "") or "").strip().lower() if sb else ""
+    if any(k in beat_txt for k in ("pulled into the screen", "inside the game", "game world", "video_game_screen", "gold_coin", "shiny_trophy", "explosions", "rewards", "arcade", "गेम की दुनिया")):
+        return {"kind": "game_world", "light": "day", "sky_kind": "sunrise", "biome": "game_world"}
+    if any(k in beat_txt for k in ("shopping mall", "shopping_mall", "mall plaza", "escalator", "department store", "boutique", "food court", "mall ", "मॉल", "शॉपिंग")):
+        return {"kind": "shopping_mall", "light": "interior", "sky_kind": "clear-day", "biome": "shopping_mall"}
+    if any(k in beat_txt for k in ("airport", "terminal", "boarding gate", "runway", "check-in", "check_in", "luggage", "baggage", "departure", "airplane", "airliner", "एयरपोर्ट", "हवाई अड्ड")):
+        return {"kind": "airport_terminal", "light": "interior", "sky_kind": "clear-day", "biome": "airport_terminal"}
+    if any(k in beat_txt for k in ("hospital", "clinic", "emergency room", "medical ward", "icu", "hospital bed", "अस्पताल", "हॉस्पिटल")):
+        return {"kind": "hospital_clinic", "light": "interior", "sky_kind": "clear-day", "biome": "hospital_clinic"}
+    if any(k in beat_txt for k in ("video game", "gaming", "controller", "console", "playstation", "xbox", "gaming_chair", "computer_monitor", "गेमिंग", "गेम ", "वीडियो गेम", "कंट्रोलर")):
+        return {"kind": "gaming_bedroom", "light": "interior", "sky_kind": "clear-day", "biome": "gaming_bedroom"}
+    if any(k in beat_txt for k in ("waiting room", "empty room", "living room", "sofa", "couch", "वेटिंग", "लाइन में वेट", "इंतज़ार")):
+        return {"kind": "living_room", "light": "interior", "sky_kind": "clear-day", "biome": "living_room"}
+    if setting in ("apartment_room", "office_interior") or any(k in beat_txt for k in ("mechanical_wall_clock", "wall clock in my room", "my room", "laptop", "coding", "code ", "programming", "keyboard")):
+        if any(k in f"{beat_txt} {topic}".lower() for k in ("game", "gaming", "clock", "bedroom", "apartment_room")) and not any(
+            k in beat_txt for k in ("laptop", "coding", "programming", "office")
+        ):
+            return {"kind": "gaming_bedroom", "light": "interior", "sky_kind": "clear-day", "biome": "gaming_bedroom"}
+        return {"kind": "office", "light": "interior", "sky_kind": "clear-day", "biome": "office_interior"}
+
+    if biome == "shopping_mall":
+        return {"kind": "shopping_mall", "light": "interior", "sky_kind": "clear-day", "biome": "shopping_mall"}
+    if biome == "airport_terminal":
+        return {"kind": "airport_terminal", "light": "interior", "sky_kind": "clear-day", "biome": "airport_terminal"}
+    if biome == "hospital_clinic":
+        return {"kind": "hospital_clinic", "light": "interior", "sky_kind": "clear-day", "biome": "hospital_clinic"}
+    if biome == "gaming_bedroom":
+        return {"kind": "gaming_bedroom", "light": "interior", "sky_kind": "clear-day", "biome": "gaming_bedroom"}
+    if biome == "living_room":
+        return {"kind": "living_room", "light": "interior", "sky_kind": "clear-day", "biome": "living_room"}
+    if biome == "game_world":
+        return {"kind": "game_world", "light": "day", "sky_kind": "sunrise", "biome": "game_world"}
+    if biome == "diner_interior":
+        return {"kind": "diner", "light": "interior", "sky_kind": "clear-day", "biome": "diner_interior"}
+    if biome == "workshop_garage":
+        return {"kind": "garage", "light": "interior", "sky_kind": "clear-day", "biome": "workshop_garage"}
+    if biome == "highway_road":
+        return {"kind": "highway", "light": light, "sky_kind": sky_kind, "biome": "highway_road"}
+    if biome == "snow_mountain":
+        return {"kind": "snow", "light": light, "sky_kind": sky_kind, "biome": "snow_mountain"}
+    if biome == "police_precinct":
+        return {"kind": "police", "light": "interior", "sky_kind": "clear-day", "biome": "police_precinct"}
+    if biome == "office_interior":
+        return {"kind": "office", "light": "interior", "sky_kind": "clear-day", "biome": "office_interior"}
+    if biome == "market_square":
+        return {"kind": "village", "light": light, "sky_kind": sky_kind, "biome": "market_square"}
+    if biome == "town_street":
+        return {"kind": "street", "light": light, "sky_kind": sky_kind, "biome": "town_street"}
+
+    # Match rich place archetypes (police/diner/highway checked cleanly with word boundaries)
+    has_diner_indoor_clue = any(
+        k in beat_txt
+        for k in ("inside the diner", "diner_interior", "diner booth", "inside a highway diner", "into his table", "broken_table", "coffee_mug", "through the glass window", "diner_window")
+    )
+    if has_diner_indoor_clue or (any(k in beat_txt for k in ("diner", "cafe", "coffee", "counter", "waitress", "sip")) and not any(k in beat_txt for k in ("highway", "road", "tire", "wheel"))):
+        return {"kind": "diner", "light": "interior", "sky_kind": "clear-day", "biome": "diner_interior"}
     if setting in ("earth_crust", "underground", "volcano", "borehole") or any(k in txt for k in ("borehole", "magma", "crust", "drill")):
         return {"kind": "earth_crust", "light": "golden", "sky_kind": "dusk-storm"}
     if setting == "desert_pipeline" or any(k in txt for k in ("desert", "pipeline", "sand", "canyon")):
         return {"kind": "desert", "light": "golden", "sky_kind": "dusk-storm"}
-    if setting in ("forest_woods", "forest", "woods", "garden", "park") or any(k in txt for k in ("tree", "ped", "pedh", "sapling", "paudha", "forest", "woodcut", "lumber")):
+    if setting in ("forest_woods", "forest", "woods", "garden", "park") or re.search(r"\b(?:tree|ped|pedh|sapling|paudha|forest|woodcut|lumber)\b", txt):
         return {"kind": "forest", "light": light, "sky_kind": sky_kind}
     if setting == "airfield_sky" or any(k in txt for k in ("biplane", "triplane", "airfield", "hangar", "runway", "cockpit")):
         return {"kind": "airfield", "light": light, "sky_kind": sky_kind}
@@ -299,20 +450,31 @@ def classify_v11_place(sb: StoryboardBeat | None, topic: str) -> dict[str, str]:
         return {"kind": "ocean", "light": light, "sky_kind": sky_kind}
     if setting == "police_station_office" or any(k in txt for k in ("police", "thief", "arrest", "cctv", "thana", "chor", "jail", "lockup", "precinct", "handcuff")):
         return {"kind": "police", "light": "interior", "sky_kind": "clear-day"}
-    if setting == "snowy_rails" or any(k in txt for k in ("train", "rail", "railway", "snow", "platform", "train station")):
+    if setting == "snowy_rails" or any(k in beat_txt for k in ("train", "rail", "railway", "snow", "train station")):
         return {"kind": "station", "light": light, "sky_kind": sky_kind}
     if setting == "library_hall" or any(k in txt for k in ("library", "librarian", "bookshelf", "archive")):
         return {"kind": "library", "light": "interior", "sky_kind": "clear-day"}
     if setting == "science_lab" or any(k in txt for k in ("lab", "microscope", "test tube", "reactor")):
         return {"kind": "lab", "light": "interior", "sky_kind": "clear-day"}
-    if setting in ("office_desk", "courtroom", "bank_vault"):
+    if setting in ("office_desk", "courtroom", "bank_vault") and not (
+        setting == "office_desk" and any(k in beat_txt for k in ("street", "town", "road", "highway", "outdoor", "sunrise", "sunset", "outside", "park", "village"))
+    ):
         return {"kind": "office", "light": "interior", "sky_kind": "clear-day"}
     if setting in ("apartment_room",):
         return {"kind": "room", "light": "interior", "sky_kind": "clear-day"}
     if setting in ("outback_plains", "village_square") or any(k in txt for k in ("village", "gaon", "bazaar", "market", "plaza")):
         return {"kind": "village", "light": light, "sky_kind": sky_kind}
-    if setting == "grocery_aisle" or any(k in txt for k in ("grocery", "store", "shop", "market", "stall")):
-        return {"kind": "shop", "light": "interior", "sky_kind": "clear-day"}
+    if setting == "grocery_aisle" or any(k in beat_txt for k in ("grocery", "store", "shop", "market", "stall")):
+        return {"kind": "shopping_mall" if "mall" in beat_txt else "shop", "light": "interior", "sky_kind": "clear-day", "biome": "shopping_mall" if "mall" in beat_txt else "market_square"}
+    # Dynamic unseen custom setting/venue support (`museum`, `gym`, `bakery`, `bank`, `cinema`, `stadium`, `beach`, etc.)
+    custom_indoor_venues = ("museum", "gym", "bakery", "bank", "cinema", "theater", "hotel", "restaurant", "salon", "classroom", "school", "temple", "subway", "metro", "elevator", "lobby")
+    for cv in custom_indoor_venues:
+        if cv in beat_txt:
+            return {"kind": cv, "light": "interior", "sky_kind": "clear-day", "biome": cv}
+    clean_slug = re.sub(r"[^a-z0-9_]+", "_", setting).strip("_")[:24]
+    if clean_slug and clean_slug not in ("city_avenue", "default", "scene", "auto", "unknown", "town_street", "outback_plains"):
+        is_custom_in = any(k in beat_txt for k in ("inside", "room", "hall", "interior", "lobby", "floor", "indoor", "building"))
+        return {"kind": clean_slug, "light": "interior" if is_custom_in else light, "sky_kind": "clear-day" if is_custom_in else sky_kind, "biome": clean_slug}
     return {"kind": "street", "light": light, "sky_kind": sky_kind}
 
 
@@ -486,15 +648,245 @@ def build_deterministic_set_js(
     kind = place_spec.get("kind") or (place_key.rsplit("_", 1)[0] if "_" in place_key else "forest")
     sky_kind = place_spec.get("sky_kind", "clear-day")
     blob = " ".join([script.topic] + [b.narration for b in beat_hints] + [" ".join(b.story_objects or []) for b in beat_hints]).lower()
-    has_cut_tree = any(w in blob for w in ("tree", "ped", "pedh", "chop", "axe", "katwaya", "stump"))
-    has_sapling = any(w in blob for w in ("sapling", "paudha", "plant", "silver", "chandi", "jadein", "roots"))
+    has_cut_tree = bool(re.search(r"\b(?:tree|ped|pedh|chop|axe|katwaya|stump)\b", blob))
+    has_sapling = bool(re.search(r"\b(?:sapling|paudha|seedling)\b", blob))
     has_lightning = (
         sky_kind in ("night-storm", "dusk-storm")
-        or any(w in blob for w in ("storm", "toofan", "lightning", "thunder", "bijli", "spark"))
+        or bool(re.search(r"\b(?:storm|toofan|lightning|thunder|bijli|spark)\b", blob))
     )
-    has_lever = any(w in blob for w in ("lever", "switch", "valve", "machine", "meter", "control", "drill"))
-    has_cart = any(w in blob for w in ("cart", "trolley", "wagon", "barrel", "crate"))
-    has_police = kind == "police" or any(w in blob for w in ("police", "thief", "cctv", "arrest", "thana", "chor", "jail", "footage"))
+    has_lever = bool(re.search(r"\b(?:lever|switch|valve|machine|meter|control|drill)\b", blob))
+    has_cart = bool(re.search(r"\b(?:cart|trolley|wagon|barrel|crate)\b", blob))
+    has_police = kind == "police" or bool(re.search(r"\b(?:police|thief|cctv|arrest|thana|chor|jail|footage)\b", blob))
+
+    # Use modular zones3d + sculpt3d tools for general stories / unseen biomes (keep oak-tree/police showcases intact)
+    hint_biome = str(place_spec.get("biome") or next((getattr(b, "biome", "") for b in beat_hints if getattr(b, "biome", "")), "") or "").lower()
+    hint_wfx = str(place_spec.get("weather_fx") or next((getattr(b, "weather_fx", "") for b in beat_hints if getattr(b, "weather_fx", "")), "") or "none").lower()
+    if not hint_biome:
+        if any(w in blob for w in ("snow", "ice", "winter", "mountain", "frost", "arctic", "बर्फ")):
+            hint_biome = "snow_mountain"
+        elif any(w in blob for w in ("shopping mall", "mall", "escalator", "boutique", "department store")):
+            hint_biome = "shopping_mall"
+        elif any(w in blob for w in ("airport", "terminal", "runway", "boarding", "check-in", "airplane", "flight")):
+            hint_biome = "airport_terminal"
+        elif any(w in blob for w in ("hospital", "clinic", "ward", "emergency room")):
+            hint_biome = "hospital_clinic"
+        elif any(w in blob for w in ("garage", "workshop", "weld", "mechanic", "repair")):
+            hint_biome = "workshop_garage"
+        elif any(w in f"{place_key} {blob}".lower() for w in ("bus stop", "bus_stop", "bus-stop")):
+            hint_biome = "bus_stop"
+        elif any(w in blob for w in ("highway", "freeway", "expressway", "truck", "tire", "tyre")):
+            hint_biome = "highway_road"
+        elif any(w in blob for w in ("market", "bazaar", "stall", "grocery")):
+            hint_biome = "market_square"
+        elif any(w in blob for w in ("game world", "pulled into the screen", "explosions", "arcade")):
+            hint_biome = "game_world"
+        elif any(w in blob for w in ("video game", "gaming", "controller", "console")):
+            hint_biome = "gaming_bedroom"
+        elif any(w in blob for w in ("waiting room", "empty room", "sofa", "couch")):
+            hint_biome = "living_room"
+        elif any(w in blob for w in ("laptop", "coding", "code", "programming")):
+            hint_biome = "office_interior"
+        elif any(w in blob for w in ("town", "street", "city", "neighborhood", "painter", "roof")):
+            hint_biome = "town_street"
+    place_blob = " ".join([b.narration for b in beat_hints] + [" ".join(b.story_objects or []) for b in beat_hints]).lower()
+    is_explicit_outdoor = any(
+        k in f"{place_key} {kind}".lower()
+        for k in ("street", "avenue", "road", "highway", "town", "village", "square", "market", "park", "mountain", "snow", "outback", "exterior", "game_world")
+    )
+    beat_indoor_hint = any(
+        str(getattr(b, "setting", "") or "").lower() in ("library_hall", "office_desk", "office_interior", "apartment_room", "workshop_lab", "blacksmith_shop", "courtroom", "vault_bank", "study", "gaming_bedroom", "living_room")
+        or str(getattr(b, "biome", "") or "").lower() in ("scholar_study", "office_interior", "diner_interior", "workshop_garage", "police_precinct", "gaming_bedroom", "living_room")
+        for b in beat_hints
+    )
+    is_indoor_place = (not is_explicit_outdoor) and (
+        hint_biome in ("workshop_garage", "diner_interior", "office_interior", "police_precinct", "scholar_study", "gaming_bedroom", "living_room", "shopping_mall", "airport_terminal", "hospital_clinic")
+        or str(place_spec.get("light") or "").lower() == "interior"
+        or beat_indoor_hint
+        or any(k in place_key.lower() for k in ("office", "garage", "diner", "cafe", "interior", "police", "room", "study", "archive", "library", "hall", "apartment", "gaming", "living", "waiting", "mall", "airport", "terminal", "hospital", "clinic", "museum", "gym", "bakery", "bank", "hotel", "cinema", "school"))
+    )
+    if any(k in place_blob for k in ("pulled into", "inside the game", "explosions", "rewards", "colourful", "colorful")) and hint_biome != "gaming_bedroom":
+        hint_biome = "game_world"
+        is_indoor_place = False
+    elif any(k in place_blob for k in ("video game", "gaming", "controller")) and is_indoor_place:
+        hint_biome = "gaming_bedroom"
+    elif any(k in place_blob for k in ("coffee", "cafe", "diner", "sip", "mug", "cup")) and is_indoor_place:
+        hint_biome = "diner_interior"
+    elif is_indoor_place and any(k in f"{place_blob} {script.topic} {place_key}".lower() for k in ("scholar", "library", "librarian", "book", "archive", "histor", "study", "1518", "medieval", "parchment", "लाइब्रेरी", "किताब")):
+        hint_biome = "scholar_study"
+    elif not hint_biome and not (has_cut_tree or has_sapling or has_police):
+        hint_biome = "diner_interior" if is_indoor_place else "town_street"
+    if hint_biome and not (has_cut_tree or has_sapling or has_police):
+        hist_era = _is_historical_era(f"{place_blob} {script.topic}")
+        want_snow = (not is_indoor_place) and (
+            hint_biome == "snow_mountain"
+            or hint_wfx == "snow"
+            or bool(re.search(r"\b(?:snow|snowy|winter|frost|arctic)\b|बर्फ", place_blob))
+        )
+        want_truck = (not is_indoor_place) and (not hist_era) and bool(re.search(r"\b(?:truck|lorry|van|pickup|semi-truck)\b", place_blob))
+        want_car = (not is_indoor_place) and (not hist_era) and bool(re.search(r"\b(?:stopped_car|car|cars|sedan|taxi|suv|automobile)\b", place_blob))
+        want_weld = (hint_biome == "workshop_garage" or any(w in place_blob for w in ("weld", "torch", "spark", "वेल्ड")))
+        want_coffee = _is_diner_story(place_blob) and any(w in place_blob for w in ("coffee", "mug", "cup", "chai", "tea"))
+        want_tire = (not is_indoor_place) and bool(re.search(r"\b(?:tire|tyre|wheel|tires|tyres|wheels)\b", place_blob))
+        want_fountain = (not is_indoor_place) and ("fountain" in place_blob or "फव्वारा" in place_blob)
+        want_flock = (not is_indoor_place) and bool(re.search(r"\b(?:bird|birds|crow|crows|raven|pigeon|flock)\b|कौव|पक्षी", place_blob))
+        want_two_clocks = bool(re.search(r"\btwo\s+clocks\b|dual\s*clock|दो\s*घड़", place_blob))
+        want_clock = want_two_clocks or ("clock" in place_blob and hint_biome not in ("gaming_bedroom", "living_room"))
+        want_laptop = ("laptop" in place_blob or "coding" in place_blob) and hint_biome != "office_interior"
+        want_brain_holo = any(k in place_blob for k in ("brain", "mind", "dimaag", "neuro"))
+        want_mall_cart = any(k in place_blob for k in ("shopping cart", "trolley", "groceries")) and hint_biome != "shopping_mall"
+        # Collect bespoke custom_props blueprints generated dynamically by asset_library for unknown story nouns
+        custom_parts_payload: list[dict[str, Any]] = []
+        for b_h in beat_hints:
+            for cp in (getattr(b_h, "custom_props", None) or [])[:6]:
+                if hasattr(cp, "model_dump"):
+                    custom_parts_payload.append(cp.model_dump())
+                elif isinstance(cp, dict):
+                    custom_parts_payload.append(dict(cp))
+        custom_parts_payload = custom_parts_payload[:10]
+        clean_key = re.sub(r"^(?:place|scene|room|zone)_+", "", place_key.strip(), flags=re.IGNORECASE)
+        label_raw = re.sub(r"[^A-Z0-9 &]", "", (clean_key if clean_key and clean_key != "station" else script.topic).replace("_", " ").upper())[:18] or "SCENE"
+        if label_raw in ("STREET DAY", "VILLAGE DAY", "TOWN DAY", "PLACE A", "PLACE B", "PLACE STREET", "PLACE EXTERIOR", "SCENE"):
+            label_str = "TOWN HALL"
+        elif label_raw in ("PLACE INTERIOR", "PLACE ROOM", "APARTMENT ROOM"):
+            label_str = "LIVING ROOM"
+        elif hint_biome == "scholar_study" and any(w in label_raw for w in ("OFFICE", "DINER", "PLACE", "TOWN HALL", "MARKET", "VILLAGE")):
+            label_str = "ARCHIVE"
+        else:
+            label_str = label_raw
+        extra_blocks: list[str] = []
+        if want_truck:
+            extra_blocks.append("""  const trk = sculpt.truck({ color: '#2563eb', label: 'TRUCK' });
+  trk.group.name = 'hero_vehicle';
+  trk.group.position.copy(B2T([2.45, 3.35, 0]));
+  scene.add(trk.group);
+  anchors.hero_vehicle = [2.45, 3.35, 0];
+  anchors.truck = [2.45, 3.35, 0];""")
+        elif want_car:
+            extra_blocks.append("""  const sed = sculpt.sedan({ color: '#dc2626' });
+  sed.group.name = 'hero_vehicle';
+  sed.group.position.copy(B2T([2.35, 3.25, 0]));
+  scene.add(sed.group);
+  anchors.hero_vehicle = [2.35, 3.25, 0];""")
+        if want_weld:
+            extra_blocks.append("""  const torch = sculpt.weldingTorch({ bodyColor: '#ef4444' });
+  torch.group.name = 'welding_torch';
+  torch.group.position.copy(B2T([-0.6, 1.35, 0.85]));
+  scene.add(torch.group);
+  anchors.welding_torch = [-0.6, 1.35, 0.85];""")
+        if want_coffee:
+            extra_blocks.append("""  if (!anchors.coffee_mug) {
+    const mug = sculpt.coffeeMug({ color: '#f8fafc' });
+    mug.group.name = 'coffee_mug';
+    mug.group.position.copy(B2T([-0.35, 2.95, 0.92]));
+    scene.add(mug.group);
+    anchors.coffee_mug = [-0.35, 2.95, 0.92];
+  }""")
+        if want_tire:
+            extra_blocks.append("""  const tireObj = sculpt.tire({ radius: 0.42 });
+  tireObj.group.name = 'truck_tire';
+  tireObj.group.position.copy(B2T([-1.6, 2.35, 0.0]));
+  scene.add(tireObj.group);
+  anchors.truck_tire = [-1.6, 2.35, 0.0];
+  anchors.loose_tire = [-1.6, 2.35, 0.0];""")
+        if want_fountain:
+            extra_blocks.append("""  if (typeof sculpt.fountain === 'function') {
+    const ftn = sculpt.fountain({ radius: 1.35 });
+    ftn.group.name = 'fountain';
+    ftn.group.position.copy(B2T([0.0, 3.85, 0.0]));
+    scene.add(ftn.group);
+    anchors.fountain = [0.0, 3.85, 0.0];
+  }""")
+        if want_flock:
+            extra_blocks.append("""  if (typeof sculpt.flock === 'function') {
+    const flockObj = sculpt.flock({ count: 5, color: '#111827', radius: 3.1, height: 3.8 });
+    scene.add(flockObj.group);
+    customAnimated.push(flockObj);
+  }""")
+        if want_two_clocks:
+            extra_blocks.append("""  if (typeof sculpt.wallClock === 'function') {
+    const cFast = sculpt.wallClock({ radius: 0.44, hour: 4.0, label: 'FUN: 3 HRS' });
+    cFast.group.position.copy(B2T([-0.68, 2.35, 1.82]));
+    cFast.group.name = 'clock_fast';
+    const cSlow = sculpt.wallClock({ radius: 0.44, hour: 4.0, label: 'WAIT: 30s' });
+    cSlow.group.position.copy(B2T([0.68, 2.35, 1.82]));
+    cSlow.group.name = 'clock_slow';
+    scene.add(cFast.group, cSlow.group);
+    anchors.clock_fast = [-0.68, 2.35, 1.82];
+    anchors.clock_slow = [0.68, 2.35, 1.82];
+    customAnimated.push({ update: (f, t) => { cFast.spinFast(t, 3.2); cSlow.setClockHours(4.0 + t * 0.008); } });
+  }""")
+        elif want_clock:
+            extra_blocks.append("""  if (typeof sculpt.wallClock === 'function') {
+    const cHero = sculpt.wallClock({ radius: 0.44, hour: 4.0, label: '4:00 PM' });
+    cHero.group.position.copy(B2T([0.0, 2.55, 1.95]));
+    cHero.group.name = 'wall_clock';
+    scene.add(cHero.group);
+    anchors.wall_clock = [0.0, 2.55, 1.95];
+    customAnimated.push({ update: (f, t) => { cHero.spinFast(t, 0.35); } });
+  }""")
+        if want_laptop:
+            extra_blocks.append("""    if (!anchors.chair_seat && typeof sculpt.desk === 'function' && typeof sculpt.laptop === 'function' && typeof sculpt.chair === 'function') {
+    const lpDesk = sculpt.desk({ width: 1.7, depth: 0.8, height: 0.78, color: '#9c6b3e' });
+    lpDesk.group.position.copy(B2T([0.95, 1.62, 0.0]));
+    lpDesk.group.rotation.y = -0.32;
+    const lp = sculpt.laptop({ title: 'WORKSPACE', mode: 'code' });
+    lp.group.position.copy(B2T([0.88, 1.52, 0.78]));
+    lp.group.rotation.y = -0.32;
+    const ch = sculpt.chair({ seatColor: '#2563eb' });
+    ch.group.position.copy(B2T([0.08, 0.92, 0.0]));
+    ch.group.rotation.y = 0.25;
+    scene.add(lpDesk.group, lp.group, ch.group);
+    anchors.desk_center = [0.95, 1.62, 0.80];
+    anchors.laptop = [0.88, 1.52, 0.86];
+    anchors.chair_seat = [0.08, 0.92, 0.46];
+  }""")
+        if want_brain_holo:
+            extra_blocks.append("""  if (typeof sculpt.brainHolo === 'function') {
+    const br = sculpt.brainHolo({ scale: 1.0 });
+    br.group.name = 'brain_holo';
+    br.group.position.copy(B2T([1.45, 2.05, 0.0]));
+    scene.add(br.group);
+    anchors.brain = [1.45, 2.05, 0.5];
+    customAnimated.push(br);
+  }""")
+        if want_mall_cart:
+            extra_blocks.append("""  if (typeof sculpt.shoppingCart === 'function') {
+    const scart = sculpt.shoppingCart({ filled: true });
+    scart.group.name = 'shopping_cart';
+    scart.group.position.copy(B2T([1.55, 1.85, 0.0]));
+    scene.add(scart.group);
+    anchors.shopping_cart = [1.55, 1.85, 0.5];
+  }""")
+        env_spec_js = json.dumps({"indoor": is_indoor_place, "biome": hint_biome}, ensure_ascii=False)
+        if custom_parts_payload:
+            extra_blocks.append(f"""  const customParts = {json.dumps(custom_parts_payload, ensure_ascii=False)};
+  if (customParts.length && typeof sculpt.fromParts === 'function') {{
+    const dynObj = sculpt.fromParts(customParts, {{ name: 'story_custom_prop', scale: 0.9 }});
+    dynObj.group.position.copy(B2T([1.85, 2.55, 0.0]));
+    scene.add(dynObj.group);
+    anchors.story_custom_prop = [1.85, 2.55, 0.0];
+    customAnimated.push(dynObj);
+  }}""")
+        extra_js = "\n".join(extra_blocks)
+        return f"""// Modular Zones3D + Sculpt3D set ({place_key} / biome={hint_biome})
+export function build(THREE, scene, film, ctx) {{
+  const {{ B2T, toon, sculpt, zones }} = ctx;
+  const zoneRes = zones.build({{ zone: {json.dumps(hint_biome)}, weather: {json.dumps('snow' if want_snow else hint_wfx)}, label: {json.dumps(label_str)}, envSpec: {env_spec_js} }});
+  const anchors = {{ ...(zoneRes.anchors || {{}}) }};
+  const customAnimated = [];
+{extra_js}
+  return {{
+    anchors,
+    update: (f, t) => {{
+      if (zoneRes && zoneRes.update) zoneRes.update(f, t);
+      for (const co of customAnimated) {{
+        if (typeof co.animate === 'function') co.animate(t);
+        if (typeof co.update === 'function') co.update(f, t);
+      }}
+    }},
+  }};
+}}
+"""
 
     # Derive exact story-synced transition windows from beat_timings
     timings = beat_timings or []
@@ -978,8 +1370,23 @@ _VALID_MOVE_IDS: set[str] = {
     "cheer/A", "cheer/B", "sneak/A", "sneak/B", "sneak/C",
     "wave/A", "wave/B", "thumbs/A", "thumbs/B", "shrug/A", "shrug/B", "shrug/C",
     "facepalm/A", "facepalm/B", "phew/A", "phew/B", "whisper/A", "whisper/B",
+    "ears/A", "ears/B", "ears/C", "smoke/A", "smoke/B", "smoke/C",
+    "board/A", "board/B", "board/C", "lie/A", "lie/B", "lie/C",
+    "bin/A", "bin/B", "bin/C", "freefall/A", "freefall/B", "freefall/C",
+    "thrown/A", "thrown/B", "thrown/C", "dragged/A", "dragged/B", "dragged/C",
+    "crawl/A", "crawl/B", "crawl/C", "fall/A", "fall/B", "fall/C",
+    "bike/A", "bike/B", "bike/C", "ladder/A", "ladder/B", "ladder/C",
     "laugh/A", "laugh/B", "laugh/C", "peek/A", "peek/B", "peek/C",
-    "drive/A", "drive/B", "drive/C",
+    "drive/A", "drive/B", "drive/C", "wheel/A", "wheel/B", "wheel/C",
+    "horse/A", "horse/B", "horse/C", "fish/A", "fish/B", "fish/C",
+    "lantern/A", "lantern/B", "lantern/C", "pour/A", "pour/B", "pour/C",
+    "revolver/A", "revolver/B", "revolver/C", "sword/A", "sword/B", "sword/C",
+    "spear/A", "spear/B", "spear/C", "rope/A", "rope/B", "rope/C",
+    "jail/A", "jail/B", "jail/C", "window/A", "window/B", "window/C",
+    "handshake/A", "handshake/B", "handshake/C", "counter/A", "counter/B", "counter/C",
+    "queue/A", "queue/B", "queue/C", "sunset/A", "sunset/B", "sunset/C",
+    "sleep/A", "sleep/B", "sleep/C", "carry/A", "carry/B", "carry/C",
+    "dig/A", "dig/B", "dig/C", "sweep/A", "sweep/B", "sweep/C",
     "pieces/hit", "pieces/hit+props", "pieces/tap", "pieces/tap+props",
     "pieces/stroke", "pieces/stroke+props", "pieces/gotit", "pieces/gotit+props",
     "pieces/toldyou", "pieces/toldyou+props", "pieces/hop", "pieces/laugh",
@@ -1021,9 +1428,46 @@ def _sanitize_v11_face(raw_face: str | None, *, is_punch: bool = False) -> str:
 
 def _sanitize_v11_puppet(raw_puppet: str | None, name: str = "", topic: str = "") -> str:
     rp = (raw_puppet or "").strip()
+    ctx_low = f"{name} {topic}".lower()
+    is_young_or_gamer = any(w in ctx_low for w in ("boy", "kid", "child", "teen", "gamer", "gaming", "video game", "student")) and not any(
+        w in ctx_low for w in ("old", "elder", "grandpa", "baba", "grandfather")
+    )
     if rp.startswith("form:") and rp[5:] in {"standard", "dad", "lady", "kid", "elder"}:
+        if rp == "form:elder" and is_young_or_gamer:
+            return "cast:gamer" if any(w in ctx_low for w in ("gamer", "gaming", "video game", "laptop", "pc")) else "form:kid"
         return rp
     short = rp[5:] if rp.startswith("cast:") else rp
+    if _is_historical_era(ctx_low):
+        # Prevent modern/out-of-region props (ninja, "$999.99 BILL", "MOM" visor, headset bepari, modern cafe barista) in pre-1870 historical scenes
+        modern_or_comedy = {"soccermom", "khoddeder2", "bepari", "aviator", "barista", "programmer", "influencer", "punk", "disco", "business", "scientist"}
+        if short in modern_or_comedy or (short == "doctor" and "plague" in ctx_low):
+            return "cast:plague" if "plague" in ctx_low else ("cast:monk" if "man" in ctx_low else "form:elder")
+    if short == "scholar" and not any(w in ctx_low for w in ("korea", "joseon", "asian", "china")):
+        if is_young_or_gamer:
+            return "cast:gamer" if any(w in ctx_low for w in ("gamer", "gaming", "video game", "laptop")) else "form:kid"
+        return "form:dad" if any(w in ctx_low for w in ("boss", "ceo", "manager", "office")) else (
+            "form:elder" if any(w in ctx_low for w in ("old", "elder", "grandpa", "ancient")) else "form:standard"
+        )
+    if short == "captain" and not any(w in ctx_low for w in ("pirate", "ship", "sea", "ocean", "sail", "treasure", "navy", "army", "soldier", "emi", "emu")):
+        return "form:dad"
+    if short == "sheriff" and not any(w in ctx_low for w in ("west", "cowboy", "sheriff", "ranch", "saloon", "texas")):
+        return "cast:police_inspector" if any(w in ctx_low for w in ("guard", "security", "police", "cop", "inspector", "watchman")) else "form:standard"
+    if short == "knight" and not (_is_historical_era(ctx_low) or any(w in ctx_low for w in ("knight", "armor", "armour", "castle", "sword", "king", "queen"))):
+        return "form:standard"
+    if short == "ninja" and not any(w in ctx_low for w in ("ninja", "shinobi", "japan", "katana", "stealth", "samurai")):
+        return "cast:outlaw" if _is_historical_era(ctx_low) else "form:standard"
+    if short == "soccermom" and not any(w in ctx_low for w in ("soccer", "football", "sports mom")):
+        return "cast:knitgran" if "old" in ctx_low else "form:lady"
+    if short == "khoddeder2" and not any(w in ctx_low for w in ("bill", "shop", "market", "bazaar", "receipt", "store")):
+        return "form:standard"
+    if short == "farmer" and not any(w in ctx_low for w in ("farm", "crop", "wheat", "emu", "fence", "village")):
+        return "form:standard"
+    if short == "bepari" and not any(w in ctx_low for w in ("driver", "trucker", "commuter", "motorist", "headset", "office", "call")):
+        return "form:standard"
+    if short == "mechanic" and any(w in ctx_low for w in ("driver", "trucker", "commuter", "motorist")) and not any(
+        w in ctx_low for w in ("mechanic", "weld", "repair", "garage")
+    ):
+        return "cast:bepari"
     if short in _VALID_CAST_NAMES and short != "police":
         return f"cast:{short}"
     if short == "police":
@@ -1060,6 +1504,7 @@ def generate_v11_set_js(
     """Author a story-tailored PBR `sets/<place>.js` module via LLM following `CB_RULES` & `look3d.mjs`."""
     has_key = bool(settings and (settings.gemini_api_key or settings.groq_api_key or settings.openrouter_api_key))
     if not has_key:
+        record_fallback("set_js", f"no_llm_key (place={place_key})", detail="No Gemini/Groq/OpenRouter key; using deterministic set.")
         return build_deterministic_set_js(place_key, place_spec, script, beat_hints, beat_timings=beat_timings)
 
     timings_by_id = {t["beat_id"]: t for t in (beat_timings or [])}
@@ -1071,22 +1516,61 @@ def generate_v11_set_js(
     bp_props = (blueprint_place or {}).get("props") or []
     bp_events = (blueprint_place or {}).get("animated_events") or []
     bp_brief = str((blueprint_place or {}).get("set_brief") or "").strip()
+    repair_blk = f"\nFIX THIS PREVIOUS JS SYNTAX/RUNTIME ERROR OR CRITIQUE:\n{error_feedback}\n" if error_feedback else ""
+    light_mode = str(place_spec.get("light") or (blueprint_place or {}).get("light") or "day")
+    sky_kind = str(place_spec.get("sky_kind") or (blueprint_place or {}).get("sky_kind") or "clear-day")
+    biome_hint = str((blueprint_place or {}).get("biome") or place_spec.get("biome") or "town_street")
+    weather_hint = str((blueprint_place or {}).get("weather_fx") or place_spec.get("weather_fx") or "none")
+    indoor_flag = light_mode == "interior" or any(
+        w in f"{place_key} {biome_hint}".lower()
+        for w in (
+            "room", "office", "police", "desk", "interior", "notebook", "shop", "lab", "court",
+            "diner", "cafe", "kitchen", "house", "garage", "workshop", "cabin", "clinic", "store", "hall",
+            "mall", "airport", "terminal", "hospital", "museum", "gym", "bakery", "bank", "hotel", "cinema", "school",
+        )
+    )
+    _out_only = ("asphalt", "highway", "median", "storefront", "axle", "truck", "sedan", "street", "road", "fence", "market_stall")
+    _in_only = ("booth", "office_desk", "dining", "counter")
+    filtered_bp_props = []
+    for p in bp_props:
+        if not isinstance(p, dict) or not p.get("name"):
+            continue
+        pnm_l = str(p.get("name")).lower()
+        if indoor_flag and any(tok in pnm_l for tok in _out_only):
+            continue
+        if (not indoor_flag) and any(tok in pnm_l for tok in _in_only):
+            continue
+        filtered_bp_props.append(p)
     props_contract = "\n".join(
         f"  - anchors.{p.get('name')}: pos={p.get('pos')} | desc={p.get('desc')}"
         + (f" | canvas_text={json.dumps(p.get('canvas_text'))}" if p.get("canvas_text") else "")
-        for p in bp_props if isinstance(p, dict) and p.get("name")
+        for p in filtered_bp_props
     )
     events_contract = "\n".join(
         f"  - t={ev.get('t0')}..{ev.get('t1')}s: target={ev.get('target')} | behavior={ev.get('behavior')} | {ev.get('detail', '')}"
         for ev in bp_events if isinstance(ev, dict)
     )
-    repair_blk = f"\nFIX THIS PREVIOUS JS SYNTAX/RUNTIME ERROR OR CRITIQUE:\n{error_feedback}\n" if error_feedback else ""
-    light_mode = str(place_spec.get("light") or (blueprint_place or {}).get("light") or "day")
-    sky_kind = str(place_spec.get("sky_kind") or (blueprint_place or {}).get("sky_kind") or "clear-day")
-    indoor_flag = light_mode == "interior" or any(w in place_key for w in ("room", "office", "police", "desk", "interior", "notebook", "shop", "lab", "court"))
+    indoor_rule = (
+        "\n   - **STRICT INDOOR ROOM SEPARATION (indoor=true):** Keep this scene 100% INSIDE an enclosed room via `ctx.zones.build({ zone: '"
+        + biome_hint
+        + "' })`. **FORBIDDEN indoors:** NEVER place `sculpt.truck`, `sculpt.sedan`, exterior asphalt highway stripes/roads, `sculpt.streetShop` building facades, or outdoor trees inside an indoor room! Vehicles belong ONLY in outdoor highway/street places; indoor sets contain only booths/counters/tables/coffee mugs/monitors/windows looking out."
+        if indoor_flag
+        else ""
+    )
+    story_prop_ctx = f"{script.topic} {beat_summary} {props_contract} {events_contract}".lower()
+    show_vehicle_prompts = (not indoor_flag) and any(
+        w in story_prop_ctx for w in ("truck", "lorry", "car", "sedan", "tire", "tyre", "wheel", "highway", "traffic", "weld", "mechanic", "garage", "गाड़ी", "ट्रक", "कार", "टायर", "पहिया")
+    )
+    vehicle_prompt_lines = (
+        "\n     - **Military / Cargo Truck:** `const trk = sculpt.truck({ color: '#4d5d2b', label: 'ARMY' }); trk.group.position.copy(B2T([x, y, 0])); scene.add(trk.group);` -> cab + windshield + wood bed + headlights + 6 MakeWheels flush on `y=0`!"
+        "\n     - **Car / Sedan:** `const car = sculpt.sedan({ color: '#3b78b8' }); car.group.position.copy(B2T([2.15, 2.05, 0])); scene.add(car.group);` -> sculpted ExtrudeGeometry body, 5-spoke wheels, red valve stem, `car.setChalkProgress(0..1)` & `car.quiverAt(f, hitFrame)`!"
+        "\n     - **Vehicle Tools:** `sculpt.weldingTorch({ bodyColor: '#2563eb' })`, `sculpt.wrenchTool()`, `sculpt.tire({ radius: 0.42 })`."
+        if show_vehicle_prompts
+        else "\n     - **STRICT PROP DISCIPLINE:** ONLY build objects requested by `EXACT WORLD PROPS` or the spoken beats above! NEVER invent random `sculpt.tire`, `sculpt.truck`, `sculpt.sedan`, or `sculpt.weldingTorch` if the story is not about vehicles or mechanics."
+    )
 
     prompt = f"""You are the Lead 3D Set Builder for RicksClips V1.1 Three.js engine (`templates/threejs_film/look3d.mjs`).
-Write ONE complete, rich, bug-free ES module `export function build(THREE, scene, film, ctx)` for place "{place_key}" (light="{light_mode}", sky_kind="{sky_kind}", indoor={str(indoor_flag).lower()}).
+Write ONE complete, rich, bug-free ES module `export function build(THREE, scene, film, ctx)` for place "{place_key}" (biome="{biome_hint}", weather="{weather_hint}", light="{light_mode}", sky_kind="{sky_kind}", indoor={str(indoor_flag).lower()}).
 
 STORY PREMISE: {script.topic}
 SET ART DIRECTION: {bp_brief or place_spec.get('kind', 'scene')}
@@ -1107,20 +1591,34 @@ MANDATORY TECHNICAL & QUALITY RULES (FOLLOW 100%):
    - NEVER pass 3 numbers `B2T(x, y, z)` and NEVER `...B2T(...)` — always `mesh.position.copy(B2T([x, y, z]))`!
 2. **OPEN ACTOR STAGE CORRIDOR (CRITICAL COLLISION RULE):** NEVER place vehicles, tables, desks, raised curbs, or solid obstacles inside the actor standing corridor `x in [-1.25, 0.35], y in [-1.2, 1.15]` or camera corridors (`y < 0`)! ALL ground/sidewalk slabs in front (`y < 2.2`) MUST have their TOP surface strictly at **`z = 0.0`** (`BoxGeometry(w, 0.2, d)` placed at `B2T([x, y, -0.1])`, NEVER `z > 0`!) so character feet and tires sit cleanly ON TOP of the floor, never clipped by a raised curb! Place large vehicles/desks cleanly to the RIGHT-BACK (`x >= 2.0, y >= 2.05` sideways along X!) or behind actors at `y >= 2.25`! Put room walls behind characters at `y >= 4.2` and flanking walls at `x = +/-5.0`, with smooth matte `toon('#f2efe8')` ceiling at `z = 5.8` if indoors.
 3. Exact `look3d.mjs` + `sculpt3d.mjs` signatures (MUST follow EXACT argument types!):
-   - `const {{ B2T, toon, pbr, relief, sky, trees, fx, sculpt, partFx }} = ctx;`
+   - `const {{ B2T, toon, pbr, relief, sky, trees, fx, sculpt, partFx, zones }} = ctx;`
+- **COMPOSABLE BIOME & WEATHER FOUNDATION (RECOMMENDED):** Start with `const zoneRes = zones.build({{ zone: {json.dumps(biome_hint)}, weather: {json.dumps(weather_hint)}, label: {json.dumps(re.sub(r'^(?:place|scene|room|zone)_+', '', str(place_key).strip(), flags=re.IGNORECASE).replace('_', ' ').upper()[:14] or 'SCENE')}, envSpec: {{ indoor: {str(indoor_flag).lower()} }} }});` (`zone` in `'town_street'|'bus_stop'|'snow_mountain'|'highway_road'|'workshop_garage'|'diner_interior'|'office_interior'|'gaming_bedroom'|'living_room'|'game_world'|'shopping_mall'|'airport_terminal'|'hospital_clinic'|'police_precinct'|'outback_open'|'market_square'|'<any_custom_venue_slug>'`), keep the central actor corridor clear, and ALWAYS call `zoneRes.update(f, t);` inside `update(f, t)` so snow/rain/dust/clocks/escalators animate! Merge `...zoneRes.anchors` into your returned `anchors`.
+   - **NO DUPLICATE INTERIORS / NO FLOATING DESKS / SAFE APIs:** For enclosed interior zones (`gaming_bedroom`, `office_interior`, `living_room`, `diner_interior`, `scholar_study`, `workshop_garage`, `shopping_mall`, `airport_terminal`, `hospital_clinic`, `police_precinct`, and `auto_environment`), `zones.build()` ALREADY builds the complete furnished room, sky window, floor, chair, desk/counters/escalator/airplane/bed, and lighting without clipping! NEVER build duplicate custom floors, walls, ceilings, or extra desks (`sculpt.desk`, `BoxGeometry` tabletops) over `zones.build()`. Place tabletop items (`laptop`, `coffeeMug`, `controller`) at desk surface `z = 0.78` (`anchors.desk_center`), NEVER at `z = 0.0` (floor) and NEVER floating above `z = 1.0`. NEVER call `partFx.sparkBurst` (it does not exist); always guard `if (typeof obj.animate === 'function') obj.animate(t);`.
+   - **NEW SCULPTED BUILDERS AVAILABLE (`sculpt.*`):** `sculpt.airplane(...)`, `sculpt.mallShowcase(...)`, `sculpt.escalator(...)`, `sculpt.checkInCounter(...)`, `sculpt.luggageCart(...)`, `sculpt.shelfAisle(...)`, `sculpt.hospitalBed(...)`, `sculpt.brainHolo(...)`, `sculpt.shoppingCart(...)`, `sculpt.dualClocks(...)`, plus `sculpt.fromParts([...], {{ name }})` for ANY unseen story object!
+   - **BRIGHT LIGHTING, SITTING SEATS, LAPTOPS, GAMING & CLOCKS:** Keep indoor rooms well-lit (`#f5efe6`, `#e2e8f0`, `#ffffff`). Outdoor scenes automatically get sunlit sky + clouds (`sunrise`, `golden-sunset`, `clear-day`). Whenever adding seats/clocks not already in `zoneRes.anchors`, place `sculpt.chair` at `[0.08, 0.92, 0]`, `sculpt.desk` at `[0.95, 1.62, 0]`, ALWAYS use **`sculpt.wallClock({{ radius: 0.44, hour: 4.0, label: 'CLOCK' }})`** at `[-0.35, 4.16, 2.45]` (NEVER build blank white square `PlaneGeometry` clocks!), and `sculpt.gameWorldVfx(...)`!
+   - **GROUNDED `z = 0.0` & TRANSPARENT WINDOWS & BRIGHT PALETTE:** ALL `sculpt.desk`, `sculpt.crate`, `sculpt.fence`, `sculpt.tire`, `sculpt.truck`, `sculpt.sedan`, `sculpt.streetShop` ALREADY sit on `y=0` — place every booth, desk, table, truck, and tire on the floor at `B2T([x, y, 0.0])` (NEVER `z=0.8`!). NEVER build a window out of opaque dark `toon('#1e293b')` boxes (use transparent blue pane `transparent: true, opacity: 0.35`, or rely on `zones.build`). Keep rooms brightly lit (`#f5efe6`, `#fef3c7`).{indoor_rule}
    - **`relief(kind, hex, opts)`**: 1st arg MUST be a preset string `'stone'|'cobble'|'brick'|'wood'|'mud'|'bark'|'grass'|'tile'|'plaster'`, 2nd arg hex `'#888888'`, 3rd optional `{{ scale: 1.4 }}`.
    - **`pbr.metal(preset)`**: arg MUST be a preset string `'iron'|'steel'|'bronze'|'gold'|'brass'|'wet'` — NEVER pass an object `{{...}}`!
     - **NEVER TELEPORT PROPS TO `z=0` OR USE `anchors.*[1]` AS HEIGHT (`Y`):** Store `const fooBase = B2T(anchors.foo);` and ONLY animate by offsetting from `fooBase` (e.g. `foo.group.position.x = fooBase.x + Math.sin(t * 2) * 0.18;`), **NEVER** assign `foo.group.position.z = Math.sin(...)` (that puts the prop at `z=0` right in front of the camera lens blocking the actor's face!).
    - **NEVER FLOAT OR USE `anchors.*[1]` AS VERTICAL HEIGHT (`Y`):** `ctx.B2T([x, y, z])` maps plan `[x, y, z]` (`y = depth away`, `z = height above floor`) -> Three.js `[x, z, -y]`. In `update(f, t)`, if you animate a group placed via `B2T(anchors.foo)`, NEVER write `foo.position.y = anchors.foo[1]` (that lifts it 2m into the sky!) — vertical base is `anchors.foo[2] || 0` (`y = 0` on the ground!).
    - **`ctx.sculpt` Curved/Beveled Grounded Builders (USE THESE INSTEAD OF RAW BOXES/SPHERES!):**
-     - **Animal / Bird / Emu / Ostrich:** `const bird = sculpt.bird({{ scale: 1.0, bodyColor: '#46372d' }}); bird.group.position.copy(B2T([x, y, 0])); scene.add(bird.group);` -> grounded toes at `y=0`, curved Lathe body + Tube neck + expressive eyes + `bird.step(t, 7.0)` walk animation!
-     - **Military / Cargo Truck:** `const trk = sculpt.truck({{ color: '#4d5d2b', label: 'ARMY' }}); trk.group.position.copy(B2T([x, y, 0])); scene.add(trk.group);` -> cab + windshield + wood bed + headlights + 6 MakeWheels flush on `y=0`!
-     - **Car / Sedan:** `const car = sculpt.sedan({{ color: '#3b78b8' }}); car.group.position.copy(B2T([2.15, 2.05, 0])); scene.add(car.group);` -> sculpted ExtrudeGeometry body, 5-spoke wheels, red valve stem, `car.setChalkProgress(0..1)` & `car.quiverAt(f, hitFrame)`!
-     - **Newspaper / Breaking News / Media Signboard:** `const board = sculpt.newsBoard({{ headline: 'EMU WAR!', subhead: 'ARMY SURRENDERS', tag: 'PRESS' }}); board.group.position.copy(B2T([x, y, 0])); scene.add(board.group);` -> grounded easel + `512x640` front-page CanvasTexture + `board.redraw(...)`!
+     - **Animal / Bird / Emu / Ostrich (ONLY FOR REAL BIRDS/ANIMALS — NEVER FOR HUMANS/PAINTERS/WORKERS!):** `const bird = sculpt.bird({{ scale: 1.0, bodyColor: '#46372d' }}); bird.group.position.copy(B2T([x, y, 0])); scene.add(bird.group);`. All human characters/painters/workers are ALREADY rendered by `film.js` 2D cast cards!
+     - **DO NOT LAYER DUPLICATE GROUND OR SUMMER TREES OVER SNOWY ZONES:** `ctx.zones.build(...)` ALREADY builds the ground road, snowy pine trees, buildings, and weather! Only add bespoke story props (`newsBoard`, `wallClock`, `kioskScreen`, `signBoard`, `coffeeMug`, `crate`) matching this scene.{vehicle_prompt_lines}
+     - **Newspaper / Breaking News / Media Signboard:** `const board = sculpt.newsBoard({{ headline: 'BREAKING!', subhead: 'STORY UPDATE', tag: 'PRESS' }}); board.group.position.copy(B2T([x, y, 0])); scene.add(board.group);` -> grounded easel + `512x640` front-page CanvasTexture + `board.redraw(...)`!
      - **Fence / Barrier:** `const fnc = sculpt.fence({{ length: 3.2, panels: 4 }}); fnc.group.position.copy(B2T([x, y, 0])); scene.add(fnc.group);` -> `fnc.setBuiltProgress(0..1)` to rise smoothly on construction beats!
-     - **Supply / Prop Crate:** `const crt = sculpt.crate({{ label: 'AMMO', color: '#9a6534' }}); crt.group.position.copy(B2T([x, y, 0])); scene.add(crt.group);`
-     - **Live telemetry / monitor / kiosk:** `const kiosk = sculpt.kioskScreen({{ title: 'SCANNER', lines: ['NO VIOLATION'], accent: '#0ea5e9' }}); kiosk.group.position.copy(B2T([x, y, 0]));` (`kiosk.redraw(...)` inside `update`!)
-     - **Parking meter / dial pole:** `const meter = sculpt.parkingMeter({{ label: '2H LIMIT' }}); meter.group.position.copy(B2T([x, y, 0]));`
+     - **Supply / Prop Crate:** `const crt = sculpt.crate({{ label: 'AMMO', color: '#9a6534' }}); crt.position.copy(B2T([x, y, 0])); scene.add(crt);`
+     - **Town / Village Houses:** `sculpt.cottage({{ width: 3.4, height: 3.0, depth: 2.6, wallColor: '#efe7d6', roofColor: '#b45309', signText: '' }})` -> pitched-roof home with chimney & glowing window! For towns/villages, place multiple houses along the back (`y >= 4.8`) and sides so towns look full of homes.
+     - **Water Fountain:** `sculpt.fountain({{ radius: 1.45, waterColor: '#38bdf8' }})` -> sculpted stone basin, sparkling water & top spout (NEVER use `sculpt.streetShop` to represent a fountain!).
+     - **Upright Sign / Diagnostic Board:** `sculpt.signBoard({{ title: 'WARNING', lines: ['LINE 1'], accent: '#dc2626', standHeight: 1.65 }})` -> freestanding upright board facing the camera (NEVER lay signs flat on the ground!).
+     - **Shatterable Glass Window:** `sculpt.windowPane({{ width: 2.2, height: 1.55, frameColor: '#451a03' }})` -> `win.setCracked(true)` triggers stress-fracture crack lines on impact!
+     - **Wristwatch / Small Prop:** `sculpt.wristwatch()` -> sleek wrist prop (`0.14m`) instead of blocky boxes! NEVER build fake human crowds out of raw `BoxGeometry` (`R.cards` spawns all crowd actors!).
+     - **Bird / Crow Flock:** `const flk = sculpt.flock({{ count: 5, color: '#111827', radius: 3.1, height: 3.8 }}); scene.add(flk.group);` -> call `flk.update(f, t)` inside `update(f, t)` whenever birds/crows/ravens appear!
+     - **Universal Custom Procedural Objects (`sculpt.fromParts`):** If a beat needs ANY bespoke object not listed above (e.g. parchment chart, moldy bread, helicopter, crystal, anvil), build it dynamically with `const propObj = sculpt.fromParts([{{ shape: 'box'|'cylinder'|'sphere'|'cone'|'torus'|'sign_board', color: '#...', x: 0, y: 0.5, z: 0, sx: 0.8, sy: 0.5, sz: 0.8, motion: 'bob'|'spin'|'static'|'pulse' }}], {{ name: '<prop_name>' }}); propObj.group.position.copy(B2T([x, y, 0])); scene.add(propObj.group);` and call `propObj.animate(t)` in `update(f, t)`!
+     - **Architecture & Street Props (`sculpt.*`):** `sculpt.coffeeMug({{ color: '#f8fafc' }})`, `sculpt.streetShop({{ wallColor, roofColor, signText, snowCap }})`, `sculpt.pineTree({{ scale, snowCap }})`, `sculpt.streetLamp({{ height, snowCap }})`! **IMPORTANT:** NEVER chain `.position.set(...)` inside `scene.add(...)` (`scene.add(mesh.position.set(...))` breaks because `.set()` returns a `Vector3`!). NEVER render coffee steam or smoke as a solid `ConeGeometry` pyramid (`coffeeMug` already animates subtle steam!).
+     - **CRITICAL FOR `film.verbs`:** ALWAYS set `obj.name = '<prop_name>'` (matching `anchors.<prop_name>`) on every animated prop/vehicle/tool so `verbs.mjs` physics verbs locate and move/throw/emit particles from it!
+     - **Live telemetry / monitor / kiosk:** `const kiosk = sculpt.kioskScreen({{ title: 'SCANNER', lines: ['NO VIOLATION'], accent: '#0ea5e9' }}); kiosk.position.copy(B2T([x, y, 0])); scene.add(kiosk);` (`kiosk.redraw(...)` inside `update`!)
+     - **Parking meter / dial pole:** `const meter = sculpt.parkingMeter({{ label: '2H LIMIT' }}); meter.position.copy(B2T([x, y, 0])); scene.add(meter);`
+     - **CRITICAL:** `zones.build(...)` returns `{{ zone, anchors, update }}` (NOT a `THREE.Object3D` and has NO `.group`) — NEVER pass `zoneRes` to `scene.add(...)`!
      - **Desk / beveled block:** `sculpt.desk({{ color: '#9c6b3e' }})` and `sculpt.extrudeBox(w, h, d, r, mat)` for custom curved shapes!
      - **Spring impact recoil inside `update(f, t)`:** `sculpt.quiverMesh(mesh, f, hitFrame, amp)` and highlight pulses via `partFx.strongBlink(f, {{ f0, n: 3, len: 8 }})`!
    - **BEAT-BY-BEAT PROP VISIBILITY & MOTION (SO SCENES EVOLVE WITH THE STORY!):** Toggle story-specific props inside `update(f, t)` by beat timestamp (`t >= beatStart`), e.g. hide Beat 3's `newsBoard` until Beat 3 (`newsBoard.visible = t >= 8.0`), animate `fence.setBuiltProgress(...)` on fencing beats, move birds/vehicles smoothly along `x` while staying grounded (`y = 0`), instead of leaving one static crate frozen for all beats!
@@ -1137,15 +1635,21 @@ MANDATORY TECHNICAL & QUALITY RULES (FOLLOW 100%):
 
     router = LLMRouter(settings)  # type: ignore[arg-type]
     try:
-        raw, _ = router.complete_text(
-            "Output strictly executable browser ES module JS for Three.js r165 using ctx.sculpt, ctx.partFx, ctx.relief, ctx.pbr, ctx.trees, ctx.sky, and CanvasTexture. No markdown prose.",
-            prompt,
-        )
+        sys_txt = "Output strictly executable browser ES module JS for Three.js r165 using ctx.zones, ctx.sculpt, ctx.partFx, ctx.relief, ctx.pbr, ctx.trees, ctx.sky, and CanvasTexture. No markdown prose."
+        raw, _ = router.complete_text(sys_txt, prompt)
         code = _JS_FENCE_RE.sub(lambda m: m.group(1), raw).strip()
         if "```" in code:
             m = _JS_FENCE_RE.search(raw)
             if m:
                 code = m.group(1).strip()
+        if ("export function build" not in code or code.count("{") != code.count("}")) and getattr(settings, "gemini_api_key", "") and hasattr(router, "_call_gemini"):
+            try:
+                raw_g = router._call_gemini(sys_txt, prompt, json_mode=False)
+                code_g = _JS_FENCE_RE.sub(lambda m: m.group(1), raw_g).strip()
+                if "export function build" in code_g and code_g.count("{") == code_g.count("}"):
+                    code = code_g
+            except Exception:
+                pass
         if code.lstrip().startswith("{"):
             try:
                 wrapped = json.loads(code)
@@ -1157,8 +1661,13 @@ MANDATORY TECHNICAL & QUALITY RULES (FOLLOW 100%):
             except Exception:
                 pass
         if "export function build" not in code or ("ctx.B2T" not in code and "B2T" not in code):
+            record_fallback("set_js", f"llm_returned_invalid_module (place={place_key})", detail=code[:200])
             return build_deterministic_set_js(place_key, place_spec, script, beat_hints, beat_timings=beat_timings)
-        if "relief(" not in code and "pbr.metal(" not in code and "toon(" not in code:
+        has_material_or_zone = any(
+            tok in code for tok in ("relief(", "pbr.metal(", "toon(", "zones.build(", "sculpt.", "trees.")
+        )
+        if not has_material_or_zone:
+            record_fallback("set_js", f"llm_module_has_no_materials (place={place_key})", detail=code[:200])
             return build_deterministic_set_js(place_key, place_spec, script, beat_hints, beat_timings=beat_timings)
         # Sanitize common Three.js API mistakes (clouds.group / B2T(...)[0] / anchors.*[1] float / bare position.z overwrite)
         code = re.sub(r"scene\.add\(\s*([A-Za-z_]\w*)\.group\s*\)\s*;?", lambda m: "" if "cloud" in m.group(1).lower() else m.group(0), code)
@@ -1167,14 +1676,160 @@ MANDATORY TECHNICAL & QUALITY RULES (FOLLOW 100%):
         code = re.sub(r"B2T\(([^)]+)\)\[1\]", r"B2T(\1).y", code)
         code = re.sub(r"B2T\(([^)]+)\)\[2\]", r"B2T(\1).z", code)
         code = re.sub(r"\.position\.y\s*=\s*anchors\.([A-Za-z_]\w*)\[1\]", r".position.y = (anchors.\1[2] || 0)", code)
+        # Clamp accidental z>0.15 elevation on floor-standing desks/booths/tables/tires/fences back to floor z=0
+        code = re.sub(
+            r"((?:booth|desk|officeDesk|table\w*|brokenTable|tire\w*|truckTire|highwayMedian|streetShop|marketStall|storefront|fountain)\w*(?:\.group)?\.position\.copy\(\s*B2T\(\[[^,\]]+,[^,\]]+,\s*)(?:0\.[2-9]\d*|[1-9]\d*(?:\.\d+)?)\s*(\]\)\s*\))",
+            r"\g<1>0.0\2",
+            code,
+        )
+        # Keep foreground actor stage (y < 3.0) clear of buildings & fountains so characters never clip into shops or stone basins
+        code = re.sub(
+            r"((?:streetShop|dinerStorefront|market\w*|stall\w*|shop\w*)(?:\.group)?\.position\.copy\(\s*B2T\(\[\s*[^,\]]+,\s*)(?:[0-3](?:\.\d+)?)(,\s*[^,\]]+\]\)\s*\))",
+            r"\g<1>4.8\2",
+            code,
+        )
+        code = re.sub(
+            r"((?:fountain\w*|well\w*|stage\w*)(?:\.group)?\.position\.copy\(\s*B2T\(\[\s*[^,\]]+,\s*)(?:[0-2](?:\.\d+)?)(,\s*[^,\]]+\]\)\s*\))",
+            r"\g<1>3.8\2",
+            code,
+        )
+        if _is_historical_era(f"{script.topic} {place_key}"):
+            code = re.sub(
+                r"sculpt\.(?:sedan|truck)\s*\(\s*\{[^}]*\}\s*\)",
+                "(() => { const g = new THREE.Group(); g.group = g; return g; })()",
+                code,
+            )
+            code = re.sub(r"""(['"])#facc15\1""", r"\1#78716c\1", code)
+        if indoor_flag:
+            # Never spawn an exterior sculpt.streetShop building facade or streetLamp inside an enclosed indoor room!
+            code = re.sub(
+                r"sculpt\.(?:streetShop|streetLamp)\s*\(\s*\{?[^)]*\}?\s*\)",
+                "(() => { const g = new THREE.Group(); g.group = g; return g; })()",
+                code,
+            )
+            # When zones.build() already builds an indoor chair/desk room, suppress duplicate manual chairs over the actor seat
+            if "zones.build(" in code and any(z in code for z in ("gaming_bedroom", "office_interior", "living_room", "diner_interior", "scholar_study")):
+                code = re.sub(
+                    r"sculpt\.chair\s*\(\s*\{?[^)]*\}?\s*\)",
+                    "(() => { const g = new THREE.Group(); g.group = g; g.userData.__skipDup = true; return g; })()",
+                    code,
+                )
+                code = re.sub(
+                    r"const\s+(chair\w*|gamingChair\w*|deskObj\w*)\s*=\s*new\s+THREE\.Group\(\)\s*;",
+                    r"const \1 = new THREE.Group(); \1.userData.__skipDup = true;",
+                    code,
+                )
+                code = re.sub(
+                    r"(export\s+function\s+build\s*\(\s*THREE\s*,\s*scene\s*,\s*film\s*,\s*ctx\s*\)\s*\{)",
+                    r"\1\n  const __inDupRoom = true;",
+                    code,
+                    count=1,
+                )
+            if biome_hint == "gaming_bedroom" or "gaming" in place_key.lower():
+                code = re.sub(r"""(['"])scholar_study\1""", r"\1gaming_bedroom\1", code)
+            if _is_historical_era(f"{script.topic} {place_key}"):
+                code = re.sub(r"""(['"])office_interior\1""", r"\1scholar_study\1", code)
+                code = re.sub(r"""(['"])OFFICE INTERIOR\1""", r"\1ARCHIVE\1", code, flags=re.IGNORECASE)
+            hints_low_pol = f"{script.topic} {' '.join(b.narration or '' for b in beat_hints)}".lower()
+            if not re.search(r"\b(?:police|cop|detective|arrest|jail|crime|theft|precinct|thana|murder|court)\b", hints_low_pol):
+                code = re.sub(r"""(['"])police_precinct\1""", r"\1office_interior\1", code)
+                code = re.sub(r"""(['"])POLICE PRECINC[T]?\1""", r"\1WORKSPACE\1", code, flags=re.IGNORECASE)
         # Prevent `.position.z = Math.sin(...)` from overwriting B2T depth & teleporting props in front of camera at z=0!
         code = re.sub(
             r"([A-Za-z_]\w*(?:\.group)?)\.position\.z\s*=\s*Math\.(?:sin|cos)\([^;]+\)\s*[^;]*;",
             r"/* depth z locked at B2T anchor */ \1.rotation.y = Math.sin(t * 1.4) * 0.04;",
             code,
         )
+        # Fix broken JS: scene.add(expr.position.set(...)) passes a Vector3 instead of Mesh!
+        code = re.sub(
+            r"scene\.add\(\s*([A-Za-z0-9_.()]+\.(?:extrudeBox|Mesh)\([^;]+?\))\.position\.set\(([^)]+)\)\s*\)\s*;",
+            r"/* sanitized broken scene.add(.position.set) */",
+            code,
+        )
+        # Guard `.group.position.copy(...)` (including dotted `props.foo.group.position.copy`) and `scene.add(...)`
+        code = re.sub(r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.group\.position\.copy\(([^)]+)\)", r"__setPos(\1, \2)", code)
+        code = re.sub(r"(?<![.\w])scene\.add\s*\(", "__safeAdd(", code)
+        code = re.sub(
+            r"(export\s+function\s+build\s*\(\s*THREE\s*,\s*scene\s*,\s*film\s*,\s*ctx\s*\)\s*\{)",
+            r"\1\n  const __safeAdd = (...xs) => xs.forEach(x => { const t = x && x.group ? x.group : x; if (t && t.isObject3D && !(t.userData && t.userData.__skipDup) && !(typeof __inDupRoom !== 'undefined' && /chair|sofa|seat|bench/i.test(t.name || ''))) scene.add(t); });\n  const __setPos = (o, v) => { const t = o && o.group ? o.group : o; if (t && t.position && v) t.position.copy(v); };",
+            code,
+            count=1,
+        )
+        # Auto-shim any undeclared prop identifiers touched in update() so ReferenceError never aborts a frame render
+        declared_ids = set(re.findall(r"(?:const|let|var|function)\s+([A-Za-z_]\w*)", code))
+        declared_ids.update({
+            "THREE", "scene", "film", "ctx", "pbr", "zones", "sculpt", "partFx", "anchors",
+            "B2T", "zoneRes", "Math", "window", "document", "console", "Object", "Array",
+            "Number", "String", "f", "t", "L", "g", "m", "a", "b", "c", "e", "i", "k", "n",
+            "o", "p", "q", "r", "s", "u", "v", "w", "x", "y", "z", "this", "arguments",
+            "heroTruck", "storyFlock", "crowdGroup", "sky", "sun", "clouds",
+        })
+        used_props = set(
+            re.findall(r"(?<![.\w])([A-Za-z_]\w*)\.(?:position|rotation|scale|visible|animate|children|group|material|traverse|userData)\b", code)
+        )
+        used_props.update(
+            re.findall(r"(?:__safeAdd|__setPos)\(\s*([A-Za-z_]\w+)\b(?!\.)", code)
+        )
+        missing_props = sorted(uid for uid in used_props if uid not in declared_ids and len(uid) >= 2)[:14]
+        if missing_props:
+            shim_lines = "\n".join(
+                f"  var {uid} = (typeof scene !== 'undefined' && scene.getObjectByName && scene.getObjectByName('{uid}')) || (() => {{ const _g = new THREE.Group(); _g.group = _g; _g.animate = () => {{}}; return _g; }})();"
+                for uid in missing_props
+            )
+            code = re.sub(
+                r"(const __setPos = [^\n]+\n)",
+                r"\1" + shim_lines + "\n",
+                code,
+                count=1,
+            )
+        # Strip fake raw-BoxGeometry crowd monoliths (crowd actors come from R.cards!)
+        code = re.sub(
+            r"const\s+crowdGroup\s*=\s*new\s+THREE\.Group\(\);[\s\S]{0,420}?(?:scene\.add|__safeAdd)\(\s*crowdGroup\s*\)\s*;?",
+            "const crowdGroup = new THREE.Group(); /* actors handled cleanly by R.cards */",
+            code,
+        )
+        # Stand upright any floor-flattened signs (rotation.x = -Math.PI / 2 on sign meshes)
+        code = re.sub(
+            r"(sign\w*)\.rotation\.x\s*=\s*-Math\.PI\s*/\s*2\s*;",
+            r"\1.rotation.x = 0;",
+            code,
+        )
+        # Guarantee outdoor truck/highway sets actually include a sculpted semi/cargo truck when beats mention one
+        hints_txt = " ".join(
+            f"{b.narration or ''} {' '.join(b.story_objects or [])}" for b in beat_hints
+        ).lower()
+        # Strip off-topic hallucinated vehicle/tire sculpt calls when neither story nor place props mention them
+        if not any(w in story_prop_ctx for w in ("tire", "tyre", "wheel", "टायर", "पहिया")):
+            code = re.sub(
+                r"sculpt\.tire\s*\([^)]*\)",
+                "sculpt.fromParts([{ shape: 'sphere', color: '#78716c', x: 0, y: 0.45, z: 0, sx: 0.72, sy: 0.62, sz: 0.65, motion: 'static' }], { name: 'story_stone' })",
+                code,
+            )
+        if not any(w in story_prop_ctx for w in ("truck", "lorry", "delivery", "cargo", "highway", "ट्रक", "गाड़ी")):
+            code = re.sub(
+                r"sculpt\.truck\s*\([^)]*\)",
+                "(() => { const g = new THREE.Group(); return { group: g, animate() {} }; })()",
+                code,
+            )
+        if not indoor_flag and any(w in hints_txt for w in ("semi-truck", "semi truck", "truck", "lorry")) and "sculpt.truck" not in code:
+            truck_patch = (
+                "\n  const heroTruck = sculpt.truck({ color: '#2563eb', label: 'CARGO' });\n"
+                "  heroTruck.group.position.copy(B2T([2.65, 4.1, 0.0]));\n"
+                "  heroTruck.group.name = 'semi_truck';\n"
+                "  anchors.semi_truck = [2.65, 4.1, 0.0];\n"
+                "  scene.add(heroTruck.group);\n"
+            )
+            code = re.sub(r"(return\s*\{\s*\n?\s*anchors)", truck_patch + r"  \1", code, count=1)
+        if not indoor_flag and bool(re.search(r"\b(?:bird|birds|crow|crows|raven|pigeon|flock)\b|कौव|पक्षी", hints_txt)) and "sculpt.flock" not in code and "sculpt.bird" not in code:
+            flock_patch = (
+                "\n  const storyFlock = sculpt.flock({ count: 5, color: '#111827', radius: 3.1, height: 3.8 });\n"
+                "  scene.add(storyFlock.group);\n"
+            )
+            code = re.sub(r"(return\s*\{\s*\n?\s*anchors)", flock_patch + r"  \1", code, count=1)
+            code = re.sub(r"(zoneRes\.update\([^)]*\)\s*;?)", r"\1\n      if (typeof storyFlock !== 'undefined') storyFlock.update(f, t);", code, count=1)
         return code
-    except Exception:
+    except Exception as exc:
+        record_fallback("set_js", f"llm_call_failed (place={place_key})", detail=f"{type(exc).__name__}: {exc}")
         return build_deterministic_set_js(place_key, place_spec, script, beat_hints, beat_timings=beat_timings)
     finally:
         router.close()
@@ -1202,7 +1857,12 @@ def _author_v11_episode_blueprint(
         cast_lines.append(f"{cs.name} (role={getattr(cs, 'role', '')}, shirt={getattr(cs, 'shirt_style', '')}, hat={getattr(cs, 'hat', '')})")
 
     prompt = f"""You are the Lead Director, Animator & Camera Director of a RicksClips / @notsodumbtoons viral Short.
-Convert THIS EXACT STORY + AUDIO WORD TIMINGS into a complete shot-by-shot JSON directing blueprint so EVERY action, prop detail, camera cut/glide, and closeup synchronizes cleanly to the exact spoken words!
+Convert THIS EXACT STORY + AUDIO WORD TIMINGS into a complete word-synced Picture Plan + shot-by-shot JSON directing blueprint so EVERY action, prop detail, camera cut/glide, and closeup synchronizes cleanly to the exact spoken words!
+
+WORD-TO-VISUAL PICTURE PLAN RULE (`PICTURE_PLAN` discipline):
+- Decide ON PAPER what is shown on every spoken line BEFORE placing props and cameras.
+- Every concrete spoken noun/event (`clock ticking`, `truck stopping`, `crow flying`, `sipping hot coffee`, `crowd dancing`) MUST map to a visible object + kinetic verb in `picture_plan` and appear inside `places[].props` and `shots[]`!
+- NEVER leave a character just standing and talking when the narration mentions an object, vehicle, creature, weather, or location!
 
 TOPIC: {script.topic}
 TOTAL DURATION: {total_end_sec:.2f}s (fps=30)
@@ -1211,8 +1871,8 @@ SCRIPT CHARACTERS: {', '.join(cast_lines) or 'Hero, Companion'}
 EXACT TIMED BEATS & WORDS:
 {chr(10).join(beat_lines)}
 
-AVAILABLE PUPPETS (choose exact names — NEVER use `police_inspector` unless the story has police!):
-form:standard, khoddeder2, farmer, scout, aviator, knight, sheriff, outlaw, police_inspector, mechanic, burglar, scientist, doctor, dokandar, chacha, soccermom, judge, construction, chef, scholar, cowboy, ninja, wizard, robot, alien
+AVAILABLE PUPPETS (choose exact names — NEVER use `police_inspector` unless the story has police; for boys/gamers use `gamer` or `skater`; for soldiers use `captain`, `aviator`, or `knight`!):
+gamer, skater, programmer, khoddeder2, farmer, aviator, captain, knight, sheriff, outlaw, police_inspector, mechanic, burglar, scientist, doctor, dokandar, chacha, soccermom, judge, construction, chef, scholar, cowboy, ninja, wizard, robot, alien
 
 AVAILABLE KINETIC MOVES (`m:<id>`) & IK POSES (PREFER `m:pieces/*` FOR OBJECT CONTACT!):
 - **Frame-Synced Object Contact Moves (`hand_at_prop` locks tip to prop surface):**
@@ -1222,17 +1882,23 @@ AVAILABLE KINETIC MOVES (`m:<id>`) & IK POSES (PREFER `m:pieces/*` FOR OBJECT CO
   - `m:pieces/gotit+props` (quiet aha / realisation chin-tap beat!)
   - `m:pieces/toldyou+props` (calm smug payoff finale!)
   - `m:pieces/hop+props`, `m:pieces/laugh+props`
-- **General Kinetic Moves:** `m:inspect/A+props`, `m:inspect/B+props`, `m:write/A`, `m:write/B`, `m:phone/A`, `m:whisper/A`, `m:peek/A`, `m:shrug/A`, `m:cheer/A`, `m:wait/B`, `m:sneak/A`, `m:react/idea`, `m:react/backaway`, `m:react/stomp`, `m:react/fury`, `m:facepalm/A`, `m:hammer/A`, `m:kneel/B`, `m:push/A`, `m:walk/A`, `m:walk/B`, `m:run/A`, `m:lean/A`, `m:desk/A`
-- IK Poses: `stand`, `hold_out`, `hold_up`, `point_out`, `hands_hips`, `bend_down`, `kneel_work`, `write`, `knock`, `hold_watch`, `press_watch`, `lean_in`, `shrug`, `flinch`, `cheer`, `sit_chair`, `cool`
+- **General Kinetic Moves:** `m:sit/A`, `m:sit/C`, `m:desk/A`, `m:desk/B`, `m:wait/C` (seated ONLY), `m:react/dance`, `m:inspect/A+props`, `m:inspect/B+props`, `m:write/A`, `m:write/B`, `m:phone/A`, `m:whisper/A`, `m:peek/A`, `m:shrug/A`, `m:cheer/A`, `m:sneak/A`, `m:react/idea`, `m:react/backaway`, `m:react/stomp`, `m:react/fury`, `m:facepalm/A`, `m:hammer/A`, `m:kneel/B`, `m:push/A`, `m:walk/A`, `m:walk/B`, `m:run/A`, `m:lean/A`
+- IK Poses: `sit_chair`, `sit`, `stand`, `hold_out`, `hold_up`, `point_out`, `hands_hips`, `bend_down`, `kneel_work`, `write`, `knock`, `hold_watch`, `press_watch`, `lean_in`, `shrug`, `flinch`, `cheer`, `cool`
 - Held Props (`prop`): key, coin, bottle, letter, notebook, watch, box, phone, pen, sword, net, bowl, tea, fish, wage, khata
 - Calm Faces (`face`): `k:standard`, `k:open`, `k:happy`, `k:sad`, `k:angry`, `k:surprised`, `k:smirk` (use `omg`, `delight`, `evil` ONLY for brief <1.5s punch reactions!)
 
 SPATIAL & CAMERA RULES:
 - Plan coordinates: metres, Z up (`z=0` is ground), +Y deeper away from camera, X left(-)/right(+). Standing characters have `z=0` (`~1.75m` tall, `y` around `0.25..1.05`).
-- **OPEN ACTOR STAGE CORRIDOR:** Keep standing actors inside `x in [-1.05, 0.35], y in [0.25, 1.05]`. Place large vehicles, counters, or desks cleanly to the RIGHT-BACK (`x >= 1.75, y >= 1.85`) or behind actors (`y >= 2.20`) so actors NEVER stand inside a car hull or desk! Keep interactive prop points (`front_tire`, `monitor`, `notebook`) on the actor-facing edge around `x in [0.25, 0.85], y in [1.20, 1.65]`.
-- Places (`places`): Design **2 to 5** visually distinct story locations/lighting changes matching the script progression (`day`, `morning`, `golden`, `night`, `interior`).
+- **OPEN ACTOR STAGE CORRIDOR:** Keep standing actors inside `x in [-1.05, 0.35], y in [0.25, 1.05]`. Place large vehicles, counters, or desks cleanly to the RIGHT-BACK (`x >= 1.75, y >= 1.85`) or behind actors (`y >= 2.20`) so actors NEVER stand inside a hull, shop wall, or fountain! Place buildings & `streetShop` back at `y >= 4.6`, and fountains/monuments at `y >= 3.6` or `|x| >= 2.4` so foreground dancers (`y = 0.5..1.8`) are 100% unclipped! Keep interactive prop points (the hero prop the character touches, a screen, a notebook) on the actor-facing edge around `x in [0.25, 0.85], y in [1.20, 1.65]`.
+- Places (`places`): Design **2 to 5** visually distinct story locations/lighting changes matching the script progression. Whenever a story shifts between indoor (`gaming_bedroom`/`living_room`/`diner_interior`/`office_interior`/`workshop_garage` with `light: "interior"`, `sky_kind: "clear-day"`) and outdoor (`town_street`/`highway_road`/`game_world` with bright daylight/sunrise/sunset `light: "day"|"sunrise"|"golden"`, `sky_kind: "clear-day"|"sunrise"|"golden-sunset"`), ALWAYS create SEPARATE `places` entries — NEVER put an indoor diner booth/desk and an outdoor highway road in the same place! Keep visuals bright & vivid (avoid dark night/dusk unless script demands night).
+- **NO SUDDEN DISAPPEARING CHARACTERS & TRUE SITTING POSES:** Keep `actor_0` (the protagonist) CONTINUOUSLY visible across shots inside the same place — NEVER blink characters `visible: false` then `visible: true` mid-scene! Only hide secondary characters cleanly on a place cut. Whenever narration describes **sitting**, **gaming**, **typing on a laptop**, or **coding at a desk**, ALWAYS pose the character seated (`sit_chair` / `m:sit/A` / `m:desk/B`) in front of `chair_seat` + `desk` / `laptop` / `gaming_rig` rather than standing!
 - Props (`places[k].props`): Define EVERY physical object needed to ACT OUT the words (`emu`, `truck`, `news_board`, `fence`, `car`, `tire`, `sign`, `notebook`, `door`, `clock`, `bucket`, `monitor`, `evidence`, etc.) with exact `[x, y, z]` coordinates grounded at `z=0.0` (ground surface) and within actor reach (`0.6–1.4m` beside actors, `y=1.3..4.2`!) + `canvas_text` for any readable newspaper/sign/monitor/clock!
 - Animated Story Staging (`places[k].animated_events` + `shots`): Make characters WALK between beats (`pos` changes by `0.5–1.1m` with `walk: true` on `acts`), interact with each beat's prop (`hand_at_prop`), and swap/animate props by beat timestamp (`show` / `build` / `walk` / `redraw`)!
+- **SMART SCENE-BY-SCENE CHARACTER CASTING & OUTFITS (CRITICAL):**
+  - Do NOT randomly drop extra characters into private solo scenes (bedrooms, gaming rooms, studies) unless narration explicitly brings someone there!
+  - In **public/social places** (bus stops, streets, town squares, cafes, parks, offices), ALWAYS include 1–2 story-appropriate commuters/friends/bystanders (`actor_1`, `actor_2`) visibly staggered (`>= 0.95m` apart) reacting or waiting naturally (`m:phone/A`, `m:shrug/A`, `hands_hips`)!
+  - Switch character puppets/outfits cleanly when context changes (e.g., `gamer` indoors/gaming vs `skater` / `khoddeder2` at a bus stop or street so a boy isn't wearing gaming headsets on a city street unless stated!).
+- **CROWD & GROUP STORIES (CRITICAL):** Whenever narration describes a group of people, crowd, villagers, dancers, soldiers, students, or bystanders (`e.g. '400 people danced', 'others joined in'`), define **4 to 5** characters in `actors` (`actor_0..actor_4`) AND animate ALL of them visibly together on screen in `shots[].acts` using group poses (`m:react/dance`, `m:cheer/A`, `m:walk/A`) — NEVER render a crowd story with only 1 lone standing figure! NEVER put human crowds or ground surfaces (`crowd`, `people`, `cobblestone street`) inside `verbs` (`move_along_path`).
 - `shots`: **MANDATORY FULL TIMELINE COVERAGE!** Output **10 to 16 continuous sequential shots** spanning EVERY SINGLE SECOND from `0.00s` ALL THE WAY TO `{total_end_sec:.2f}s` (cover EVERY beat; final shot MUST have `"t_end": {total_end_sec:.2f}`! NEVER stop early after 2–3 shots!). Each shot `1.6s to 3.8s`.
   - Every shot has BOTH `cam_start` (`pos`, `aim`, `lens`, `hold`) AND `cam_end` (`pos`, `aim`, `lens`, `travel`) so the camera is ALWAYS moving/pushing/drifting smoothly!
   - Mix framings: mostly `W` (whole body, `cam_z ~ 1.15–1.35`, distance `2.4–3.1m`) and `M` (`cam_z ~ 1.25`, distance `2.1–2.4m`), plus **2 to 3 `O` macro close-ups (`lens: 28–38mm`, aimed straight at `prop.pos` from `y = prop_y - 1.35..1.65`)** landing ON the exact spoken proof/object word! Keep `O` shots under 22% of total runtime and make sure non-acting foreground characters are hidden (`visible: false`) or stood behind `prop.y` so no head gets closer than `1.8m` to the macro lens!
@@ -1240,59 +1906,88 @@ SPATIAL & CAMERA RULES:
   - Specify `hand_at_prop` on any act where a character inspects, touches, points at, writes on, or cleans a world prop!
   - Only set `say: true` on beats/clauses where a character is ACTUALLY speaking quoted dialogue! Narrator voiceover lines use `say: false` (mouth closed, body acting!).
 
-Return STRICT COMPACT JSON (omit null optional keys) covering `[0.0 .. {total_end_sec:.2f}]` matching:
+EXAMPLE NOTE: every <placeholder> and name in the JSON example below is only a format illustration. Invent place, prop and verb names that come from THIS story's narration. NEVER output angle brackets or reuse example names unless the story really contains that object. Keep puppet roles strictly authentic to the story's era & culture (do NOT cast 'ninja' or modern props in European/modern non-Japanese stories).
+
+Return STRICT COMPACT JSON (omit null optional keys) covering `[0.0 .. {total_end_sec:.2f}]` ("shots" array MUST include 6 to 14 sequential shots spanning every beat from 0.0 to {total_end_sec:.2f}, NEVER output only 1 shot!) matching:
 {{
   "camera_idea": {{"name": "...", "why": "...", "signature": "..."}},
   "actors": [
-    {{"who": "actor_0", "name": "...", "puppet": "khoddeder2", "height": 1.76}},
-    {{"who": "actor_1", "name": "...", "puppet": "police_inspector", "height": 1.78}}
+    {{"who": "actor_0", "name": "...", "puppet": "<cast_or_form_matching_era>", "height": 1.76}},
+    {{"who": "actor_1", "name": "...", "puppet": "<cast_or_form_matching_era>", "height": 1.74}}
   ],
   "places": {{
-    "street_day": {{
+    "place_a": {{
+      "biome": "<town_street|highway_road|diner_interior|scholar_study|office_interior|workshop_garage|snow_mountain|market_square|police_precinct>",
+      "weather_fx": "none",
       "light": "day",
       "sky_kind": "clear-day",
       "backdrop": 12.0,
       "set_brief": "...",
       "props": [
-        {{"name": "blue_sedan", "pos": [2.15, 2.05, 0.0], "desc": "Parked light-blue retro sedan sideways along right curb"}},
-        {{"name": "front_tire", "pos": [0.95, 1.32, 0.34], "desc": "Front tire facing sidewalk with white chalk smudge & red valve stem"}},
-        {{"name": "parking_sign", "pos": [-1.25, 2.35, 1.55], "desc": "Metal pole sign", "canvas_text": "2 HOUR PARKING / 8AM-6PM"}}
+        {{"name": "<big_story_object>", "pos": [2.15, 2.35, 0.0], "desc": "<what it is, its color and size, where it stands>"}},
+        {{"name": "<hand_prop>", "pos": [0.95, 1.45, 0.0], "desc": "<the object the hero touches or uses, with one visible detail>"}},
+        {{"name": "<readable_prop>", "pos": [-1.25, 2.35, 1.55], "desc": "<sign, screen or paper that shows text>", "canvas_text": "<text taken from THIS story>"}}
       ],
       "animated_events": [
-        {{"t0": 0.0, "t1": 2.4, "target": "front_tire", "behavior": "wipe_chalk", "detail": "White chalk smudge fades clean as hero scrubs"}}
+        {{"t0": 0.0, "t1": 2.4, "target": "<prop_name>", "behavior": "<verb_from_story>", "detail": "<what visibly changes on screen>"}}
       ]
     }}
   }},
   "shots": [
     {{
-      "place": "street_day",
+      "place": "place_a",
       "t_start": 0.0,
       "t_end": 2.4,
+      "spoken_words": "<exact clause shown here>",
       "framing": "W",
-      "target_prop": "front_tire",
+      "target_prop": "<hand_prop>",
       "subject": "actor_0",
       "cam_start": {{"pos": [-0.95, -2.05, 1.18], "aim": [-0.10, 0.95, 0.96], "lens": 24, "hold": 0.55}},
       "cam_end": {{"pos": [-0.45, -1.85, 1.16], "aim": [0.05, 1.0, 0.98], "lens": 24, "travel": 0.65}},
       "acts": [
-        {{"who": "actor_0", "at_s": 0.0, "pos": [-0.35, 0.80, 0.0], "view": "34", "dir": 1, "pose": "bend_down", "face": "k:smirk", "say": false, "hand_at_prop": "front_tire"}},
+        {{"who": "actor_0", "at_s": 0.0, "pos": [-0.35, 0.80, 0.0], "view": "34", "dir": 1, "pose": "<story_pose>", "face": "k:smirk", "say": false, "hand_at_prop": "<hand_prop>"}},
         {{"who": "actor_1", "at_s": 0.0, "visible": false}}
       ],
-      "fx": [{{"at_s": 1.6, "kind": "glint", "target": "front_tire"}}],
-      "highlights": [{{"at_s": 1.4, "s": 0.9, "on": "front_tire", "color": ["#ffffff", "#ffd23f"], "flare": true}}]
+      "fx": [{{"at_s": 1.6, "kind": "glint", "target": "<hand_prop>"}}],
+      "highlights": [{{"at_s": 1.4, "s": 0.9, "on": "<hand_prop>", "color": ["#ffffff", "#ffd23f"], "flare": true}}]
     }}
+  ],
+  "verbs": [
+    {{"kind": "move_along_path", "place": "place_a", "obj": "<moving_object>", "from": [3.5, 2.2, 0], "to": [1.8, 2.2, 0], "at_s": 0.0, "until_s": 1.8, "brake_dip": true}},
+    {{"kind": "point_or_inspect", "place": "place_a", "who": "actor_0", "target": "<hand_prop>", "at_s": 0.4, "until_s": 2.3}}
   ]
 }}"""
 
+# Supported biome hints & physics verb compiler helper:
+# Valid verb kinds: hold_tool | emit_at_tip | launch_and_hit | move_along_path | point_or_inspect | react | intercept_and_land
+
+    from creatoros.llm import _extract_json_block
+
     router = LLMRouter(settings)
     try:
-        bp, _ = router.complete_json(
-            "You are a precision RicksClips 3D Film Director. Output strictly valid JSON matching the exact schema with numeric coordinates and valid pose/puppet IDs.",
-            prompt,
-        )
-        if isinstance(bp, dict) and isinstance(bp.get("places"), dict) and bp["places"] and isinstance(bp.get("shots"), list) and len(bp["shots"]) >= 3:
-            return bp
-    except Exception:
-        pass
+        for _bp_try in range(2):
+            try:
+                sys_msg = "You are a precision RicksClips 3D Film Director. Output strictly valid JSON matching the exact schema with numeric coordinates and valid pose/puppet IDs."
+                if _bp_try == 1 and getattr(settings, "gemini_api_key", "") and hasattr(router, "_call_gemini"):
+                    bp = _extract_json_block(router._call_gemini(sys_msg, prompt))
+                else:
+                    bp, _ = router.complete_json(sys_msg, prompt)
+                if isinstance(bp, dict) and "places" not in bp:
+                    for wrap_k in ("blueprint", "episode", "film", "data"):
+                        if isinstance(bp.get(wrap_k), dict) and "places" in bp[wrap_k]:
+                            bp = bp[wrap_k]
+                            break
+                if isinstance(bp, dict) and isinstance(bp.get("places"), dict) and bp["places"] and isinstance(bp.get("shots"), list) and len(bp["shots"]) >= 3:
+                    return bp
+                bp_info = f"keys={list(bp.keys()) if isinstance(bp, dict) else type(bp).__name__}, shots={len(bp.get('shots') or []) if isinstance(bp, dict) else 0}"
+                record_fallback("blueprint", "llm_blueprint_incomplete", detail=f"Blueprint missing places or <3 shots ({bp_info}).")
+            except Exception as exc:
+                logger.warning("Episode blueprint attempt %d failed (%s)", _bp_try + 1, exc)
+                if _bp_try == 1:
+                    record_fallback("blueprint", "llm_blueprint_failed", detail=f"{type(exc).__name__}: {exc}")
+                if _bp_try == 0:
+                    import time
+                    time.sleep(1.5)
     finally:
         router.close()
     return None
@@ -1346,8 +2041,14 @@ def _deconflict_place_props(
         else:
             pz = max(0.0, min(2.4, pz))
 
-        # Keep foreground actor stage corridor clear (`y <= 1.45` only allowed if small interactable or clear laterally)
-        min_y_allowed = 2.45 if hx >= 1.8 else (1.95 if hy >= 0.5 else (1.05 if is_small_reach else 1.75))
+        # Keep foreground actor stage corridor clear: buildings back at y>=4.5, desks/large props y>=1.75, seats y>=0.85
+        nm_desc_l = f"{nm} {desc}".lower()
+        if any(k in nm_desc_l for k in ("building", "house", "shop", "storefront", "bakery", "stall", "shelter", "depot", "warehouse", "cottage")):
+            min_y_allowed = 4.6
+        elif any(k in nm_desc_l for k in ("chair", "sofa", "couch", "stool", "bench")):
+            min_y_allowed = 0.85
+        else:
+            min_y_allowed = 2.55 if hx >= 1.8 else (1.85 if hy >= 0.5 else (1.05 if is_small_reach else 1.75))
         if py < min_y_allowed and (not is_small_reach or abs(px) < 0.20):
             py = min_y_allowed
 
@@ -1381,26 +2082,255 @@ def _push_actor_clear_of_props(
     pos_xyz: list[float],
     pcoords: dict[str, list[float]],
     prop_descs: dict[str, str],
+    *,
+    is_seated: bool = False,
 ) -> list[float]:
-    """Keep character inside open stage `[x in -1.45..0.85, y in 0.22..1.35]` outside every prop footprint."""
-    ax = round(max(-1.45, min(0.85, float(pos_xyz[0]))), 3)
-    ay = round(max(0.22, min(1.35, float(pos_xyz[1]))), 3)
-    az = max(0.0, min(0.8, float(pos_xyz[2])))
-    for p_nm, p_pt in pcoords.items():
-        if p_nm == "center":
-            continue
-        hx, hy = _prop_footprint(p_nm, prop_descs.get(p_nm, ""))
-        if abs(ax - p_pt[0]) < (hx + 0.46) and abs(ay - p_pt[1]) < (hy + 0.46):
-            front_y = p_pt[1] - (hy + 0.52)
-            if front_y >= 0.22:
-                ay = round(min(1.25, front_y), 3)
-            else:
-                side_x = (p_pt[0] - hx - 0.52) if p_pt[0] >= ax else (p_pt[0] + hx + 0.52)
-                if -1.45 <= side_x <= 0.85:
-                    ax = round(side_x, 3)
+    """Keep character standing cleanly on `z=0.0` inside `[x in -1.65..1.15, y in 0.22..1.45]` clear of props."""
+    ax = round(max(-1.65, min(1.15, float(pos_xyz[0]))), 3)
+    ay = round(max(0.22, min(1.45, float(pos_xyz[1]))), 3)
+    az = 0.0
+    for _ in range(3):
+        moved = False
+        for p_nm, p_pt in pcoords.items():
+            low_nm = p_nm.lower()
+            if p_nm == "center" or "clock" in low_nm or "lamp" in low_nm:
+                continue
+            if is_seated and any(s_tok in low_nm for s_tok in ("seat", "chair", "sofa", "couch", "bench", "stool")):
+                continue
+            hx, hy = _prop_footprint(p_nm, prop_descs.get(p_nm, ""))
+            pad_x = hx + 0.62
+            pad_y = hy + 0.62
+            if abs(ax - p_pt[0]) < pad_x and abs(ay - p_pt[1]) < pad_y:
+                front_y = p_pt[1] - (hy + 0.66)
+                if front_y >= 0.22:
+                    ay = round(min(1.40, front_y), 3)
                 else:
-                    ay = 0.22
+                    side_x = (p_pt[0] - hx - 0.66) if p_pt[0] >= ax else (p_pt[0] + hx + 0.66)
+                    if -1.65 <= side_x <= 1.15:
+                        ax = round(side_x, 3)
+                    else:
+                        ay = 0.22
+                moved = True
+        if not moved:
+            break
     return [ax, ay, az]
+
+
+def _compile_verbs_list(
+    raw_verbs: list[dict[str, Any]] | None,
+    script: VideoScript,
+    aligned_beats: list[AlignedBeat],
+    beat_place_key: dict[str, str],
+    prop_coords_by_place: dict[str, dict[str, list[float]]],
+    cast: dict[str, Any],
+    default_pkey: str,
+    total_end_sec: float,
+) -> list[dict[str, Any]]:
+    """Compile validated Three.js `verbs.mjs` specs from LLM blueprint + StoryboardBeat shot-table."""
+    out: list[dict[str, Any]] = []
+    valid_kinds = {
+        "hold_tool", "emit_at_tip", "launch_and_hit", "move_along_path",
+        "point_or_inspect", "react", "intercept_and_land",
+    }
+    valid_fx = {"sparks", "steam", "smoke", "dust", "snow", "water"}
+    default_who = next((w for w in cast if not str(w).startswith("extra_")), "actor_0")
+
+    static_bad_objs = {
+        "ground", "floor", "wall", "roof", "sky", "snow", "town", "street", "road",
+        "air", "camera", "painter1", "painter2", "painters",
+        "window", "diner_window", "door", "glass", "barrier", "counter", "booth", "median",
+        "cobblestone", "cobblestone street", "cobblestone_street", "sidewalk", "pavement", "plaza", "square",
+        "crowd", "exhausted_dancing_crowd", "dancing_crowd", "group", "people", "dancers", "victims", "townspeople", "villagers",
+    }
+    for rv in (raw_verbs or []):
+        if not isinstance(rv, dict):
+            continue
+        k = str(rv.get("kind") or "").strip().lower()
+        if k not in valid_kinds:
+            continue
+        if k == "launch_and_hit":
+            hit_ctx = f"{script.topic or ''} " + " ".join(f"{b.narration or ''} {getattr(b, 'action_target', '') or ''}" for b in script.beats)
+            if not any(w in hit_ctx.lower() for w in ("hit", "throw", "thrown", "crash", "smash", "bounce", "tire", "tyre", "ball", "rock", "brick", "struck", "fell", "drop", "टक्कर", "गिरा", "फेंक")):
+                continue
+        if k in ("move_along_path", "launch_and_hit", "hold_tool"):
+            obj_raw = str(rv.get("obj") or "").strip().lower()
+            bad_move = ("crowd", "people", "dancer", "victim", "cobblestone", "street", "road", "plaza", "square", "sidewalk", "fountain", "building", "shop", "house", "tree", "stone", "rock", "mountain")
+            if not obj_raw or obj_raw in static_bad_objs or (k == "move_along_path" and any(t in obj_raw for t in bad_move)):
+                continue
+        if k == "intercept_and_land":
+            fall_ctx = f"{script.topic or ''} " + " ".join(
+                f"{b.narration or ''} {getattr(b, 'action_target', '') or ''}" for b in script.beats
+            )
+            if not any(w in fall_ctx.lower() for w in ("fall", "fell", "drop", "sky", "catch", "rescue", "parachut", "roof", "गिर", "आसमान", "बचा", "दबोच")):
+                k = "point_or_inspect"
+            elif not rv.get("falling"):
+                fall_cast = [w for w in cast if not str(w).startswith("extra_") and w != default_who]
+                if fall_cast:
+                    rv = {**rv, "falling": fall_cast[:2]}
+        try:
+            t0 = round(max(0.0, min(total_end_sec - 0.2, float(rv.get("at_s", rv.get("at", 0.0))))), 3)
+            t1 = round(max(t0 + 0.35, min(total_end_sec, float(rv.get("until_s", rv.get("until", t0 + 2.2))))), 3)
+        except Exception:
+            continue
+        item: dict[str, Any] = {
+            "kind": k,
+            "at": {"s": t0} if t0 > 0 else 0,
+            "until": {"s": t1},
+        }
+        pl = str(rv.get("place") or default_pkey).strip().lower()
+        item["place"] = pl if pl in prop_coords_by_place else default_pkey
+        if rv.get("who") and str(rv["who"]) in cast:
+            item["who"] = str(rv["who"])
+        elif k in ("hold_tool", "point_or_inspect", "react", "intercept_and_land"):
+            item["who"] = default_who
+        for field in ("obj", "target", "hit_who", "hit_obj", "style", "color", "falling"):
+            if rv.get(field):
+                item[field] = rv[field]
+        for vec_field in ("from", "to", "at_pos", "catch_at", "land_at"):
+            val = rv.get(vec_field)
+            if isinstance(val, list) and len(val) >= 2:
+                item[vec_field] = [float(val[0]), float(val[1]), float(val[2]) if len(val) > 2 else 0.0]
+        if k == "emit_at_tip":
+            fk = str(rv.get("fx_kind") or "sparks").lower()
+            item["fx_kind"] = fk if fk in valid_fx else "sparks"
+        for opt_b in ("brake_dip", "face_motion"):
+            if opt_b in rv:
+                item[opt_b] = bool(rv[opt_b])
+        for opt_n in ("arc_h", "sky_height", "catch_u", "radius"):
+            if rv.get(opt_n) is not None:
+                try:
+                    item[opt_n] = float(rv[opt_n])
+                except Exception:
+                    pass
+        out.append(item)
+
+    # Merge beat-matched physics verbs whenever blueprint missed beat-level actions
+    by_id = {b.beat_id: b for b in script.beats}
+    for idx, ab in enumerate(aligned_beats):
+        sb = by_id.get(ab.beat_id)
+        if not sb:
+            continue
+        av = str(getattr(sb, "action_verb", "") or "").strip().lower()
+        tgt = str(getattr(sb, "action_target", "") or sb.prop or "").strip()
+        wfx = str(getattr(sb, "weather_fx", "") or "").strip().lower()
+        pl = beat_place_key.get(ab.beat_id, default_pkey)
+        pcoords = prop_coords_by_place.get(pl, {})
+        first_prop = next((k for k in pcoords if k.lower() not in static_bad_objs and k != "center"), "")
+        obj_name = "" if tgt.lower() in (static_bad_objs | {"center"}) else tgt
+        obj_name = obj_name or first_prop
+        t0 = round(max(0.0, ab.start_sec), 3)
+        t1 = round(max(t0 + 0.4, ab.end_sec), 3)
+        if not av:
+            nar_l = sb.narration.lower()
+            if any(w in nar_l for w in ("weld", "spark", "steam", "smoke", "coffee", "boiler", "वेल्ड", "कॉफ़ी", "चाय")):
+                av = "emit_at_tip"
+            elif any(w in nar_l for w in ("catch", "rescue", "falling", "saved", "दबोच", "पकड़", "लपट")):
+                av = "intercept_and_land"
+            elif any(w in nar_l for w in ("hit", "tire", "tyre", "struck", "throw", "thrown", "bounced", "टक्कर")):
+                av = "launch_and_hit"
+            elif any(w in nar_l for w in ("drove", "stopped", "truck", "car", "rolled", "convoy", "train", "रुका")):
+                av = "move_along_path"
+            elif any(w in nar_l for w in ("check", "inspect", "pointed", "looked")):
+                av = "point_or_inspect"
+            elif idx > 0 and idx % 2 == 1:
+                av = "react"
+        if av == "intercept_and_land":
+            fall_b_ctx = f"{sb.narration or ''} {getattr(sb, 'action_target', '') or ''}".lower()
+            if not any(w in fall_b_ctx for w in ("fall", "fell", "drop", "sky", "catch", "rescue", "parachut", "roof", "गिर", "आसमान", "बचा", "दबोच")):
+                av = "point_or_inspect"
+        if av not in valid_kinds:
+            continue
+        already_covered = any(
+            (0.0 if o.get("at") == 0 else float((o.get("at") or {}).get("s", 0.0))) <= t0 + 1.0
+            and float((o.get("until") or {}).get("s", 0.0)) >= t0 + 0.5
+            and (o.get("kind") == av or len(out) >= 5 and av == "react")
+            for o in out
+        )
+        if already_covered:
+            continue
+        spec: dict[str, Any] = {
+            "kind": av,
+            "place": pl,
+            "at": 0 if t0 <= 0.05 else {"s": t0},
+            "until": {"s": t1},
+        }
+        if av == "emit_at_tip":
+            spec["who"] = default_who
+            ctx_l = (obj_name + " " + sb.narration).lower()
+            is_weld = any(k in ctx_l for k in ("weld", "spark", "torch", "metal", "grind", "वेल्ड", "चिंगार"))
+            if is_weld:
+                spec["obj"] = "welding_torch" if "welding_torch" in pcoords else (obj_name or "welding_torch")
+                spec["fx_kind"] = "sparks"
+            else:
+                spec["obj"] = obj_name or "coffee_mug"
+                spec["fx_kind"] = "steam" if any(k in ctx_l for k in ("coffee", "tea", "mug", "cup", "cop", "chai")) else (wfx if wfx in valid_fx and wfx != "snow" else "sparks")
+        elif av == "move_along_path":
+            bad_move_terms = ("crowd", "people", "dancer", "victim", "cobblestone", "street", "road", "plaza", "square", "sidewalk", "fountain", "building", "shop", "house", "tree")
+            explicit_tgt = "" if tgt.lower() in (static_bad_objs | {"center"}) else tgt
+            veh_prop = explicit_tgt if (explicit_tgt and not any(t in explicit_tgt.lower() for t in bad_move_terms)) else ""
+            nar_low = (sb.narration or "").lower()
+            if not veh_prop and not any(v in nar_low for v in ("truck", "car", "bus", "train", "bike", "tire", "tyre", "wheel", "cart", "wagon", "plane", "boat", "ship")):
+                continue
+            spec["obj"] = veh_prop or first_prop or "hero_vehicle"
+            spec["from"] = [-2.8, 2.2, 0.0]
+            spec["to"] = [1.8, 2.2, 0.0]
+            spec["brake_dip"] = True
+        elif av == "launch_and_hit":
+            bad_proj = {
+                "ground", "floor", "wall", "roof", "sky", "town", "street", "road",
+                "window", "diner_window", "door", "glass", "barrier", "counter", "booth", "median",
+                "coffee_mug", "coffee", "mug", "cup", "broken_table", "table",
+            }
+            nar_l_proj = (sb.narration or "").lower()
+            proj_priority = ("tire", "tyre", "wheel", "rock", "stone", "ball", "bottle", "bomb", "missile", "debris", "bolt", "car", "crate")
+            cands = [obj_name] + [str(x) for x in (sb.story_objects or [])] + list(pcoords.keys())
+            picked_proj = ""
+            for pk_kw in proj_priority:
+                if pk_kw in nar_l_proj or any(pk_kw in c.lower() for c in cands if c):
+                    match_c = next((c for c in cands if c and pk_kw in c.lower() and c.lower() not in bad_proj and c in pcoords), "")
+                    if not match_c:
+                        match_c = next((c for c in cands if c and pk_kw in c.lower() and c.lower() not in bad_proj), "")
+                    if match_c:
+                        picked_proj = match_c
+                        break
+            if not picked_proj:
+                cand_proj = obj_name if (obj_name and obj_name.lower() not in bad_proj) else first_prop
+                picked_proj = cand_proj if (cand_proj and cand_proj.lower() not in bad_proj) else "loose_tire"
+            spec["obj"] = picked_proj
+            spec["from"] = [-1.4, 2.6, 0.35]
+            spec["target"] = [0.45, 0.95, 0.35]
+            spec["hit_who"] = default_who
+            hit_win = next((k for k in pcoords if any(w in k.lower() for w in ("window", "glass", "booth", "table", "counter"))), "")
+            if hit_win:
+                spec["hit_obj"] = hit_win
+            spec["arc_h"] = 1.4
+        elif av == "hold_tool":
+            spec["who"] = default_who
+            bad_actors = {"mechanic", "worker", "painter", "farmer", "officer", "driver", "person", "hero", "partner"}
+            tool_cand = obj_name if (obj_name and obj_name not in cast and obj_name.lower() not in bad_actors) else ""
+            ctx_tool = (obj_name + " " + sb.narration).lower()
+            if not tool_cand and any(k in ctx_tool for k in ("watch", "wristwatch", "timepiece", "घड़ी")):
+                tool_cand = next((k for k in pcoords if "watch" in k.lower()), "wristwatch")
+            elif not tool_cand and any(k in ctx_tool for k in ("coffee", "tea", "mug", "cup", "sip", "कॉफ़ी", "चाय")):
+                tool_cand = next((k for k in pcoords if any(m in k.lower() for m in ("coffee", "mug", "cup"))), "coffee_mug")
+            elif not tool_cand and any(k in ctx_tool for k in ("weld", "torch", "spark", "वेल्ड")):
+                tool_cand = "welding_torch"
+            spec["obj"] = tool_cand or (first_prop or "wrench_tool")
+        elif av == "point_or_inspect":
+            spec["who"] = default_who
+            spec["target"] = obj_name if obj_name in pcoords else (first_prop or [0.4, 1.4, 0.0])
+        elif av == "react":
+            spec["who"] = default_who
+        elif av == "intercept_and_land":
+            spec["who"] = default_who
+            fall_cast = [w for w in cast if not str(w).startswith("extra_") and w != default_who]
+            if fall_cast:
+                spec["falling"] = fall_cast[:2]
+            spec["catch_at"] = [0.0, 0.7, 1.45]
+            spec["land_at"] = [0.0, 0.7, 0.0]
+            spec["sky_height"] = 6.5
+        out.append(spec)
+    return out
 
 
 def _compile_blueprint_to_film_package(
@@ -1437,17 +2367,62 @@ def _compile_blueprint_to_film_package(
         cast["actor_0"] = {"puppet": "cast:khoddeder2", "height": 1.76, "heads_tall": 2.9}
     primary_who = next(iter(cast.keys()))
     full_story_low = (f"{script.topic} " + " ".join(b.narration for b in script.beats)).lower()
-    wants_crowd = any(k in full_story_low for k in ("logon", "people", "crowd", "public", "everyone", "sab", "army", "soldiers", "villagers", "media", "city", "town", "park"))
+    crowd_action_txt = " ".join(
+        f"{b.action or ''} {b.narration or ''}" for b in script.beats
+    ).lower()
+    crowd_scan_txt = re.sub(
+        r"(?:लोग\s+कहते|log\s+kehte|people\s+say|people\s+think|everyone\s+says)",
+        "",
+        f"{script.topic or ''} {crowd_action_txt}".lower(),
+    )
+    wants_crowd = any(len(b.cast or []) >= 3 for b in script.beats) or bool(
+        re.search(
+            r"\b(?:log|logon|people|crowd|group|public|everyone|dancers|danced|dance|villagers|townspeople|soldiers|army|students|workers|joined)\b|लोग|भीड़|सभी|नाच|शामिल",
+            crowd_scan_txt,
+        )
+    )
     extra_whos: list[str] = []
-    if wants_crowd and len(cast) < 4:
-        for ex_pup, ex_h in _BG_CROWD_ROTATION:
+    is_solo_story = bool(re.search(r"\b(?:alone|solo|by himself|by herself|empty diner)\b", full_story_low))
+    has_public_place = (not is_solo_story) and any(
+        any(k in f"{pk} {pv.get('biome', '')} {pv.get('set_brief', '')}".lower() for k in ("bus_stop", "bus stop", "bus", "street", "town", "market", "bazaar", "park", "plaza", "station", "square", "bank", "queue"))
+        for pk, pv in (bp.get("places") or {}).items()
+        if isinstance(pv, dict)
+    )
+    hero_gear_map = {
+        "cast:gamer": "cast:khoddeder2",
+        "cast:chef": "cast:khoddeder2",
+        "cast:doctor": "cast:khoddeder2",
+        "cast:scientist": "cast:khoddeder2",
+        "cast:mechanic": "cast:khoddeder2",
+        "cast:astronaut": "cast:khoddeder2",
+    }
+    hero_street_who: str | None = None
+    primary_pup = str((cast.get(primary_who) or {}).get("puppet") or "")
+    if primary_pup in hero_gear_map and has_public_place:
+        street_pup = hero_gear_map[primary_pup]
+        if street_pup in used_puppets:
+            street_pup = "cast:band" if "cast:band" not in used_puppets else "cast:rafi"
+        hero_street_who = f"{primary_who}_street"
+        cast[hero_street_who] = {"puppet": street_pup, "height": (cast[primary_who].get("height") or 1.76), "heads_tall": 2.9}
+        used_puppets.add(street_pup)
+
+    target_cast_total = 5 if wants_crowd else (4 if has_public_place else len(cast))
+    crowd_rotation = _HISTORICAL_CROWD_ROTATION if _is_historical_era(full_story_low) else [
+        ("form:lady", 1.68),
+        ("form:standard", 1.74),
+        ("cast:skater", 1.74),
+        ("cast:influencer", 1.66),
+        ("form:dad", 1.76),
+    ]
+    if (wants_crowd or has_public_place) and len(cast) < max(target_cast_total, len(cast) + 2):
+        for ex_pup, ex_h in crowd_rotation:
             if ex_pup in used_puppets:
                 continue
             ew = f"extra_{len(extra_whos)}"
             cast[ew] = {"puppet": ex_pup, "height": ex_h, "heads_tall": 2.9}
             used_puppets.add(ex_pup)
             extra_whos.append(ew)
-            if len(extra_whos) >= 2:
+            if len(extra_whos) >= (4 if wants_crowd else 2):
                 break
 
     raw_places = bp.get("places") or {}
@@ -1455,16 +2430,27 @@ def _compile_blueprint_to_film_package(
     place_specs: dict[str, dict[str, Any]] = {}
     prop_coords_by_place: dict[str, dict[str, list[float]]] = {}
     prop_descs_by_place: dict[str, dict[str, str]] = {}
+    allow_diner = _is_diner_story(full_story_low)
 
     for pkey_raw, pinfo in raw_places.items():
         if not isinstance(pinfo, dict):
             continue
         pkey = re.sub(r"[^a-zA-Z0-9_]+", "_", str(pkey_raw).strip()).strip("_").lower() or f"place_{len(places) + 1}"
+        # Redirect hallucinated diner_interior OR office_interior in non-diner historical research/town stories into scholar_study/town_square
+        if not allow_diner and any(k in f"{pkey} {pinfo.get('biome', '')}".lower() for k in ("diner", "cafe", "restaurant")):
+            pkey = "scholar_study" if any(k in full_story_low for k in ("expert", "historian", "scientist", "study", "doctor", "research")) else "town_square"
+            pinfo = {
+                **pinfo,
+                "biome": "scholar_study" if pkey == "scholar_study" else "town_street",
+                "set_brief": pinfo.get("set_brief") or "Historical town / scholar study interior with archive books and street map",
+            }
+        elif _is_historical_era(full_story_low) and pinfo.get("biome") == "office_interior":
+            pinfo = {**pinfo, "biome": "scholar_study", "set_brief": pinfo.get("set_brief") or "16th-century candlelit wooden scholar study with bookshelves and chronicle parchment"}
         light = str(pinfo.get("light") or "day").lower()
-        if light not in ("day", "morning", "golden", "night", "interior"):
+        if light not in ("day", "morning", "sunrise", "golden", "night", "interior"):
             light = "day"
-        sky_kind = str(pinfo.get("sky_kind") or ("night-storm" if light == "night" else ("dusk-storm" if light == "golden" else "clear-day"))).lower()
-        if sky_kind not in ("clear-day", "dusk-storm", "night-storm"):
+        sky_kind = str(pinfo.get("sky_kind") or ("night-storm" if light == "night" else ("sunrise" if light == "sunrise" else ("golden-sunset" if light == "golden" else "clear-day")))).lower()
+        if sky_kind not in ("clear-day", "sunrise", "golden-sunset", "dusk-storm", "night-storm"):
             sky_kind = "clear-day"
         try:
             bdrop = float(pinfo.get("backdrop") or (7.5 if light == "interior" else 13.0))
@@ -1489,14 +2475,69 @@ def _compile_blueprint_to_film_package(
 
     if not places:
         return None
-    # If LLM emitted only 1 place for a >= 5 beat story, synthesize a distinct visual chapter place so scenery/lighting evolves
+    # Enforce clean indoor/outdoor set separation if StoryboardBeats span BOTH indoor & outdoor biomes!
+    beat_pclasses = [classify_v11_place(b, script.topic) for b in script.beats]
+    indoor_biomes = [p for p in beat_pclasses if p.get("light") == "interior"]
+    outdoor_biomes = [p for p in beat_pclasses if p.get("light") != "interior"]
+    has_indoor_key = any(v.get("light") == "interior" for v in places.values())
+    has_outdoor_key = any(v.get("light") != "interior" for v in places.values())
+    if indoor_biomes and not has_indoor_key:
+        in_b = indoor_biomes[0].get("biome") or "diner_interior"
+        in_key = re.sub(r"[^a-zA-Z0-9_]+", "_", in_b).lower()
+        if in_key in places:
+            in_key = f"{in_key}_room"
+        places[in_key] = {"set": in_key, "light": "interior", "sky_kind": "clear-day", "backdrop": 7.5}
+        place_specs[in_key] = {
+            "biome": in_b,
+            "weather_fx": "none",
+            "kind": "interior",
+            "light": "interior",
+            "sky_kind": "clear-day",
+            "set_brief": f"Bright enclosed indoor {in_b.replace('_', ' ')} room with counters, booths, coffee mug, and framed window looking outside",
+            "props": [p for p in place_specs[next(iter(place_specs))].get("props", []) if any(k in str(p.get("name", "")).lower() for k in ("mug", "coffee", "cup", "watch", "desk", "booth", "table", "window", "clock"))],
+        }
+        prop_coords_by_place[in_key] = {p["name"]: list(p.get("pos") or [0.0, 1.5, 0.0]) for p in place_specs[in_key]["props"] if isinstance(p, dict) and p.get("name")}
+        prop_descs_by_place[in_key] = {p["name"]: str(p.get("desc") or "") for p in place_specs[in_key]["props"] if isinstance(p, dict) and p.get("name")}
+    if outdoor_biomes and not has_outdoor_key:
+        out_b = outdoor_biomes[0].get("biome") or "highway_road"
+        out_key = re.sub(r"[^a-zA-Z0-9_]+", "_", out_b).lower()
+        if out_key in places:
+            out_key = f"{out_key}_out"
+        places[out_key] = {"set": out_key, "light": "day", "sky_kind": "clear-day", "backdrop": 13.0}
+        place_specs[out_key] = {
+            "biome": out_b,
+            "weather_fx": outdoor_biomes[0].get("weather_fx", "none"),
+            "kind": "street",
+            "light": "day",
+            "sky_kind": "clear-day",
+            "set_brief": f"Bright daylight outdoor {out_b.replace('_', ' ')} with asphalt road, truck, and loose rolling tire",
+            "props": [p for p in place_specs[next(iter(place_specs))].get("props", []) if any(k in str(p.get("name", "")).lower() for k in ("tire", "truck", "bolt", "axle", "median", "road", "car", "wheel", "storefront"))],
+        }
+        prop_coords_by_place[out_key] = {p["name"]: list(p.get("pos") or [0.0, 2.0, 0.0]) for p in place_specs[out_key]["props"] if isinstance(p, dict) and p.get("name")}
+        prop_descs_by_place[out_key] = {p["name"]: str(p.get("desc") or "") for p in place_specs[out_key]["props"] if isinstance(p, dict) and p.get("name")}
+    if any(p.get("biome") == "game_world" for p in beat_pclasses) and not any(
+        "game_world" in f"{k} {v.get('biome', '')}".lower() for k, v in place_specs.items()
+    ):
+        places["game_world"] = {"set": "game_world", "light": "day", "sky_kind": "sunrise", "backdrop": 12.0}
+        place_specs["game_world"] = {
+            "biome": "game_world",
+            "weather_fx": "none",
+            "kind": "game_world",
+            "light": "day",
+            "sky_kind": "sunrise",
+            "set_brief": "Vibrant colorful glowing 3D video game world with bonus crates, portal arch, and floating gold reward orbs",
+            "props": [{"name": "game_portal", "pos": [0.0, 3.8, 1.4], "desc": "Glowing arcade portal arch and gold coin rewards"}],
+        }
+        prop_coords_by_place["game_world"] = {"game_portal": [0.0, 3.8, 1.4]}
+        prop_descs_by_place["game_world"] = {"game_portal": "Glowing arcade portal arch and gold coin rewards"}
+    # If LLM emitted only 1 place for a uniform-biome >= 5 beat story, synthesize a distinct chapter lighting variation
     if len(places) == 1 and len(aligned_beats) >= 5 and len(bp.get("shots") or []) >= 2:
         only_key = next(iter(places.keys()))
-        mid_key = f"{only_key.rsplit('_', 1)[0]}_golden" if not only_key.endswith("_golden") else f"{only_key.rsplit('_', 1)[0]}_morning"
-        mid_light = "golden" if places[only_key]["light"] != "golden" else "morning"
-        mid_sky = "dusk-storm" if mid_light == "golden" else "clear-day"
+        mid_key = f"{only_key.rsplit('_', 1)[0]}_morning" if not only_key.endswith("_morning") else f"{only_key.rsplit('_', 1)[0]}_golden"
+        mid_light = "morning" if places[only_key]["light"] != "morning" else "day"
+        mid_sky = "clear-day"
         places[mid_key] = {
-            "set": mid_key,
+            "set": only_key,
             "light": mid_light,
             "sky_kind": mid_sky,
             "backdrop": places[only_key]["backdrop"],
@@ -1536,8 +2577,8 @@ def _compile_blueprint_to_film_package(
         beat_map_bp = {b.beat_id: b for b in script.beats}
         place_keys_list = list(places.keys())
         cast_keys_list = list(cast.keys())
-        alt_poses = ["m:inspect/A+props", "point_out", "m:write/A", "hands_hips", "lean_in", "m:react/idea", "hold_out", "m:react/stomp"]
-        alt_faces = ["k:standard", "k:smirk", "k:angry", "k:surprised", "k:happy", "k:open"]
+        alt_poses = ["m:board/A", "point_out", "m:write/A", "hands_hips", "lean_in", "m:react/idea", "hold_out", "m:react/stomp"]
+        alt_faces = ["k:standard", "k:smirk", "k:open", "k:surprised", "k:happy", "k:sad"]
         alt_frames = ["W", "M", "W", "O", "W", "M"]
         for b_idx, ab in enumerate(aligned_beats):
             b_st = max(last_cov_s, float(ab.start_sec))
@@ -1561,16 +2602,21 @@ def _compile_blueprint_to_film_package(
             second_who = next((w for w in cast_keys_list if w != subj_pick), None)
             pos_main = [-0.45, 0.78, 0.0] if subj_pick == primary_who else [-1.05, 0.85, 0.0]
             syn_pose = alt_poses[b_idx % len(alt_poses)]
-            if any(k in narr_low for k in ("chalk", "wipe", "scrub", "draw", "scribbl", "mark", "write", "sign")):
+            if any(k in narr_low for k in ("sip", "coffee", "tea", "mug", "cup", "drink")):
+                syn_pose = "m:drink/A"
+            elif any(k in narr_low for k in ("chalk", "wipe", "scrub", "draw", "scribbl", "mark", "write", "sign")):
                 syn_pose = "m:pieces/stroke+props"
             elif any(k in narr_low for k in ("tap", "scan", "point", "inspect", "meter", "valve", "check", "rim", "tire")):
                 syn_pose = "m:pieces/tap+props"
-            elif any(k in narr_low for k in ("slap", "slam", "hit", "stamp", "bang", "ticket")):
+            elif any(k in narr_low for k in ("slap", "slam", "hit", "stamp", "bang", "ticket", "crash", "smash")):
                 syn_pose = "m:pieces/hit+props"
+            elif any(k in narr_low for k in ("drop", "shock", "rebound", "panic", "fell", "fall")):
+                syn_pose = "flinch"
             elif any(k in narr_low for k in ("realiz", "aha", "idea", "clue", "knew", "caught")):
                 syn_pose = "m:pieces/gotit+props"
-            elif is_final:
+            elif is_final and not any(k in narr_low for k in ("drop", "shock", "panic", "crash")):
                 syn_pose = "m:pieces/toldyou+props"
+            syn_face = choose_v11_story_face(sb.mood if sb else "neutral", pose=syn_pose, is_punch=is_final)
             syn_acts: list[dict[str, Any]] = [
                 {
                     "who": subj_pick,
@@ -1579,11 +2625,14 @@ def _compile_blueprint_to_film_package(
                     "view": "34",
                     "dir": 1 if pos_main[0] < 0 else -1,
                     "pose": syn_pose,
-                    "face": "k:happy" if is_final else ("k:surprised" if "uv" in narr_low or "lit" in narr_low else alt_faces[b_idx % len(alt_faces)]),
+                    "face": syn_face,
                     "say": is_dlg,
                     "hand_at_prop": t_prop if t_prop != "center" and ("aim" in narr_low or "chalk" in narr_low or "tire" in narr_low or "rim" in narr_low or "pen" in narr_low or syn_pose.startswith("m:pieces/")) else "",
                 }
             ]
+            if any(k in narr_low for k in ("sip", "coffee", "tea", "mug", "cup", "drink")):
+                syn_acts[0]["prop"] = "tea"
+                syn_acts[0]["hand"] = "R"
             if second_who:
                 syn_acts.append({
                     "who": second_who,
@@ -1591,11 +2640,11 @@ def _compile_blueprint_to_film_package(
                     "pos": [0.15, 0.82, 0.0] if subj_pick != primary_who else [-1.15, 0.90, 0.0],
                     "view": "34",
                     "dir": -1 if subj_pick != primary_who else 1,
-                    "pose": "shrug" if is_final else ("hands_hips" if b_idx % 2 == 0 else "lean_in"),
-                    "face": "k:surprised" if is_final else alt_faces[(b_idx + 2) % len(alt_faces)],
+                    "pose": "flinch" if any(k in narr_low for k in ("drop", "shock", "crash", "hit")) else ("hands_hips" if b_idx % 2 == 0 else "lean_in"),
+                    "face": choose_v11_story_face("shocked" if any(k in narr_low for k in ("drop", "shock", "crash", "hit")) else (sb.mood if sb else "curious"), is_partner=True),
                     "say": False,
                 })
-            # Mid-beat pose/expression beat so acting stays alive on >= 1.7s shots
+            # Mid-beat pose/expression beat preserving story emotion
             if (b_en - b_st) >= 1.7:
                 syn_acts.append({
                     "who": subj_pick,
@@ -1603,8 +2652,8 @@ def _compile_blueprint_to_film_package(
                     "pos": pos_main,
                     "view": "34",
                     "dir": 1 if b_idx % 2 == 0 else -1,
-                    "pose": alt_poses[(b_idx + 3) % len(alt_poses)],
-                    "face": alt_faces[(b_idx + 1) % len(alt_faces)],
+                    "pose": "hand_mouth" if syn_pose == "flinch" else alt_poses[(b_idx + 3) % len(alt_poses)],
+                    "face": syn_face,
                     "say": is_dlg,
                 })
             raw_shots.append({
@@ -1640,6 +2689,11 @@ def _compile_blueprint_to_film_package(
                 for a in orig_acts
                 if (ci == 0 and float(a.get("at_s") or c_t0) < c_t1) or (c_t0 <= float(a.get("at_s") or c_t0) < c_t1)
             ]
+            # Carry the active acting pose & emotion across subdivided chunks so climax flinch/shock never resets to point_out!
+            if not chunk_acts and orig_acts:
+                seed_act = dict(orig_acts[-1])
+                seed_act["at_s"] = round(c_t0, 3)
+                chunk_acts = [seed_act]
             c_fr = base_fr if ci == 0 else ("M" if (base_fr == "W" and ci % 2 == 1) else "W")
             expanded_shots.append({
                 **sh_raw,
@@ -1657,6 +2711,7 @@ def _compile_blueprint_to_film_package(
 
     current_take: dict[str, Any] | None = None
     current_take_start_s = 0.0
+    prev_shot_pkey: str | None = None
     last_pos_by_who: dict[str, list[float]] = {}
     currently_visible: dict[str, list[float]] = {}
     last_act_time_by_who: dict[str, float] = {}
@@ -1669,7 +2724,28 @@ def _compile_blueprint_to_film_package(
     for s_idx, sh in enumerate(raw_shots):
         pk_cand = raw_pkey_map.get(str(sh.get("place") or "").strip().lower(), default_pkey)
         pkey = pk_cand if pk_cand in places else default_pkey
-        if len(places) == 2 and pkey == default_pkey and (len(raw_shots) // 3) <= s_idx < (2 * len(raw_shots) // 3):
+        sh_mid = 0.5 * (float(sh.get("t_start") or 0.0) + float(sh.get("t_end") or 0.0))
+        mid_ab = next((ab for ab in aligned_beats if ab.start_sec <= sh_mid <= ab.end_sec), None)
+        if mid_ab and beat_pclasses:
+            ab_idx = aligned_beats.index(mid_ab) if mid_ab in aligned_beats else 0
+            b_cls = beat_pclasses[min(ab_idx, len(beat_pclasses) - 1)]
+            want_int = b_cls.get("light") == "interior"
+            cur_int = places[pkey].get("light") == "interior"
+            want_biome = str(b_cls.get("biome") or b_cls.get("kind") or "").lower()
+            cur_biome = f"{pkey} {place_specs.get(pkey, {}).get('biome', '')}".lower()
+            if want_int != cur_int or (want_biome == "game_world" and "game_world" not in cur_biome):
+                match_k = next(
+                    (
+                        k
+                        for k, v in places.items()
+                        if (v.get("light") == "interior") == want_int
+                        and (not want_biome or want_biome.split("_")[0] in f"{k} {place_specs.get(k, {}).get('biome', '')}".lower())
+                    ),
+                    None,
+                ) or next((k for k, v in places.items() if (v.get("light") == "interior") == want_int), None)
+                if match_k:
+                    pkey = match_k
+        elif len(places) == 2 and pkey == default_pkey and (len(raw_shots) // 3) <= s_idx < (2 * len(raw_shots) // 3):
             alt_keys = [k for k in places if k != default_pkey]
             if alt_keys:
                 pkey = alt_keys[0]
@@ -1702,6 +2778,48 @@ def _compile_blueprint_to_film_package(
         if subj_who not in cast:
             subj_who = primary_who
 
+        beat_by_id_pre = {b.beat_id: b for b in script.beats}
+        cur_sb_pre = beat_by_id_pre.get(mid_ab.beat_id) if mid_ab else None
+        place_biome_l = (pkey + " " + str(place_specs.get(pkey, {}).get("biome", "")) + " " + str(place_specs.get(pkey, {}).get("set_brief", ""))).lower()
+        place_light_l = str(place_specs.get(pkey, {}).get("light") or "day").lower()
+        cur_nar_l = (cur_sb_pre.narration or "").lower() if cur_sb_pre else ""
+        is_private_room = place_light_l == "interior" or any(bk in place_biome_l for bk in ("gaming", "bedroom", "living_room", "study", "bathroom"))
+        is_public_place = (not is_private_room) and ("alone" not in cur_nar_l and "empty" not in cur_nar_l) and any(
+            bk in place_biome_l for bk in ("bus_stop", "bus stop", "street", "town", "market", "park", "plaza", "station", "square")
+        )
+        # Switch hero outfit cleanly between gaming/gear rooms and everyday street/bank/market scenes
+        active_hero = primary_who
+        if hero_street_who and any(bk in place_biome_l for bk in ("bus", "street", "town", "market", "bazaar", "cafe", "diner", "park", "living", "waiting", "bank", "queue", "station")):
+            nar_gear = cur_sb_pre and any(gk in (cur_sb_pre.narration or "").lower() for gk in ("headset", "headphones", "controller", "gaming chair", "गेम खेलते"))
+            if not nar_gear and not any(gk in place_biome_l for gk in ("gaming", "bedroom")):
+                active_hero = hero_street_who
+        if subj_who == primary_who:
+            subj_who = active_hero
+
+        is_place_cut = bool(s_idx > 0 and prev_shot_pkey is not None and pkey != prev_shot_pkey)
+        cut_pre_at = round(max(0.0, t_start - 0.10), 3) if is_place_cut else round(t_start, 3)
+
+        # Ensure inactive hero outfit swaps cleanly OFF-stage before place cut so two hero clones never overlap,
+        # and prevent secondary room characters from teleporting into an unrelated next room unless explicitly staged there.
+        if is_place_cut:
+            raw_whos_next = {str(ra.get("who") or "").strip() for ra in (sh.get("acts") or []) if isinstance(ra, dict) and ra.get("visible", True)}
+            for cv_who in list(currently_visible.keys()):
+                if cv_who not in (primary_who, hero_street_who, subj_who) and cv_who not in raw_whos_next:
+                    currently_visible.pop(cv_who, None)
+                    acts.append({"who": cv_who, "at": {"s": cut_pre_at}, "visible": False})
+        if hero_street_who and is_place_cut:
+            inactive_hero = hero_street_who if active_hero == primary_who else primary_who
+            if inactive_hero in currently_visible:
+                currently_visible.pop(inactive_hero, None)
+                acts.append({"who": inactive_hero, "at": {"s": cut_pre_at}, "visible": False})
+        prev_shot_pkey = pkey
+
+        # Role-aware secondary character visibility: hide partners unless they belong in this beat/place
+        cur_beat_cast_roles = " ".join(f"{getattr(c, 'name', '')} {getattr(c, 'role', '')}" for c in ((cur_sb_pre.cast if cur_sb_pre else None) or [])).lower()
+        allow_secondary_in_scene = (not is_private_room) or (len((cur_sb_pre.cast if cur_sb_pre else None) or []) >= 2) or any(
+            kw in f"{cur_beat_cast_roles} {cur_nar_l}" for kw in ("friend", "partner", "boss", "mom", "dad", "officer", "cop", "waiter", "barista", "crowd", "people", "everyone")
+        )
+
         def _vec3(v: Any, fallback: list[float]) -> list[float]:
             if isinstance(v, list) and len(v) >= 3:
                 try:
@@ -1715,45 +2833,164 @@ def _compile_blueprint_to_film_package(
         shot_visible_whos: list[str] = []
         shot_visible_pos: list[list[float]] = []
         hidden_on_o: set[str] = set()
+        seat_claimed_by: str | None = None
         for a_idx, raw_act in enumerate(sh.get("acts") or []):
             if not isinstance(raw_act, dict):
                 continue
             who = str(raw_act.get("who") or subj_who).strip()
+            if who == primary_who and active_hero != primary_who:
+                who = active_hero
             if who not in cast:
                 continue
             seen_whos_in_shot.add(who)
             visible = bool(raw_act.get("visible", True))
-            at_s = round(max(t_start, min(t_end - 0.15, float(raw_act.get("at_s") or t_start))), 3)
+            if who != active_hero and who not in extra_whos and not allow_secondary_in_scene and not is_public_place:
+                visible = False
+            raw_at_f = float(raw_act.get("at_s") or t_start)
+            at_s = cut_pre_at if (is_place_cut and (a_idx == 0 or raw_at_f <= t_start + 0.06)) else round(max(t_start, min(t_end - 0.15, raw_at_f)), 3)
             at_val: Any = 0 if (s_idx == 0 and a_idx == 0 and at_s <= 0.08) else {"s": at_s}
 
+            # Fix sudden character appear/disappear popping: keep hero continuously visible; never drag unneeded extras into private rooms!
             if not visible:
-                currently_visible.pop(who, None)
-                acts.append({"who": who, "at": at_val, "visible": False})
-                continue
+                if who == active_hero or (who not in extra_whos and allow_secondary_in_scene and who in currently_visible and current_take is not None and current_take["place"] == pkey):
+                    visible = True
+                else:
+                    currently_visible.pop(who, None)
+                    acts.append({"who": who, "at": at_val, "visible": False})
+                    continue
 
-            pos_xyz = _vec3(raw_act.get("pos"), last_pos_by_who.get(who, [-0.65 if who == primary_who else 0.35, 0.68, 0.0]))
-            pos_xyz = _push_actor_clear_of_props(pos_xyz, pcoords, pdescs)
-            # Keep multiple standing actors separated by >= 0.65m so bodies never intersect
+            pose = _sanitize_v11_pose(raw_act.get("pose"))
+            if pose.startswith("m:inspect") and not any(k in cur_nar_l for k in ("clue", "detective", "magnif", "forensic", "fingerprint", "सुराग", "जांच")):
+                pose = "point_out"
+            is_chair_room = any(bk in place_biome_l for bk in ("gaming", "office", "study", "desk", "living", "bedroom", "waiting", "bus_stop", "bus stop"))
+            if cur_sb_pre is not None and who == subj_who and pose in ("stand", "hands_hips", "point_out", "lean_in", "wait", "m:wait/C", "m:idle/A", "hold_watch"):
+                pre_txt = f"{getattr(cur_sb_pre, 'action', '') or ''} {cur_sb_pre.narration or ''} {' '.join(getattr(cur_sb_pre, 'story_objects', None) or [])}".lower()
+                if is_chair_room and (
+                    getattr(cur_sb_pre, "action", "").lower() == "sit"
+                    or re.search(r"\b(?:sit|sat|chair|sofa|couch|bench)\b", pre_txt)
+                    or any(k in pre_txt for k in ("laptop", "code", "coding", "type", "typing", "video game", "gaming", "controller", "sits down", "sitting", "seated", "बैठ", "बैठा", "बैठते", "कुर्सी", "सोफा", "सोफ़ा", "गेम"))
+                ):
+                    pose = "sit_chair"
+
+            pos_xyz = _vec3(raw_act.get("pos"), last_pos_by_who.get(who, [-0.65 if who == active_hero else 0.35, 0.68, 0.0]))
+            # Zones3D built-in rooms place chair_seat=[0.08, 0.92, 0.46], sofa_seat=[0.25, 1.05, 0.44], bus_stop bench=[-0.15, 1.12, 0.50].
+            if "living" in place_biome_l:
+                seat_pt = [0.25, 1.05, 0.44]
+            elif "bus" in place_biome_l and "stop" in place_biome_l:
+                seat_pt = [-0.15, 1.12, 0.50]
+            elif is_chair_room:
+                seat_pt = [0.08, 0.92, 0.46]
+            else:
+                seat_pt = pcoords.get("chair_seat") or pcoords.get("sofa_seat") or pcoords.get("bench_seat")
+                if not seat_pt:
+                    for ck, cv in pcoords.items():
+                        if any(st in ck.lower() for st in ("chair", "sofa", "couch", "bench", "stool")):
+                            seat_pt = cv
+                            break
+            if pose == "sit" and is_chair_room and seat_pt:
+                pose = "sit_chair"
+            if pose in ("sit_chair", "sit", "m:sit/A", "m:sit/B", "m:sit/C") and not seat_pt:
+                # Never sit in thin air outdoors / in game_world when there is no seat prop!
+                pose = "cheer" if "game_world" in place_biome_l else "stand"
+            # m:wait/* animations assume a chair seat (y=190 crouch in emo_wait.mjs); standing waits shrink/sink the character!
+            if pose.startswith("m:wait") and pose not in ("sit_chair", "sit"):
+                pose = "m:shrug/A" if who == subj_who else "hands_hips"
+            if seat_pt and pose in ("sit_chair", "sit", "m:sit/A", "m:sit/B", "m:sit/C") and seat_claimed_by in (None, who):
+                # Only ONE actor may occupy a single room seat per shot; clamp cleanly onto front lip
+                if who == subj_who or not any(str(ra.get("who") or subj_who) == subj_who and "sit" in str(ra.get("pose") or "") for ra in (sh.get("acts") or []) if isinstance(ra, dict)):
+                    seat_claimed_by = who
+                    pos_xyz = [round(float(seat_pt[0]), 3), round(max(0.25, float(seat_pt[1]) - 0.28), 3), 0.0]
+                else:
+                    pose = "stand"
+                    clr_coords = dict(pcoords)
+                    if is_chair_room and "chair_seat" not in clr_coords and "sofa_seat" not in clr_coords and seat_pt:
+                        clr_coords["chair_seat"] = seat_pt
+                    pos_xyz = _push_actor_clear_of_props(pos_xyz, clr_coords, pdescs, is_seated=False)
+                    if seat_pt and abs(pos_xyz[0] - seat_pt[0]) < 0.85 and abs(pos_xyz[1] - seat_pt[1]) < 0.85:
+                        pos_xyz = [round(max(-1.35, float(seat_pt[0]) - 0.96), 3), round(max(0.45, float(seat_pt[1]) - 0.16), 3), 0.0]
+            else:
+                if pose in ("sit_chair", "sit", "m:sit/A", "m:sit/B", "m:sit/C") and seat_claimed_by not in (None, who):
+                    pose = "stand"
+                # Merge canonical chair_seat into clearance props AND push standing actors clear to the LEFT of the chair/bench!
+                clr_coords = dict(pcoords)
+                if is_chair_room and "chair_seat" not in clr_coords and "sofa_seat" not in clr_coords and seat_pt:
+                    clr_coords["chair_seat"] = seat_pt
+                pos_xyz = _push_actor_clear_of_props(pos_xyz, clr_coords, pdescs, is_seated=pose in ("sit_chair", "sit", "m:sit/A", "m:sit/B", "m:sit/C"))
+                if seat_pt and abs(pos_xyz[0] - seat_pt[0]) < 0.85 and abs(pos_xyz[1] - seat_pt[1]) < 0.85:
+                    pos_xyz = [round(max(-1.35, float(seat_pt[0]) - 0.96), 3), round(max(0.45, float(seat_pt[1]) - 0.16), 3), 0.0]
+            # Keep multiple standing actors well separated by >= 0.95m horizontally so hats/props never stack over faces
             for ow, op in currently_visible.items():
-                if ow != who and abs(op[0] - pos_xyz[0]) < 0.65 and abs(op[1] - pos_xyz[1]) < 0.55:
-                    shift = 0.72 if pos_xyz[0] >= op[0] else -0.72
-                    pos_xyz[0] = round(max(-1.45, min(0.85, op[0] + shift)), 3)
+                if ow != who and abs(op[0] - pos_xyz[0]) < 0.95 and abs(op[1] - pos_xyz[1]) < 0.72:
+                    shift = 1.05 if pos_xyz[0] >= op[0] else -1.05
+                    pos_xyz[0] = round(max(-1.65, min(1.55, op[0] + shift)), 3)
             prev_p = last_pos_by_who.get(who)
-            # Ensure characters walk dynamically between beats/props instead of staying frozen on one coordinate
-            if s_idx > 0 and prev_p and abs(prev_p[0] - pos_xyz[0]) <= 0.12 and abs(prev_p[1] - pos_xyz[1]) <= 0.12 and who == subj_who and at_s > 0.25:
+            # Ensure characters walk dynamically between beats/props instead of staying frozen on one coordinate (unless seated!)
+            is_seated_pose = pose in ("sit_chair", "sit", "m:sit/A", "m:sit/B", "m:sit/C", "m:desk/A", "m:desk/B", "m:desk/C")
+            if (not is_seated_pose) and s_idx > 0 and prev_p and abs(prev_p[0] - pos_xyz[0]) <= 0.12 and abs(prev_p[1] - pos_xyz[1]) <= 0.12 and who == subj_who and at_s > 0.25:
                 step_dir = -0.46 if prev_p[0] > 0.15 else 0.46
                 cand_xyz = _push_actor_clear_of_props([prev_p[0] + step_dir, prev_p[1] + (0.18 if s_idx % 2 == 1 else -0.18), 0.0], pcoords, pdescs)
-                if not any(abs(op[0] - cand_xyz[0]) < 0.62 and abs(op[1] - cand_xyz[1]) < 0.50 for ow, op in currently_visible.items() if ow != who):
+                if not any(abs(op[0] - cand_xyz[0]) < 0.92 and abs(op[1] - cand_xyz[1]) < 0.65 for ow, op in currently_visible.items() if ow != who):
                     pos_xyz = cand_xyz
-            should_walk = bool(prev_p and (abs(prev_p[0] - pos_xyz[0]) > 0.20 or abs(prev_p[1] - pos_xyz[1]) > 0.20) and (at_s > 0.15))
+            should_walk = bool((not is_seated_pose) and prev_p and (abs(prev_p[0] - pos_xyz[0]) > 0.20 or abs(prev_p[1] - pos_xyz[1]) > 0.20) and (at_s > 0.15))
             last_pos_by_who[who] = list(pos_xyz)
             currently_visible[who] = list(pos_xyz)
             if who not in shot_visible_whos:
                 shot_visible_whos.append(who)
                 shot_visible_pos.append(pos_xyz)
 
-            pose = _sanitize_v11_pose(raw_act.get("pose"))
             face = _sanitize_v11_face(raw_act.get("face"), is_punch=(s_idx == len(raw_shots) - 1))
+            # Sync facial expression strictly to beat mood + narration so random teeth-gritting never leaks onto calm/waiting/happy beats!
+            beat_by_id_lk = {b.beat_id: b for b in script.beats}
+            cur_sb_lk = beat_by_id_lk.get(mid_ab.beat_id) if mid_ab else None
+            if cur_sb_lk is not None:
+                sb_mood_l = (cur_sb_lk.mood or "").lower()
+                sb_nar_l = (cur_sb_lk.narration or "").lower()
+                is_genuinely_angry = sb_mood_l in ("angry", "furious", "annoyed", "frustrated") or any(
+                    k in sb_nar_l for k in ("angry", "furious", "mad ", "annoy", "rage", "hate", "गुस्सा", "नाराज़", "चिढ़")
+                )
+                if face in ("k:angry", "rage") and not is_genuinely_angry:
+                    face = "k:standard"
+                is_climax_shock = sb_mood_l in ("shock", "shocked", "panic", "wide_eyed", "stunned") or any(
+                    k in sb_nar_l for k in ("crash", "smash", "shatter", "scream", "terror", "vanish", "disappear", "horror", "गायब", "हैरान", "दंग")
+                )
+                is_fun_happy = sb_mood_l in ("happy", "excited", "celebrate", "laughing") or any(
+                    k in sb_nar_l for k in ("fun", "laugh", "happy", "enjoy", "reward", "coin", "trophy", "game world", "मज़ा", "मज़े", "खुश", "इनाम", "हँस", "सोने", "रंगीन")
+                )
+                is_bored_wait = any(
+                    k in sb_nar_l for k in ("wait", "waiting", "bored", "empty room", "slow second", "barely moves", "five years", "इंतज़ार", "बोर", "धीम", "गिनते", "सालों जैसा")
+                )
+                is_curious_q = any(
+                    k in sb_nar_l for k in ("how ", "why ", "helicopter", "different", "side by side", "कैसे", "क्यों", "हेलिकॉप्टर", "बगल")
+                )
+                if is_climax_shock:
+                    if face in ("k:standard", "k:smirk", "k:happy", "k:sad"):
+                        face = choose_v11_story_face("shocked", pose=pose, is_punch=True)
+                    if sb_mood_l in ("shock", "shocked", "panic") and pose in ("point_out", "hands_hips", "stand"):
+                        pose = "flinch"
+                elif is_bored_wait:
+                    if face in ("k:angry", "rage", "k:happy", "k:smirk", "k:surprised", "k:open", "k:standard"):
+                        face = "k:sad"
+                elif is_fun_happy:
+                    if face in ("k:angry", "rage", "k:sad", "k:standard"):
+                        face = "k:happy"
+                elif is_curious_q and face in ("k:angry", "rage", "k:sad"):
+                    face = "k:open"
+                elif s_idx == len(raw_shots) - 1 and face in ("k:angry", "rage", "k:sad"):
+                    face = "k:smirk"
+                elif sb_mood_l in ("smug", "calm", "deadpan") and face in ("jawdrop", "scream", "omg", "terrified"):
+                    face = choose_v11_story_face(sb_mood_l, pose=pose, is_punch=False)
+            # puppets.mjs FORM_SET forms (dad, lady, kid, elder) do not accept k:* calm faces -> map cleanly to memes faces
+            who_puppet = str((cast.get(who) or {}).get("puppet") or "")
+            if who_puppet in ("form:dad", "form:lady", "form:kid", "form:elder") and face.startswith("k:"):
+                face = {
+                    "k:standard": "standard",
+                    "k:open": "omg",
+                    "k:happy": "delight",
+                    "k:sad": "awkward",
+                    "k:angry": "rage",
+                    "k:surprised": "omg",
+                    "k:smirk": "sus",
+                }.get(face, "standard")
             view = str(raw_act.get("view") or "34").lower()
             if view not in ("front", "34", "side", "back"):
                 view = "34"
@@ -1842,69 +3079,150 @@ def _compile_blueprint_to_film_package(
                     kicks_list.append({"at": {"s": tk2}, "amp": 0.42})
                     fx_list.append({"at": {"s": round(max(0.05, tk1 - 0.10), 3)}, "kind": "glint", "pos": hp_pt})
 
-        # Ensure unseen actors in this shot are cleanly hidden, and NO visible actor stays frozen >1.9s
+        # Resolve Beat context for this shot so dance/crowd beats animate ALL figures on stage!
+        beat_by_id = {b.beat_id: b for b in script.beats}
+        cur_sb = beat_by_id.get(mid_ab.beat_id) if mid_ab else None
+        cur_txt_low = f"{getattr(cur_sb, 'action', '') or ''} {getattr(cur_sb, 'narration', '') or ''}".lower() if cur_sb else ""
+        is_dance_beat = bool(
+            cur_sb
+            and (
+                str(getattr(cur_sb, "action", "") or "").strip().lower() in ("dance", "dancing", "celebrate")
+                or re.search(r"\b(?:dance|dancing|danced|naach|nach|boogie)\b|नाच", cur_txt_low)
+            )
+        )
+        cur_crowd_scan = re.sub(r"(?:लोग\s+कहते|log\s+kehte|people\s+say|people\s+think)", "", cur_txt_low)
+        beat_wants_crowd = bool(
+            wants_crowd
+            and cur_sb
+            and (
+                is_dance_beat
+                or len(cur_sb.cast or []) >= 3
+                or re.search(r"\b(?:group|crowd|people|everyone|log|logon|dancers|shamil|army|soldiers|townspeople|villagers|all|joined)\b|लोग|भीड़|शामिल", cur_crowd_scan)
+            )
+        )
         if s_idx == 0:
             for cwho in cast:
-                if cwho not in seen_whos_in_shot:
-                    currently_visible.pop(cwho, None)
-                    acts.append({"who": cwho, "at": 0, "visible": False})
+                if cwho in seen_whos_in_shot:
+                    continue
+                if beat_wants_crowd or (is_public_place and cwho in extra_whos):
+                    continue
+                currently_visible.pop(cwho, None)
+                acts.append({"who": cwho, "at": 0, "visible": False})
         else:
-            react_poses = ("lean_in", "hands_hips", "point_out", "m:wait/B", "shrug", "m:inspect/A+props")
-            react_faces = ("k:standard", "k:smirk", "k:surprised", "k:open", "k:angry")
+            wants_magnifier = any(k in cur_txt_low for k in ("clue", "detective", "magnif", "forensic", "fingerprint", "सुराग", "जांच"))
+            react_poses = ("m:react/dance", "m:cheer/A", "m:laugh/C", "m:react/dance") if is_dance_beat else (
+                ("m:inspect/A+props", "lean_in", "point_out", "m:react/idea") if wants_magnifier else ("lean_in", "hands_hips", "point_out", "m:shrug/A", "shrug", "m:react/idea")
+            )
+            sb_mood_fb = (cur_sb.mood if cur_sb else "neutral") or "neutral"
+            story_safe_face = choose_v11_story_face(sb_mood_fb, pose="hands_hips", is_punch=(s_idx == len(raw_shots) - 1))
+            react_faces = ("k:open", "k:surprised", "k:happy", "k:standard") if is_dance_beat else (story_safe_face, "k:open", "k:standard", "k:smirk")
+            room_seat_pt = [0.25, 1.05, 0.44] if "living" in place_biome_l else ([-0.15, 1.12, 0.50] if ("bus" in place_biome_l and "stop" in place_biome_l) else ([0.08, 0.92, 0.46] if is_chair_room else None))
             for v_idx, (cwho, cpos) in enumerate(list(currently_visible.items())):
-                if cwho not in seen_whos_in_shot and (t_start - last_act_time_by_who.get(cwho, -9.0)) >= 1.7:
+                if cwho in extra_whos and not (beat_wants_crowd or is_public_place):
+                    continue
+                if cwho not in seen_whos_in_shot and (is_dance_beat or (t_start - last_act_time_by_who.get(cwho, -9.0)) >= 1.7):
                     r_at = round(t_start + 0.12 * (v_idx + 1), 3)
                     last_act_time_by_who[cwho] = r_at
+                    # Never pop seated characters onto standing poses on top of a chair cushion, and never double-sit!
+                    is_on_seat = bool(room_seat_pt and abs(cpos[0] - room_seat_pt[0]) < 0.45 and abs(cpos[1] - room_seat_pt[1]) < 0.48 and seat_claimed_by in (None, cwho))
+                    if is_on_seat:
+                        seat_claimed_by = cwho
+                    r_pose = "sit_chair" if is_on_seat else react_poses[(s_idx + v_idx) % len(react_poses)]
+                    r_face = choose_v11_story_face(sb_mood_fb, pose=r_pose, is_punch=(s_idx == len(raw_shots) - 1))
+                    if r_face == "k:angry" and sb_mood_fb not in ("angry", "furious"):
+                        r_face = react_faces[(s_idx + v_idx) % len(react_faces)]
                     acts.append({
                         "who": cwho,
                         "at": {"s": r_at},
                         "pos": list(cpos),
                         "view": "34",
                         "dir": 1 if cpos[0] < 0 else -1,
-                        "pose": react_poses[(s_idx + v_idx) % len(react_poses)],
-                        "face": react_faces[(s_idx + v_idx) % len(react_faces)],
+                        "pose": r_pose,
+                        "face": r_face,
                         "visible": True,
                     })
-            if extra_whos and framing == "W" and s_idx >= 1 and len(currently_visible) < 3:
-                crowd_poses = ("point_out", "m:laugh/C", "cheer", "hands_hips")
-                for e_idx, ew in enumerate(extra_whos):
-                    if ew in seen_whos_in_shot or ew in currently_visible:
-                        continue
-                    base_ex = [-1.40 if e_idx % 2 == 0 else 0.78, 1.25, 0.0]
-                    ex_pos = _push_actor_clear_of_props(base_ex, pcoords, pdescs)
-                    if any(abs(op[0] - ex_pos[0]) < 0.70 and abs(op[1] - ex_pos[1]) < 0.55 for op in currently_visible.values()):
-                        continue
-                    currently_visible[ew] = ex_pos
-                    last_act_time_by_who[ew] = round(t_start + 0.1, 3)
+                    if cwho not in shot_visible_whos:
+                        shot_visible_whos.append(cwho)
+                        shot_visible_pos.append(list(cpos))
+            # If hero stayed visible from previous sub-shot and shot has no raw_acts, preserve seated pose on chair/sofa
+            if not shot_visible_whos and active_hero in currently_visible:
+                hpos = list(currently_visible[active_hero])
+                is_hero_seat = bool(room_seat_pt and abs(hpos[0] - room_seat_pt[0]) < 0.45 and abs(hpos[1] - room_seat_pt[1]) < 0.48)
+                shot_visible_whos.append(active_hero)
+                shot_visible_pos.append(hpos)
+                if is_hero_seat:
                     acts.append({
-                        "who": ew,
-                        "at": {"s": round(t_start + 0.1, 3)},
-                        "pos": ex_pos,
+                        "who": active_hero,
+                        "at": {"s": round(t_start, 3)},
+                        "pos": hpos,
                         "view": "34",
-                        "dir": 1 if ex_pos[0] < 0 else -1,
-                        "pose": crowd_poses[(s_idx + e_idx) % len(crowd_poses)],
-                        "face": "k:happy" if "hasi" in full_story_low or "laugh" in full_story_low else "k:open",
+                        "dir": 1,
+                        "pose": "sit_chair",
+                        "face": choose_v11_story_face(sb_mood_fb, pose="sit_chair", is_punch=(s_idx == len(raw_shots) - 1)),
                         "visible": True,
                     })
-                    break
-            elif framing == "O":
-                for ew in extra_whos:
-                    if ew in currently_visible:
-                        currently_visible.pop(ew, None)
-                        acts.append({"who": ew, "at": {"s": round(t_start, 3)}, "visible": False})
+        # Stage scene-appropriate commuters/crowd in public places & dance/crowd stories, and hide them cleanly in private rooms!
+        show_public_bystanders = bool(is_public_place and framing in ("W", "M") and not beat_wants_crowd)
+        crowd_members = list(dict.fromkeys([w for w in cast if w != active_hero and (not hero_street_who or w != primary_who) and (w not in seen_whos_in_shot or (s_idx == 0 and not any(a.get("visible", True) for a in acts[-len(cast):] if a.get("who") == w)))]))
+        if crowd_members and ((beat_wants_crowd and framing in ("W", "M")) or show_public_bystanders):
+            if beat_wants_crowd and framing != "W":
+                framing = "W"
+            crowd_poses = ("m:react/dance", "m:cheer/A", "m:laugh/C", "m:react/dance") if is_dance_beat else (("hands_hips", "m:phone/A+props", "lean_in") if show_public_bystanders else ("point_out", "m:laugh/C", "cheer", "hands_hips"))
+            crowd_slots = [[0.76, 1.15, 0.0], [-0.82, 1.18, 0.0], [0.58, 1.90, 0.0], [-0.58, 1.92, 0.0]]
+            max_bystanders = 2 if show_public_bystanders else 4
+            for e_idx, ew in enumerate(crowd_members[:max_bystanders]):
+                if show_public_bystanders and ew not in extra_whos:
+                    continue
+                if ew in currently_visible:
+                    continue
+                base_ex = crowd_slots[e_idx % len(crowd_slots)]
+                ex_pos = _push_actor_clear_of_props(base_ex, pcoords, pdescs)
+                if any(abs(op[0] - ex_pos[0]) < 0.85 and abs(op[1] - ex_pos[1]) < 0.65 for op in currently_visible.values()):
+                    alt_x = max(-0.95, min(0.95, round(ex_pos[0] + (0.58 if e_idx % 2 == 0 else -0.58), 3)))
+                    ex_pos = [alt_x, round(ex_pos[1] + 0.55, 3), 0.0]
+                currently_visible[ew] = ex_pos
+                shot_visible_whos.append(ew)
+                shot_visible_pos.append(ex_pos)
+                ex_at_s = cut_pre_at if is_place_cut else round(t_start + 0.12 * (e_idx + 1), 3)
+                ex_at_val: Any = 0 if s_idx == 0 else {"s": min(t_end - 0.15, ex_at_s)}
+                last_act_time_by_who[ew] = ex_at_s
+                if s_idx == 0:
+                    acts[:] = [a for a in acts if not (a.get("who") == ew and a.get("visible") is False)]
+                acts.append({
+                    "who": ew,
+                    "at": ex_at_val,
+                    "pos": ex_pos,
+                    "view": "34",
+                    "dir": -1 if ex_pos[0] > 0 else 1,
+                    "pose": crowd_poses[(s_idx + e_idx) % len(crowd_poses)],
+                    "face": "k:sad" if ("wait" in cur_txt_low or "bus" in place_biome_l) else ("k:open" if is_dance_beat else "k:standard"),
+                    "visible": True,
+                })
+        elif extra_whos and (framing == "O" or (not beat_wants_crowd and not is_public_place)):
+            for ew in extra_whos:
+                if ew in currently_visible:
+                    currently_visible.pop(ew, None)
+                    acts.append({"who": ew, "at": {"s": cut_pre_at}, "visible": False})
+        # On dance beats, also ensure hero/seen actors don't stay stuck on static "stand"
+        if is_dance_beat:
+            for a_rec in acts[-len(cast) - 2:]:
+                if a_rec.get("visible", True) and a_rec.get("pose") in ("stand", "hands_hips", "point_out", "shrug"):
+                    a_rec["pose"] = "m:react/dance"
         if not shot_visible_whos:
             shot_visible_whos = [subj_who]
             pos0 = list(currently_visible.get(subj_who) or last_pos_by_who.get(subj_who, [-0.35, 0.72, 0.0]))
             shot_visible_pos = [pos0]
             currently_visible[subj_who] = pos0
+            fb_mood = cur_sb.mood if cur_sb else "neutral"
+            fb_pose = "flinch" if fb_mood in ("shock", "shocked", "panic") else ("m:react/dance" if is_dance_beat else "hands_hips")
             acts.append({
                 "who": subj_who,
                 "at": 0 if s_idx == 0 else {"s": round(t_start, 3)},
                 "pos": pos0,
                 "view": "34",
                 "dir": 1,
-                "pose": "point_out",
-                "face": "k:standard",
+                "pose": fb_pose,
+                "face": choose_v11_story_face(fb_mood, pose=fb_pose, is_punch=(s_idx >= len(raw_shots) - 2)),
                 "visible": True,
             })
 
@@ -1922,18 +3240,20 @@ def _compile_blueprint_to_film_package(
 
         def _calibrate_station_cam(raw_cam: dict[str, Any], is_end: bool) -> tuple[list[float], list[float], int]:
             if framing == "O":
-                # Keep "O" macro closeups clear of ANY visible actor foreheads even mid-travel
+                # Keep "O" closeups anchored between the active actor & target prop so macro shots NEVER frame an empty wall!
                 has_close_actor = any(((ap[0] - targ_xyz[0]) ** 2 + (ap[1] - targ_xyz[1]) ** 2) ** 0.5 < 1.35 for ap in all_vis_positions)
                 raw_p = _vec3(raw_cam.get("pos"), [targ_xyz[0] + (0.25 if is_end else -0.20), targ_xyz[1] - 1.60, max(0.76, targ_xyz[2] + 0.24)])
                 dx = raw_p[0] - targ_xyz[0]
                 dy = min(-1.30, raw_p[1] - targ_xyz[1])
-                d = max(1.42, min(2.05, (dx * dx + dy * dy) ** 0.5))
+                d = max(1.65 if has_close_actor else 1.42, min(2.25, (dx * dx + dy * dy) ** 0.5))
                 k = d / max(0.01, (dx * dx + dy * dy) ** 0.5)
-                pos = [round(targ_xyz[0] + dx * k, 3), round(targ_xyz[1] + dy * k, 3), round(max(0.76, min(1.95, raw_p[2])), 3)]
-                aim_z_o = max(targ_xyz[2], 0.72) if has_close_actor else targ_xyz[2]
-                aim = [round(targ_xyz[0], 3), round(targ_xyz[1], 3), round(aim_z_o, 3)]
-                lens = int(max(24, min(30 if has_close_actor else 36, float(raw_cam.get("lens") or (28 if has_close_actor else 32)))))
-                min_actor_clr = max(2.12 if has_close_actor else 1.85, 0.058 * lens)
+                pos = [round(targ_xyz[0] + dx * k, 3), round(targ_xyz[1] + dy * k, 3), round(max(0.88 if has_close_actor else 0.76, min(1.85, raw_p[2])), 3)]
+                aim_x_o = (cx * 0.48 + targ_xyz[0] * 0.52) if has_close_actor else targ_xyz[0]
+                aim_y_o = (cy * 0.45 + targ_xyz[1] * 0.55) if has_close_actor else targ_xyz[1]
+                aim_z_o = max(targ_xyz[2], 0.92) if has_close_actor else targ_xyz[2]
+                aim = [round(aim_x_o, 3), round(aim_y_o, 3), round(aim_z_o, 3)]
+                lens = int(max(22, min(26 if has_close_actor else 34, float(raw_cam.get("lens") or (24 if has_close_actor else 30)))))
+                min_actor_clr = max(2.20 if has_close_actor else 1.85, 0.058 * lens)
                 for _ in range(10):
                     closest = min(all_vis_positions, key=lambda ap: (pos[0] - ap[0]) ** 2 + (pos[1] - ap[1]) ** 2)
                     cd = ((pos[0] - closest[0]) ** 2 + (pos[1] - closest[1]) ** 2) ** 0.5
@@ -1944,12 +3264,12 @@ def _compile_blueprint_to_film_package(
 
             multi = len(all_vis_positions) > 1
             if framing == "W":
-                base_d = 3.30 if multi else 2.90
+                base_d = 3.58 if multi else 2.90
                 aim_z = 1.08
                 cam_z_def = 1.26
                 lens = 24
             else:  # "M" medium
-                base_d = 2.62 if multi else 2.42
+                base_d = 2.75 if multi else 2.42
                 aim_z = 1.20
                 cam_z_def = 1.28
                 lens = int(max(22, min(25, float(raw_cam.get("lens") or 24))))
@@ -1995,26 +3315,26 @@ def _compile_blueprint_to_film_package(
             prev_cam_pos = None
             prev_cam_aim = None
             step_dist = 0.0
-        elif prev_cam_pos is not None and step_dist > 1.05:
-            # Cap continuous within-take camera displacement so speed peak NEVER exceeds 55 px/f
-            ratio = 1.05 / step_dist
+        elif prev_cam_pos is not None and step_dist > 1.45:
+            # Cap continuous within-take camera displacement so sweeps stay dynamic without snapping >55 px/f
+            ratio = 1.45 / step_dist
             c0_pos = [round(prev_cam_pos[k] + (c0_pos[k] - prev_cam_pos[k]) * ratio, 3) for k in range(3)]
-            step_dist = 1.05
+            step_dist = 1.45
         if prev_cam_aim is not None and current_take is not None and len(current_take["stations"]) > 0:
             aim_d = sum((a - b) ** 2 for a, b in zip(prev_cam_aim, c0_aim)) ** 0.5
             if aim_d > 0.52:
                 ar_c0 = 0.52 / aim_d
                 c0_aim = [round(prev_cam_aim[k] + (c0_aim[k] - prev_cam_aim[k]) * ar_c0, 3) for k in range(3)]
 
-        # When single-station shot (<2.2s), orbit c0 gently from prev_cam_pos so backdrop still glides smoothly
-        if prev_cam_pos is not None and step_dist < 0.65:
-            orb_dx = (0.78 if s_idx % 2 == 0 else -0.78)
-            c0_pos = [round(c0_pos[0] + orb_dx * 0.5, 3), round(c0_pos[1], 3), round(c0_pos[2], 3)]
+        # When single-station shot (<2.2s), orbit c0 gently from prev_cam_pos so backdrop glides crisply (>= 8% width/s)
+        if prev_cam_pos is not None and step_dist < 0.95:
+            orb_dx = (1.18 if s_idx % 2 == 0 else -1.18)
+            c0_pos = [round(c0_pos[0] + orb_dx * 0.65, 3), round(c0_pos[1], 3), round(c0_pos[2], 3)]
             step_dist = sum((a - b) ** 2 for a, b in zip(prev_cam_pos, c0_pos)) ** 0.5
 
-        c0_travel = round(min(1.10, max(0.54, dur * 0.32, step_dist / 1.25)), 2)
+        c0_travel = round(min(0.74, max(0.42, dur * 0.25, step_dist / 2.25)), 2)
         has_st1 = dur >= 2.20
-        st0_hold = round(min(0.64, max(0.48, dur * 0.25 if has_st1 else dur * 0.34)), 2)
+        st0_hold = round(min(0.64, max(0.46, dur * 0.24 if has_st1 else dur * 0.34)), 2)
         st0_framing = framing
         prev_st = current_take["stations"][-2:] if len(current_take["stations"]) >= 2 else []
         if len(prev_st) == 2 and all(ps.get("framing") == st0_framing and ps.get("subject") == subj_who for ps in prev_st):
@@ -2035,15 +3355,15 @@ def _compile_blueprint_to_film_package(
         current_take["stations"].append(st0)
 
         c1_pos, c1_aim, c1_lens = _calibrate_station_cam(ce, True)
-        glide_dx = (0.95 if framing == "W" else 0.72) * (1 if s_idx % 2 == 0 else -1)
+        glide_dx = (1.55 if framing == "W" else 1.25) * (1 if s_idx % 2 == 0 else -1)
         d01 = sum((a - b) ** 2 for a, b in zip(c0_pos, c1_pos)) ** 0.5
-        if d01 < (0.82 if framing == "W" else 0.62):
+        if d01 < (1.30 if framing == "W" else 1.05):
             c1_pos = [round(c0_pos[0] + glide_dx, 3), round(c0_pos[1], 3), round(c0_pos[2], 3)]
             d01 = sum((a - b) ** 2 for a, b in zip(c0_pos, c1_pos)) ** 0.5
-        elif d01 > 1.15:
-            ratio = 1.15 / d01
+        elif d01 > 1.85:
+            ratio = 1.85 / d01
             c1_pos = [round(c0_pos[k] + (c1_pos[k] - c0_pos[k]) * ratio, 3) for k in range(3)]
-            d01 = 1.15
+            d01 = 1.85
         # Mid-travel forehead-clip guard: keep c1_pos AND mid-chord >= 2.15m clear of every visible actor
         mid_chord = [(c0_pos[0] + c1_pos[0]) * 0.5, (c0_pos[1] + c1_pos[1]) * 0.5, (c0_pos[2] + c1_pos[2]) * 0.5]
         for pt_chk in (c1_pos, mid_chord):
@@ -2052,8 +3372,8 @@ def _compile_blueprint_to_film_package(
             if cd_a < 2.15:
                 c1_pos[1] = round(min(c1_pos[1], cl_a[1] - 2.18), 3)
         d01_final = sum((a - b) ** 2 for a, b in zip(c0_pos, c1_pos)) ** 0.5
-        if d01_final > 1.15:
-            ratio_f = 1.15 / d01_final
+        if d01_final > 1.85:
+            ratio_f = 1.85 / d01_final
             c1_pos[0] = round(c0_pos[0] + (c1_pos[0] - c0_pos[0]) * ratio_f, 3)
             c1_pos[2] = round(c0_pos[2] + (c1_pos[2] - c0_pos[2]) * ratio_f, 3)
             d01_final = sum((a - b) ** 2 for a, b in zip(c0_pos, c1_pos)) ** 0.5
@@ -2062,7 +3382,7 @@ def _compile_blueprint_to_film_package(
         if daim > 0.14:
             aratio = 0.14 / daim
             c1_aim = [round(c0_aim[k] + (c1_aim[k] - c0_aim[k]) * aratio, 3) for k in range(3)]
-        c1_travel = round(min(1.10, max(0.55, dur * 0.30, d01_final / 1.25)), 2)
+        c1_travel = round(min(0.74, max(0.42, dur * 0.25, d01_final / 2.25)), 2)
         if has_st1:
             mid_s = round(t_start + dur * 0.52, 3)
             st1_framing = "M" if st0_framing == "W" else ("W" if st0_framing == "M" else st0_framing)
@@ -2189,15 +3509,18 @@ def _compile_blueprint_to_film_package(
             "show": [w for w in cast if w != primary_who][:1],
         })
 
-    # Generate story-matched set modules for every place in `places`
+    # Generate story-matched set modules for unique set names in `places`
     set_modules: dict[str, str] = {}
     for pkey, pspec in places.items():
+        set_key = str(pspec.get("set") or pkey)
+        if set_key in set_modules:
+            continue
         matching_timings = [
             {"beat_id": ab.beat_id, "start_sec": ab.start_sec, "end_sec": ab.end_sec, "narration": (next((b.narration for b in script.beats if b.beat_id == ab.beat_id), "")), "objects": []}
             for ab in aligned_beats
         ]
-        set_modules[pkey] = generate_v11_set_js(
-            pkey,
+        set_modules[set_key] = generate_v11_set_js(
+            set_key,
             place_specs[pkey],
             script,
             script.beats,
@@ -2205,6 +3528,12 @@ def _compile_blueprint_to_film_package(
             beat_timings=matching_timings,
             blueprint_place=place_specs[pkey],
         )
+
+    for _pk, _pl in places.items():
+        if isinstance(_pl, dict):
+            _lt = dict(_pl.get("light_over") or {})
+            _lt.setdefault("card_shade", {"amount": 0.28, "style": "rick", "rim_amount": 0.65, "far": {"pos": [-3.0, -4.0, 5.0], "color": "#fff7eb", "k": 0.6}})
+            _pl["light_over"] = _lt
 
     cam_idea = bp.get("camera_idea") if isinstance(bp.get("camera_idea"), dict) else {}
     film_dict: dict[str, Any] = {
@@ -2224,9 +3553,11 @@ def _compile_blueprint_to_film_package(
         },
         "post": {
             "dof": 0.42,
-            "bloom": 0.45,
-            "dust": 0.45,
-            "vignette": 0.35,
+            "bloom": 0.50,
+            "dust": 0.35,
+            "vignette": 0.14,
+            "ink": 0.78,
+            "grade": 1.0,
         },
         "tween": {
             "frames": 6,
@@ -2254,9 +3585,86 @@ def _compile_blueprint_to_film_package(
         "transitions": transitions_list,
         "sound": [],
     }
+    beat_to_place = {
+        ab.beat_id: next(iter(places.keys()))
+        for ab in aligned_beats
+    }
+    verbs_list = _compile_verbs_list(
+        bp.get("verbs") if isinstance(bp.get("verbs"), list) else None,
+        script,
+        aligned_beats,
+        beat_to_place,
+        prop_coords_by_place,
+        cast,
+        default_pkey,
+        total_end_sec,
+    )
+    unique_set_names = {str(ps.get("set") or pk) for pk, ps in places.items()}
+    if len(unique_set_names) <= 1:
+        for _vb in verbs_list:
+            _vb.pop("place", None)
     if hand_at_list:
         film_dict["hand_at"] = hand_at_list
+    if verbs_list:
+        film_dict["verbs"] = verbs_list
+    hud_events = _build_story_hud_events(script, aligned_beats)
+    if hud_events:
+        film_dict["hud_events"] = hud_events
     return film_dict, set_modules, words_list
+
+
+def _build_story_hud_events(script: VideoScript, aligned_beats: list[AlignedBeat]) -> list[dict[str, Any]]:
+    """Synthesize clean RicksClips-style top HUD counters, meters, and comparison dials synced to beats."""
+    beat_map = {b.beat_id: b for b in script.beats}
+    out: list[dict[str, Any]] = []
+    for ab in aligned_beats:
+        sb = beat_map.get(ab.beat_id)
+        if not sb:
+            continue
+        txt = f"{sb.narration or ''} {sb.caption or ''} {' '.join(sb.story_objects or [])}".lower()
+        t0 = round(float(ab.start_sec), 2)
+        t1 = round(max(t0 + 0.8, float(ab.end_sec)), 2)
+        # Never stack two HUD widgets in overlapping time intervals
+        if any(float(e["s"]) < t1 - 0.05 and float(e["until"]) > t0 + 0.05 for e in out):
+            continue
+        if any(k in txt for k in ("two clock", "clock", "clocks", "3 hour", "three hour", "30 second", "5 min", "ghadi", "samay", "time fly", "घड़ी", "घंटे")):
+            if any(k in txt for k in ("two clock", "helicopter", "diff", "vs", "wait", "bored", "contrast", "fast", "slow", "दूसरी तरफ", "इंतज़ार", "बोर", "वेट", "तेज़", "धीम")):
+                out.append({
+                    "kind": "clock_compare",
+                    "s": t0,
+                    "until": t1,
+                    "left_label": "FUN TIME",
+                    "right_label": "WAITING",
+                    "left_speed": 7.5,
+                    "right_speed": 0.35,
+                })
+                continue
+        if any(k in txt for k in ("brain", "mind", "control", "attention", "focus", "dimaag", "dhyaan", "दिमाग", "ध्यान", "फोकस", "कंट्रोल")):
+            out.append({
+                "kind": "meter",
+                "s": t0,
+                "until": t1,
+                "label": "BRAIN FOCUS & CONTROL",
+                "from": 0.25,
+                "to": 0.94,
+                "color": "#38bdf8",
+            })
+            continue
+        m_num = re.search(r"\b(\d[\d,]{1,6})\s*(?:gallons?|people|years?|minutes?|hours?|seconds?|times?|%|rs|dollars?)\b", txt)
+        if m_num:
+            try:
+                val = int(m_num.group(1).replace(",", ""))
+                out.append({
+                    "kind": "counter",
+                    "s": t0,
+                    "until": t1,
+                    "label": (sb.caption or "STORY METRIC").strip()[:16].upper(),
+                    "from": max(0, int(val * 0.2)),
+                    "to": val,
+                })
+            except Exception:
+                pass
+    return out[:6]
 
 
 def _words_from_aligned(aligned_beats: list[AlignedBeat]) -> list[dict[str, Any]]:
@@ -2298,6 +3706,9 @@ def build_v11_film_package(
             compiled = _compile_blueprint_to_film_package(bp, script, aligned_beats, words_list, total_end_sec, settings)
             if compiled is not None:
                 return compiled
+            record_fallback("blueprint", "blueprint_compile_failed", detail="LLM blueprint could not be compiled to film.json.")
+    elif settings is not None:
+        record_fallback("blueprint", "no_llm_key", detail="No LLM key: using rule-based shot plan instead of an LLM director.")
 
     beat_map = {b.beat_id: b for b in script.beats}
     places: dict[str, Any] = {}
@@ -2308,7 +3719,7 @@ def build_v11_film_package(
     for idx, ab in enumerate(aligned_beats):
         sb = beat_map.get(ab.beat_id)
         pspec = classify_v11_place(sb, script.topic)
-        pkey = f"{pspec['kind']}_{pspec['light']}"
+        pkey = f"{pspec.get('biome') or pspec['kind']}_{pspec['light']}"
         if pkey not in places:
             places[pkey] = {
                 "set": pkey,
@@ -2327,6 +3738,8 @@ def build_v11_film_package(
     name_to_who: dict[str, str] = {}
     used_puppets: set[str] = set()
     actor_num = 0
+    max_beat_cast = max((len(b.cast or []) for b in script.beats), default=1)
+    distinct_partner_roles = ("barista", "waiter", "clerk", "police", "cop", "boss", "friend", "thief", "chef", "doctor", "nurse")
     for b in script.beats:
         for cs in (b.cast or [])[:2]:
             ck = str(getattr(cs, "name", "") or "").strip()
@@ -2334,6 +3747,10 @@ def build_v11_film_package(
                 continue
             key_l = ck.lower()
             if key_l in name_to_who:
+                continue
+            # Keep single-protagonist continuity when Beat 0 uses role title ("Truck Driver") & later beats use proper name ("Marcus")
+            if max_beat_cast <= 1 and actor_num == 1 and not any(r in key_l or r in str(getattr(cs, "role", "") or "").lower() for r in distinct_partner_roles):
+                name_to_who[key_l] = "actor_0"
                 continue
             who = f"actor_{actor_num}"
             actor_num += 1
@@ -2423,6 +3840,17 @@ def build_v11_film_package(
         nar = plan_row["narration"]
         pose0 = plan_row["pose0"]
         pose1 = plan_row["pose1"]
+        place_b_low = str(place_specs.get(pkey, {}).get("biome") or pkey).lower()
+        if pose0 in ("sit_chair", "sit", "m:sit/A", "m:sit/B") or (sb and getattr(sb, "action", "") == "sit"):
+            if "living" in place_b_low:
+                lead_pos = [0.25, 0.77, 0.0]
+                pose0 = "sit_chair"
+            elif "bus" in place_b_low and "stop" in place_b_low:
+                lead_pos = [-0.15, 0.84, 0.0]
+                pose0 = "sit_chair"
+            elif any(k in place_b_low for k in ("gaming", "office", "study", "desk", "bedroom", "waiting")):
+                lead_pos = [0.08, 0.64, 0.0]
+                pose0 = "sit_chair"
         prop_kind = plan_row["prop"]
         hand = plan_row["hand"]
         is_punch = bool(idx == len(aligned_beats) - 1 or (sb and sb.mood in ("shocked", "furious", "excited")))
@@ -2514,19 +3942,30 @@ def build_v11_film_package(
             if ck_w not in active_set and ck_w not in extras_whos:
                 acts.append({"who": ck_w, "at": 0 if idx == 0 else {"s": round(ab.start_sec, 3)}, "visible": False})
 
-        # Background crowd extras (`extra_0`, `extra_1`) reacting visibly in public/outdoor scenes
+        # Background crowd extras (`extra_0`, `extra_1`) reacting in sync with beat emotion
+        nar_extra_l = (nar or "").lower()
+        is_tense_extra = bool(
+            (sb and sb.mood in ("shocked", "worried", "scared", "angry", "furious", "panic"))
+            or plan_row["focus"] in ("chop_oak", "storm_danger", "rotten_proof")
+            or any(w in nar_extra_l for w in ("crash", "hit", "drop", "shock", "fall", "fell", "wheel", "tire", "fire"))
+        )
+        is_dance_extra = bool(
+            (sb and sb.action == "dance")
+            or any(w in nar_extra_l for w in ("dance", "dancing", "danced", "naach", "plague"))
+        )
+        crowd_vis_extra = bool(is_public or is_dance_extra)
         for ei, ew in enumerate(extras_whos):
-            ex_x = -1.95 if ei == 0 else 1.85
-            ex_y = 2.65 if ei == 0 else 2.85
+            ex_x = -0.82 if ei == 0 else 0.84
+            ex_y = 1.38 if ei == 0 else 1.52
             acts.append({
                 "who": ew,
                 "at": 0 if idx == 0 else {"s": round(ab.start_sec, 3)},
                 "pos": [ex_x, ex_y, 0.0],
                 "view": "34",
                 "dir": 1 if ex_x < 0 else -1,
-                "pose": ("m:wait/B" if idx % 3 == 0 else ("m:shrug/A" if idx % 2 == 0 else "point_out")) if is_public else "stand",
-                "face": "omg" if plan_row["focus"] in ("chop_oak", "storm_danger", "rotten_proof") else ("delight" if idx % 2 == 1 else "sus"),
-                "visible": bool(is_public),
+                "pose": ("m:react/dance" if is_dance_extra else ("flinch" if is_tense_extra else ("hands_hips" if idx % 3 == 0 else "point_out"))) if crowd_vis_extra else "stand",
+                "face": "k:surprised" if is_tense_extra else ("k:open" if (is_dance_extra or idx % 2 == 1) else "k:standard"),
+                "visible": crowd_vis_extra,
             })
 
         # Takes & Stations (continuous flowing camera + tight object inserts matching PICTURE_PLAN!)
@@ -2647,6 +4086,26 @@ def build_v11_film_package(
             beat_timings=pkey_timings,
         )
 
+    fallback_pcoords = {
+        pk: {ak: [0.0, 1.5, 0.0] for ak in re.findall(r"anchors\.([a-zA-Z_]\w*)\s*=", js_txt)}
+        for pk, js_txt in set_modules.items()
+    }
+    verbs_list = _compile_verbs_list(
+        None,
+        script,
+        aligned_beats,
+        beat_place_key,
+        fallback_pcoords,
+        cast,
+        next(iter(places.keys())),
+        total_end_sec,
+    )
+    for _pk, _pl in places.items():
+        if isinstance(_pl, dict):
+            _lt = dict(_pl.get("light_over") or {})
+            _lt.setdefault("card_shade", {"amount": 0.28, "style": "rick", "rim_amount": 0.65, "far": {"pos": [-3.0, -4.0, 5.0], "color": "#fff7eb", "k": 0.6}})
+            _pl["light_over"] = _lt
+
     film_dict: dict[str, Any] = {
         "title": script.title_candidates[0] if script.title_candidates else script.topic,
         "fps": 30,
@@ -2664,9 +4123,11 @@ def build_v11_film_package(
         },
         "post": {
             "dof": 0.42,
-            "bloom": 0.45,
-            "dust": 0.45,
-            "vignette": 0.35,
+            "bloom": 0.50,
+            "dust": 0.35,
+            "vignette": 0.14,
+            "ink": 0.78,
+            "grade": 1.0,
         },
         "tween": {
             "frames": 6,
@@ -2692,5 +4153,9 @@ def build_v11_film_package(
         "highlights": highlights_list,
         "moods": moods_list,
         "sound": sound_list,
+        "verbs": verbs_list,
     }
+    hud_events_fb = _build_story_hud_events(script, aligned_beats)
+    if hud_events_fb:
+        film_dict["hud_events"] = hud_events_fb
     return film_dict, set_modules, words_list

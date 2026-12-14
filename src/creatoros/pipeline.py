@@ -13,9 +13,14 @@ from creatoros.cartoon_visuals import CartoonRenderer
 from creatoros.composer import VideoComposer
 from creatoros.config import Settings
 from creatoros.db import IntelStore, JobStore
+from creatoros.fallbacks import apply_to_review as _apply_fallbacks_to_review
+from creatoros.fallbacks import begin_collection as _begin_fallbacks
+from creatoros.fallbacks import current_events as _fallback_events
+from creatoros.fallbacks import write_report as _write_fallback_report
 from creatoros.llm import (
     build_custom_script_storyboard,
     classify_story_mode,
+    ensure_devanagari_hindi_narration,
     generate_grounded_script,
     regenerate_opening_hook_beat0,
     rewrite_existing_script,
@@ -44,7 +49,7 @@ from creatoros.qa import (
     record_qa_learning,
 )
 from creatoros.researcher import TopicResearcher
-from creatoros.tts import ExpressiveVoiceEngine, KokoroVoiceEngine
+from creatoros.tts import ExpressiveVoiceEngine, KokoroVoiceEngine, evaluate_voice_quality
 from creatoros.visuals import VisualRenderer
 
 
@@ -81,13 +86,76 @@ def _apply_visual_critique_fixes(
         if rec_cam in valid_rec_cams and sb.camera != rec_cam:
             sb.camera = rec_cam
             changed = True
-        rec_set = str(fb.get("recommended_setting") or "").strip()
-        if rec_set and sb.setting != rec_set:
-            sb.setting = rec_set
-            changed = True
+        rec_set_raw = str(fb.get("recommended_setting") or "").strip()
+        if rec_set_raw:
+            rec_low = rec_set_raw.lower()
+            valid_setting_slugs = {
+                "town_street", "village_square", "diner_interior", "highway_road",
+                "office_interior", "library_hall", "scholar_study", "workshop_garage",
+                "snow_mountain", "market_square", "outback_open", "police_precinct",
+                "shopping_mall", "airport_terminal", "hospital_clinic",
+                "gaming_bedroom", "living_room", "game_world", "bus_stop",
+            }
+            if rec_low in valid_setting_slugs:
+                norm_set = rec_low
+            elif any(k in rec_low for k in ("mall", "shopping_mall", "escalator", "food court")):
+                norm_set = "shopping_mall"
+            elif any(k in rec_low for k in ("airport", "terminal", "runway", "boarding")):
+                norm_set = "airport_terminal"
+            elif any(k in rec_low for k in ("hospital", "clinic", "ward", "icu")):
+                norm_set = "hospital_clinic"
+            elif any(k in rec_low for k in ("diner", "cafe", "coffee", "restaurant")):
+                norm_set = "diner_interior"
+            elif any(k in rec_low for k in ("study", "library", "scholar", "parchment", "medieval")):
+                norm_set = "library_hall"
+            elif any(k in rec_low for k in ("office", "desk")):
+                norm_set = "office_interior"
+            elif any(k in rec_low for k in ("highway", "road", "freeway")):
+                norm_set = "highway_road"
+            elif any(k in rec_low for k in ("workshop", "garage")):
+                norm_set = "workshop_garage"
+            elif any(k in rec_low for k in ("police", "precinct", "jail")):
+                norm_set = "police_precinct"
+            elif any(k in rec_low for k in ("market", "bazaar", "plaza")):
+                norm_set = "market_square"
+            elif any(k in rec_low for k in ("snow", "winter", "mountain")):
+                norm_set = "snow_mountain"
+            elif re.fullmatch(r"[a-z][a-z0-9_]{2,31}", rec_low):
+                norm_set = rec_low
+            else:
+                norm_set = "village_square" if "village" in rec_low or "square" in rec_low else "town_street"
+            if sb.setting != norm_set:
+                sb.setting = norm_set
+                changed = True
+            if norm_set in ("library_hall", "scholar_study"):
+                sb.biome = "scholar_study"
+            elif norm_set in ("village_square", "town_street"):
+                sb.biome = "town_street"
+            else:
+                sb.biome = norm_set
+        phys_fix_l = str(fb.get("physics_fix") or "").lower()
+        if phys_fix_l:
+            if any(k in phys_fix_l for k in ("sit", "chair", "desk", "laptop")) and sb.action != "sit":
+                sb.action = "sit"
+                changed = True
+            elif "point" in phys_fix_l and sb.action != "point":
+                sb.action = "point"
+                changed = True
         rec_stg = str(fb.get("recommended_staging") or "").strip()
         if rec_stg in valid_rec_stg and sb.staging != rec_stg:
             sb.staging = rec_stg
+            changed = True
+        rec_verb = str(fb.get("recommended_verb") or "").strip().lower()
+        if rec_verb in {"hold_tool", "emit_at_tip", "launch_and_hit", "move_along_path", "point_or_inspect", "react", "intercept_and_land"} and getattr(sb, "action_verb", "") != rec_verb:
+            sb.action_verb = rec_verb
+            changed = True
+        rec_tgt = str(fb.get("recommended_target") or "").strip()[:40]
+        if rec_tgt and getattr(sb, "action_target", "") != rec_tgt:
+            sb.action_target = rec_tgt
+            changed = True
+        rec_mood = str(fb.get("recommended_mood") or "").strip().lower()
+        if rec_mood and sb.mood != rec_mood:
+            sb.mood = rec_mood[:24]
             changed = True
         rec_objs = [str(x).strip() for x in (fb.get("recommended_objects") or []) if str(x).strip()]
         if rec_objs and set(rec_objs[:3]) != set(sb.story_objects or []):
@@ -133,8 +201,22 @@ def _apply_visual_critique_fixes(
             for idx, sb in enumerate(script.beats):
                 if idx < len(payload_tmp.get("beats", [])):
                     raw_cps = payload_tmp["beats"][idx].get("custom_props") or []
-                    if raw_cps and not sb.custom_props:
-                        sb.custom_props = [PropPrimitive.model_validate(c) for c in raw_cps]
+                    if raw_cps:
+                        existing_sigs = {
+                            (c.shape, round(c.x, 2), round(c.y, 2), c.label)
+                            for c in (sb.custom_props or [])
+                        }
+                        merged_cps = list(sb.custom_props or [])
+                        for raw_c in raw_cps:
+                            try:
+                                p_obj = PropPrimitive.model_validate(raw_c)
+                            except Exception:
+                                continue
+                            sig = (p_obj.shape, round(p_obj.x, 2), round(p_obj.y, 2), p_obj.label)
+                            if sig not in existing_sigs:
+                                merged_cps.append(p_obj)
+                                existing_sigs.add(sig)
+                        sb.custom_props = merged_cps[:10]
         except Exception:
             pass
     return repair_targets
@@ -175,9 +257,10 @@ class VideoFactoryPipeline:
         vis_dir = work_dir / "visuals"
         vis_dir.mkdir(parents=True, exist_ok=True)
         kit = RemotionKitRenderer(settings=self.settings)
+        ep_job_name = re.sub(r"[^a-zA-Z0-9_-]", "_", work_dir.name) or "auto_job"
 
         emit("render_3d", 45, f"Compiling StorySet TSX & contact-sheet preview ({len(aligned_beats)} scenes)...")
-        pre_info = kit.render_keyframes_preview(script, aligned_beats, vis_dir, language=effective_lang)
+        pre_info = kit.render_keyframes_preview(script, aligned_beats, vis_dir, language=effective_lang, job_name=ep_job_name)
         (work_dir / "remotion_gates.json").write_text(json.dumps(pre_info, indent=2), encoding="utf-8")
 
         vis_crit = evaluate_rendered_keyframes(
@@ -186,8 +269,14 @@ class VideoFactoryPipeline:
             settings=self.settings,
             use_vision=use_vision,
         )
-        # Visual Match Judge Loop (up to 2 automatic StorySet.tsx + script setting/prop repair cycles BEFORE full MP4 encode!)
-        for _judge_round in range(1):
+        story_set_file = kit.kit_dir / "src" / "videos" / ep_job_name / "StorySet.tsx"
+        best_score = int(vis_crit.get("overall_visual_score", 0) or 0)
+        best_tsx = story_set_file.read_text(encoding="utf-8") if story_set_file.exists() else ""
+        best_crit = dict(vis_crit)
+        best_script = script.model_copy(deep=True)
+
+        # Multi-Round Visual Match Critic Loop (up to 3 StorySet.tsx + script setting/prop repair cycles BEFORE full MP4 encode!)
+        for _judge_round in range(3):
             repairs = _apply_visual_critique_fixes(
                 script,
                 aligned_beats,
@@ -199,17 +288,36 @@ class VideoFactoryPipeline:
             low_score = int(vis_crit.get("overall_visual_score", 88) or 88) < 78 or bool(vis_crit.get("flagged_beats"))
             if not repairs and not (use_vision and low_score):
                 break
-            emit("render_3d", 52 + _judge_round * 4, f"Visual Judge repairing scenes & StorySet.tsx (round {_judge_round + 1})...")
+            emit("render_3d", 52 + _judge_round * 3, f"Visual Judge repairing scenes & StorySet.tsx (round {_judge_round + 1}/3)...")
             script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
-            kit.repair_story_set_from_critique(script, aligned_beats, vis_crit, language=effective_lang)
-            kit.render_keyframes_preview(script, aligned_beats, vis_dir, language=effective_lang, reuse_story_set=True)
+            kit.repair_story_set_from_critique(script, aligned_beats, vis_crit, language=effective_lang, job_name=ep_job_name)
+            kit.render_keyframes_preview(script, aligned_beats, vis_dir, language=effective_lang, job_name=ep_job_name, reuse_story_set=True)
             vis_crit = evaluate_rendered_keyframes(
                 script,
                 vis_dir,
                 settings=self.settings,
-                use_vision=bool(use_vision and _judge_round == 0),
+                use_vision=bool(use_vision and _judge_round < 2),
             )
+            cur_score = int(vis_crit.get("overall_visual_score", 0) or 0)
+            if cur_score >= best_score:
+                best_score = cur_score
+                best_tsx = story_set_file.read_text(encoding="utf-8") if story_set_file.exists() else best_tsx
+                best_crit = dict(vis_crit)
+                best_script = script.model_copy(deep=True)
+            if cur_score >= 82 and not vis_crit.get("flagged_beats"):
+                break
+        if int(vis_crit.get("overall_visual_score", 0) or 0) < best_score and best_tsx and story_set_file.exists():
+            kit.prepare_project(best_script, aligned_beats, language=effective_lang, job_name=ep_job_name, story_set_tsx_override=best_tsx)
+            script = best_script
+            vis_crit = best_crit
+            script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
         (work_dir / "visual_critique.json").write_text(json.dumps(vis_crit, indent=2), encoding="utf-8")
+        try:
+            from creatoros.aligner import ensure_dynamic_camera_cadence
+
+            ensure_dynamic_camera_cadence(script, aligned_beats)
+        except Exception:
+            pass
         try:
             record_qa_learning(script, vis_crit, self.settings)
         except Exception:
@@ -225,6 +333,7 @@ class VideoFactoryPipeline:
             aspect_ratio=aspect_ratio,
             language=effective_lang,
             raw_only=True,
+            job_name=ep_job_name,
             reuse_prepared=True,
         )
 
@@ -245,24 +354,51 @@ class VideoFactoryPipeline:
             ab.visual_path = str(final_mp4)
         aligned_path.write_text(json.dumps([ab.model_dump() for ab in aligned_beats], indent=2), encoding="utf-8")
 
+        # Post-encode frame-by-frame audit on actual rendered MP4 frames
+        try:
+            from creatoros.qa import evaluate_final_video_frames
+
+            f_audit = evaluate_final_video_frames(
+                script,
+                aligned_beats,
+                final_mp4,
+                vis_dir,
+                settings=self.settings,
+                use_vision=bool(use_vision and int(vis_crit.get("overall_visual_score", 90) or 90) < 88),
+            )
+            (work_dir / "frame_audit.json").write_text(json.dumps(f_audit, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+
         try:
             from creatoros.ricks_checker import evaluate_ricks_style
 
-            words_json = v11.kit_dir / "episodes" / ep_job_name / "voice" / "words.json"
-            w_list = json.loads(words_json.read_text(encoding="utf-8")) if words_json.exists() else None
+            words_json = kit.kit_dir / "src" / "videos" / ep_job_name / "words.json"
+            if words_json.exists():
+                w_list = json.loads(words_json.read_text(encoding="utf-8"))
+            else:
+                w_list = [
+                    {"w": str(w.word), "s": float(w.start_sec), "e": float(w.end_sec)}
+                    for ab in aligned_beats
+                    for w in (ab.words or [])
+                ] or None
             rc_rep = evaluate_ricks_style(
                 final_mp4,
                 words_list=w_list,
                 settings=self.settings,
                 out_json_path=work_dir / "ricks_check.json",
+                language=effective_lang,
             )
             emit(
                 "qa",
                 93,
                 f"RicksClips Benchmark: {rc_rep['score']}/100 (cam_moving={rc_rep['metrics'].get('camera_moving_share_pct', '?')}%, wpm={rc_rep['metrics'].get('speech_wpm', '?')})",
             )
-        except Exception:
-            pass
+        except Exception as _exc:
+            from creatoros.fallbacks import MINOR as _MINOR
+            from creatoros.fallbacks import record_fallback as _record_fallback
+
+            _record_fallback("style_check", "ricks_checker_error", severity=_MINOR, detail=f"{type(_exc).__name__}: {_exc}")
 
         thumb_png = work_dir / "thumbnail.png"
         subprocess_mod = __import__("subprocess")
@@ -309,19 +445,29 @@ class VideoFactoryPipeline:
             settings=self.settings,
             use_vision=use_vision,
         )
-        for _judge_round in range(1):
+        ep_dir = v11.kit_dir / "episodes" / ep_job_name
+
+        def _snap_ep() -> tuple[int, str, dict[str, str], dict[str, Any], VideoScript]:
+            sc_i = int(vis_crit.get("overall_visual_score", 0) or 0)
+            f_txt = (ep_dir / "film.json").read_text(encoding="utf-8") if (ep_dir / "film.json").exists() else ""
+            s_map = {p.name: p.read_text(encoding="utf-8") for p in (ep_dir / "sets").glob("*.js")} if (ep_dir / "sets").exists() else {}
+            return sc_i, f_txt, s_map, dict(vis_crit), script.model_copy(deep=True)
+
+        best_score, best_film, best_sets, best_crit, best_script = _snap_ep()
+        for _judge_round in range(6):
             repairs = _apply_visual_critique_fixes(
                 script,
                 aligned_beats,
                 vis_crit,
                 settings=self.settings,
                 score_threshold=78,
-                max_beats=4,
+                max_beats=8,
             )
-            low_score = int(vis_crit.get("overall_visual_score", 88) or 88) < 78 or bool(vis_crit.get("flagged_beats"))
-            if not repairs and not (use_vision and low_score):
+            axis_low = any(int(v or 100) < 72 for v in (vis_crit.get("axis_scores") or {}).values())
+            low_score = int(vis_crit.get("overall_visual_score", 88) or 88) < 78 or bool(vis_crit.get("flagged_beats")) or axis_low
+            if not repairs and not (low_score and vis_crit.get("vision_used")):
                 break
-            emit("render_3d", 52 + _judge_round * 4, f"Vision Judge upgrading V1.1 sets & acting (round {_judge_round + 1})...")
+            emit("render_3d", 48 + _judge_round, f"AI Engine Tester Repair Loop (round {_judge_round + 1}/6, score={vis_crit.get('overall_visual_score')}): fixing environment/physics/objects...")
             script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
             repaired_sets = v11.repair_sets_from_critique(script, aligned_beats, vis_crit, job_name=ep_job_name)
             v11.prepare_project(
@@ -329,29 +475,56 @@ class VideoFactoryPipeline:
                 aligned_beats,
                 job_name=ep_job_name,
                 set_overrides=repaired_sets,
-                reuse_film_plan=True,
+                reuse_film_plan=not bool(repairs),
             )
+            # Re-apply critique fixes directly to film.json after prepare_project so new HUDs/poses aren't wiped by re-plan
+            v11.apply_critique_fixes_to_film_json(ep_dir, script, aligned_beats, vis_crit)
             v11.render_keyframes_preview(script, aligned_beats, vis_dir, job_name=ep_job_name, reuse_sets=True)
             vis_crit = evaluate_rendered_keyframes(
                 script,
                 vis_dir,
                 settings=self.settings,
-                use_vision=bool(use_vision and _judge_round == 0),
+                use_vision=use_vision,
             )
+            cur_score = int(vis_crit.get("overall_visual_score", 0) or 0)
+            if cur_score >= best_score:
+                best_score, best_film, best_sets, best_crit, best_script = _snap_ep()
+            if cur_score >= 78 and not vis_crit.get("flagged_beats") and not any(
+                int(v or 100) < 72 for v in (vis_crit.get("axis_scores") or {}).values()
+            ):
+                break
+        if int(vis_crit.get("overall_visual_score", 0) or 0) < best_score and best_film:
+            emit("render_3d", 58, f"Restoring best-scoring 3D scene candidate ({best_score}/100 > {vis_crit.get('overall_visual_score')}/100)...")
+            (ep_dir / "film.json").write_text(best_film, encoding="utf-8")
+            for nm, js_src in best_sets.items():
+                (ep_dir / "sets" / nm).write_text(js_src, encoding="utf-8")
+            script = best_script
+            vis_crit = best_crit
+            script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
+            v11.run_plan_gates(ep_dir)
+            v11.render_keyframes_preview(script, aligned_beats, vis_dir, job_name=ep_job_name, reuse_sets=True)
         (work_dir / "visual_critique.json").write_text(json.dumps(vis_crit, indent=2), encoding="utf-8")
+        try:
+            from creatoros.aligner import ensure_dynamic_camera_cadence
+
+            ensure_dynamic_camera_cadence(script, aligned_beats)
+        except Exception:
+            pass
         try:
             record_qa_learning(script, vis_crit, self.settings)
         except Exception:
             pass
 
         emit("render_3d", 59, "Verifying 3D mesh, face occlusion & framing collisions (frame_checks)...")
-        ep_dir = v11.kit_dir / "episodes" / ep_job_name
         try:
             fc_rep = v11.run_frame_checks(ep_dir)
-            if fc_rep.get("summary", {}).get("fail", 0) > 0:
+            for _hc_try in range(3):
+                if fc_rep.get("summary", {}).get("fail", 0) <= 0:
+                    break
                 healed = v11.heal_collisions_from_frame_checks(ep_dir, fc_rep)
-                if healed:
-                    fc_rep = v11.run_frame_checks(ep_dir)
+                if not healed:
+                    break
+                fc_rep = v11.run_frame_checks(ep_dir)
             (work_dir / "frame_checks.json").write_text(json.dumps(fc_rep.get("summary", {}), indent=2), encoding="utf-8")
         except Exception:
             pass
@@ -391,24 +564,97 @@ class VideoFactoryPipeline:
             ab.visual_path = str(final_mp4)
         aligned_path.write_text(json.dumps([ab.model_dump() for ab in aligned_beats], indent=2), encoding="utf-8")
 
+        # Post-encode frame-by-frame audit on actual rendered MP4 frames (re-render up to 2 passes until AI passes!)
+        try:
+            from creatoros.qa import evaluate_final_video_frames
+
+            f_audit = evaluate_final_video_frames(
+                script,
+                aligned_beats,
+                final_mp4,
+                vis_dir,
+                settings=self.settings,
+                use_vision=bool(use_vision),
+            )
+            for _post_try in range(2):
+                if f_audit.get("passed") or not f_audit.get("flagged_beats"):
+                    break
+                emit("render_3d", 90 + _post_try, f"Post-render AI audit flagged issues (pass {_post_try + 1}/2); auto-healing & re-rendering...")
+                _apply_visual_critique_fixes(script, aligned_beats, f_audit, settings=self.settings, score_threshold=85, max_beats=8)
+                script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
+                film_j_p = ep_dir / "film.json"
+                if film_j_p.exists() and any("dark" in str(fb.get("issue", "")).lower() for fb in f_audit["flagged_beats"]):
+                    try:
+                        fj = json.loads(film_j_p.read_text(encoding="utf-8"))
+                        for _pk, pl_d in (fj.get("places") or {}).items():
+                            if pl_d.get("light") in ("interior", "day", "morning", "sunrise", "golden"):
+                                pl_d["light_over"] = {**(pl_d.get("light_over") or {}), "si": 2.75, "ai": 1.85, "tint": "#ffffff"}
+                        film_j_p.write_text(json.dumps(fj, ensure_ascii=False, indent=1), encoding="utf-8")
+                    except Exception:
+                        pass
+                repaired_sets = v11.repair_sets_from_critique(script, aligned_beats, f_audit, job_name=ep_job_name)
+                v11.prepare_project(script, aligned_beats, job_name=ep_job_name, set_overrides=repaired_sets, reuse_film_plan=True)
+                v11.apply_critique_fixes_to_film_json(ep_dir, script, aligned_beats, f_audit)
+                v11.run_plan_gates(ep_dir)
+                fc_rep2 = v11.run_frame_checks(ep_dir)
+                if fc_rep2.get("summary", {}).get("fail", 0) > 0:
+                    v11.heal_collisions_from_frame_checks(ep_dir, fc_rep2)
+                v11.render_video(
+                    script,
+                    aligned_beats,
+                    narration_wav,
+                    v11_raw_mp4,
+                    aspect_ratio=aspect_ratio,
+                    raw_only=True,
+                    job_name=ep_job_name,
+                    reuse_prepared=True,
+                    progress_cb=lambda done, tot, msg: emit("render_3d", 90 + min(2, int(round(2.0 * done / max(1, tot)))), msg),
+                )
+                composer.compose(
+                    script=script,
+                    aligned_beats=aligned_beats,
+                    narration_wav=narration_wav,
+                    ass_path=ass_path,
+                    out_video_path=final_mp4,
+                    work_dir=work_dir,
+                    stitched_video_override=v11_raw_mp4,
+                    burn_subtitles=True,
+                )
+                v11.render_keyframes_preview(script, aligned_beats, vis_dir, job_name=ep_job_name, reuse_sets=True)
+                f_audit = evaluate_final_video_frames(script, aligned_beats, final_mp4, vis_dir, settings=self.settings, use_vision=bool(use_vision))
+            (work_dir / "frame_audit.json").write_text(json.dumps(f_audit, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+
         try:
             from creatoros.ricks_checker import evaluate_ricks_style
 
             words_json = v11.kit_dir / "episodes" / ep_job_name / "voice" / "words.json"
-            w_list = json.loads(words_json.read_text(encoding="utf-8")) if words_json.exists() else None
+            if words_json.exists():
+                w_list = json.loads(words_json.read_text(encoding="utf-8"))
+            else:
+                w_list = [
+                    {"w": str(w.word), "s": float(w.start_sec), "e": float(w.end_sec)}
+                    for ab in aligned_beats
+                    for w in (ab.words or [])
+                ] or None
             rc_rep = evaluate_ricks_style(
                 final_mp4,
                 words_list=w_list,
                 settings=self.settings,
                 out_json_path=work_dir / "ricks_check.json",
+                language=effective_lang,
             )
             emit(
                 "qa",
                 93,
                 f"RicksClips Benchmark: {rc_rep['score']}/100 (cam_moving={rc_rep['metrics'].get('camera_moving_share_pct', '?')}%, wpm={rc_rep['metrics'].get('speech_wpm', '?')})",
             )
-        except Exception:
-            pass
+        except Exception as _exc:
+            from creatoros.fallbacks import MINOR as _MINOR
+            from creatoros.fallbacks import record_fallback as _record_fallback
+
+            _record_fallback("style_check", "ricks_checker_error", severity=_MINOR, detail=f"{type(_exc).__name__}: {_exc}")
 
         thumb_png = work_dir / "thumbnail.png"
         subprocess_mod = __import__("subprocess")
@@ -458,6 +704,7 @@ class VideoFactoryPipeline:
             job = self.store.create_job(new_id, effective_topic_name, work_dir, aspect_ratio=aspect_ratio)
 
         work_dir = Path(job.work_dir)
+        _begin_fallbacks()
         meta_path = work_dir / "job_meta.json"
         saved_meta: dict = {}
         if meta_path.exists():
@@ -688,14 +935,65 @@ class VideoFactoryPipeline:
             if not aligned_path.exists() or not narration_wav.exists():
                 aligner = AudioAligner(self.settings.whisper_model_size)
                 if is_story_anim and job.aspect_ratio == AspectRatio.SHORTS:
+                    if effective_lang in ("hi", "hinglish") and not use_exact_custom_lines:
+                        tmp_payload = script.model_dump()
+                        if ensure_devanagari_hindi_narration(tmp_payload, self.settings):
+                            script = VideoScript.model_validate(tmp_payload)
+                            script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
                     _emit("tts", 28, f"Generating expressive {effective_lang.upper()} narration audio...")
-                    narration_wav, used_voice_engine = ExpressiveVoiceEngine(self.settings).synthesize_continuous(
+                    tts_engine = ExpressiveVoiceEngine(self.settings)
+                    narration_wav, used_voice_engine = tts_engine.synthesize_continuous(
                         script,
                         work_dir / "audio",
                         language=effective_lang,
                         voice=effective_voice,
                         story_mode=effective_story_mode,
                     )
+                    _emit("align", 38, f"Synchronizing word timestamps ({used_voice_engine})...")
+                    aligned_beats = aligner.align_continuous_narration(
+                        script.beats,
+                        narration_wav,
+                        language=effective_lang,
+                    )
+                    voice_audit = evaluate_voice_quality(
+                        narration_wav,
+                        aligned_beats,
+                        script,
+                        used_voice_engine=used_voice_engine,
+                        language=effective_lang,
+                        requested_voice=effective_voice or "auto",
+                    )
+                    if not voice_audit.get("passed"):
+                        _emit("tts", 34, f"Voice QC flagged ({'; '.join(voice_audit.get('issues') or [])[:90]}): fixing script & re-synthesizing...")
+                        if effective_lang in ("hi", "hinglish") and voice_audit.get("roman_hindi_beats"):
+                            tmp_payload = script.model_dump()
+                            if ensure_devanagari_hindi_narration(tmp_payload, self.settings):
+                                script = VideoScript.model_validate(tmp_payload)
+                                script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
+                        retry_voice = effective_voice
+                        if effective_lang in ("hi", "hinglish") and "en-us-" in str(used_voice_engine).lower():
+                            retry_voice = "Madhur"
+                        narration_wav, used_voice_engine = tts_engine.synthesize_continuous(
+                            script,
+                            work_dir / "audio",
+                            language=effective_lang,
+                            voice=retry_voice,
+                            story_mode=effective_story_mode,
+                        )
+                        aligned_beats = aligner.align_continuous_narration(
+                            script.beats,
+                            narration_wav,
+                            language=effective_lang,
+                        )
+                        voice_audit = evaluate_voice_quality(
+                            narration_wav,
+                            aligned_beats,
+                            script,
+                            used_voice_engine=used_voice_engine,
+                            language=effective_lang,
+                            requested_voice=retry_voice or "auto",
+                        )
+                    (work_dir / "voice_audit.json").write_text(json.dumps(voice_audit, indent=2), encoding="utf-8")
                     if meta_path.exists():
                         try:
                             meta_obj = json.loads(meta_path.read_text(encoding="utf-8"))
@@ -703,12 +1001,6 @@ class VideoFactoryPipeline:
                             meta_path.write_text(json.dumps(meta_obj), encoding="utf-8")
                         except Exception:
                             pass
-                    _emit("align", 38, f"Synchronizing word timestamps ({used_voice_engine})...")
-                    aligned_beats = aligner.align_continuous_narration(
-                        script.beats,
-                        narration_wav,
-                        language=effective_lang,
-                    )
                     write_kinetic_ass_subtitles(
                         aligned_beats,
                         ass_path,
@@ -852,6 +1144,12 @@ class VideoFactoryPipeline:
                                 use_vision=False,
                             )
                         (work_dir / "visual_critique.json").write_text(json.dumps(vis_crit, indent=2), encoding="utf-8")
+                        try:
+                            from creatoros.aligner import ensure_dynamic_camera_cadence
+
+                            ensure_dynamic_camera_cadence(script, aligned_beats)
+                        except Exception:
+                            pass
                         try:
                             record_qa_learning(script, vis_crit, self.settings)
                         except Exception:
@@ -1115,6 +1413,12 @@ class VideoFactoryPipeline:
                 except Exception:
                     pass
 
+            try:
+                _fb_report = _write_fallback_report(work_dir / "fallbacks.json", _fallback_events())
+                if _fb_report["major"] and _apply_fallbacks_to_review(prod_review, _fallback_events()):
+                    _emit("qa", 99, f"{_fb_report['major']} quality fallback(s) used (see fallbacks.json) - auto-publish blocked.")
+            except Exception:
+                pass
             prod_path.write_text(prod_review.model_dump_json(indent=2), encoding="utf-8")
             try:
                 self.store.upsert_hook_telemetry(

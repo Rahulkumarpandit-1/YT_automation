@@ -57,6 +57,23 @@ def _extract_handle_or_id(identifier: str) -> tuple[str | None, str | None]:
     return None, None
 
 
+_NON_STORY_NOISE_RE = re.compile(
+    r"\b(?:vs\.?|match\s+score|highlights|live\s+score|ipl|nfl|nba|fifa|election|poll\s+results|"
+    r"stock\s+price|share\s+price|crypto|bitcoin\s+price|weather\s+forecast|horoscope|obituary|"
+    r"net\s+worth|box\s+office|trailer\s+release|celebrity\s+gossip|divorce|patch\s+notes|"
+    r"american\s+actor|actress|singer|rapper|footballer|cricketer|politician|youtuber|basketball\s+player)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_non_story_noise(title: str) -> bool:
+    t = re.sub(r"\s+", " ", (title or "").strip())
+    # Reject bare 1-3 word celebrity/sports names (must be a real curious premise/question/fact)
+    if len(t) < 12 or len(t.split()) < 4:
+        return True
+    return bool(_NON_STORY_NOISE_RE.search(t))
+
+
 class ChannelIntelligence:
     """Ingests public benchmark YouTube channels, computes outlier scores, and distills patterns."""
 
@@ -636,10 +653,10 @@ class ChannelIntelligence:
             except Exception:
                 pass
 
-            # 2. Public Reddit weird science / todayilearned / mysteries
-            for sub in ("todayilearned", "Weird"):
+            # 2. Public Reddit high-curiosity / weird-fact / psychology feeds (top this week -> higher quality than daily noise)
+            for sub in ("todayilearned", "Damnthatsinteresting", "explainlikeimfive", "Showerthoughts"):
                 try:
-                    resp = _fetch_text_or_json(client, f"https://www.reddit.com/r/{sub}/top.json?t=day&limit=6")
+                    resp = _fetch_text_or_json(client, f"https://www.reddit.com/r/{sub}/top.json?t=week&limit=6")
                     if resp.status_code == 200:
                         posts = ((resp.json().get("data") or {}).get("children")) or []
                         for ch in posts[:6]:
@@ -647,16 +664,16 @@ class ChannelIntelligence:
                             if d.get("over_18") or d.get("stickied"):
                                 continue
                             title = str(d.get("title") or "").strip()
-                            for prefix in ("TIL that ", "TIL ", "til "):
+                            for prefix in ("TIL that ", "TIL ", "til ", "ELI5: ", "ELI5 "):
                                 if title.startswith(prefix):
                                     title = title[len(prefix):].strip()
-                            if 12 <= len(title) <= 180:
+                            if 14 <= len(title) <= 180 and not _is_non_story_noise(title):
                                 ups = int(d.get("ups") or 100)
-                                raw_signals.append({"source": f"Reddit(r/{sub})", "title": title, "score": min(98, 70 + ups // 400)})
+                                raw_signals.append({"source": f"Reddit(r/{sub})", "title": title, "score": min(98, 72 + ups // 500)})
                 except Exception:
                     pass
 
-            # 3. Wikipedia Daily Most-Read Curious Topics
+            # 3. Wikipedia Daily Most-Read & Science/History Curiosities
             try:
                 now_d = datetime.now(timezone.utc)
                 wiki_url = f"https://en.wikipedia.org/api/rest_v1/feed/featured/{now_d:%Y/%m/%d}"
@@ -664,14 +681,32 @@ class ChannelIntelligence:
                 if resp.status_code == 200:
                     articles = ((resp.json().get("mostread") or {}).get("articles")) or []
                     skip_titles = {"Main Page", "Special:Search", "Wikipedia"}
-                    for art in articles[:6]:
+                    for art in articles[:8]:
                         norm_title = str(art.get("normalizedtitle") or art.get("title") or "").replace("_", " ").strip()
                         desc = str(art.get("description") or "").strip()
-                        if norm_title and norm_title not in skip_titles and ":" not in norm_title:
-                            combo = f"{norm_title} ({desc})" if desc else norm_title
+                        combo = f"{norm_title} ({desc})" if desc else norm_title
+                        if norm_title and norm_title not in skip_titles and ":" not in norm_title and not _is_non_story_noise(combo):
                             raw_signals.append({"source": "WikipediaMostRead", "title": combo, "score": 84})
             except Exception:
                 pass
+
+            # 4. Curated Viral Shorts Archetype Signals (Everyday Paradox / Psychology Mirror / Engineering / True History)
+            viral_bench = (
+                [
+                    {"source": "ViralArchetype(ObjectParadox)", "title": "Why airplane windows have a tiny pin-sized hole so cabins don't tear apart mid-air", "score": 96},
+                    {"source": "ViralArchetype(PsychologyMirror)", "title": "The Doorway Effect: why your brain wipes your memory the second you walk into a room", "score": 95},
+                    {"source": "ViralArchetype(PricingTrap)", "title": "Decoy Pricing: why movie theaters and coffee shops price the medium size right beside large", "score": 94},
+                    {"source": "ViralArchetype(WhatIf)", "title": "What happens to your body and oceans if Earth stopped spinning for just 1 second", "score": 95},
+                ]
+                if not is_hindi
+                else [
+                    {"source": "ViralArchetype(ObjectParadox)", "title": "प्लेन की खिड़की में छोटा-सा छेद क्यों होता है जो हवा में जान बचाता है", "score": 96},
+                    {"source": "ViralArchetype(PsychologyMirror)", "title": "Doorway Effect: कमरे में कदम रखते ही आपका दिमाग अचानक काम क्यों भूल जाता है", "score": 95},
+                    {"source": "ViralArchetype(PricingTrap)", "title": "Decoy Pricing: मॉल और थिएटर मीडियम पॉपकॉर्न इतना महंगा क्यों रखते हैं", "score": 94},
+                    {"source": "ViralArchetype(WhatIf)", "title": "अगर धरती सिर्फ 1 सेकंड के लिए घूमना बंद कर दे तो आपके साथ क्या होगा", "score": 95},
+                ]
+            )
+            raw_signals.extend(viral_bench)
         finally:
             if owned_client:
                 client.close()
@@ -679,12 +714,15 @@ class ChannelIntelligence:
         fresh_signals: list[dict[str, str | int]] = []
         seen_sig: set[str] = set()
         for sig in raw_signals:
+            if _is_non_story_noise(str(sig["title"])):
+                continue
             norm = re.sub(r"[^a-z0-9\u0900-\u097f]+", " ", str(sig["title"]).lower()).strip()
             if not norm or norm in excluded_norm or norm in seen_sig:
                 continue
             seen_sig.add(norm)
             fresh_signals.append(sig)
 
+        fresh_signals.sort(key=lambda s: int(s.get("score") or 0), reverse=True)
         if not fresh_signals:
             return []
 
@@ -694,12 +732,18 @@ class ChannelIntelligence:
                 from creatoros.llm import LLMRouter
 
                 router = LLMRouter(self.settings)
-                lang_label = "natural Hinglish/Hindi (conversational mix)" if is_hindi else "punchy English"
+                lang_label = "natural Devanagari Hindi narration + Hinglish hook" if is_hindi else "punchy English"
                 sys_p = (
-                    f"You turn live trending curiosities into high-retention 3D animated YouTube Shorts story concepts ({lang_label}) "
-                    f"for niche '{niche}'. Pick the {max_topics} most visually bizarre/what-if/mystery topics, "
-                    "avoid boring politics/news anchor phrasing, and return ONLY JSON: "
-                    '{"ideas": [{"topic": "<=12 word vivid visual premise", "angle": "...", "hook_concept": "<=10 word curiosity hook", "source": "..."}]}'
+                    f"You are a viral YouTube Shorts / Reels / TikTok strategist (RicksClips x Sambucha style, {lang_label}) for niche '{niche}'.\n"
+                    f"From these verified curiosity signals, craft {max_topics} HIGH-RETENTION, 100% LOGICAL animated story premises.\n"
+                    "EVERY idea MUST fit one of these 4 proven scroll-stopping archetypes:\n"
+                    "1. EVERYDAY OBJECT / ENGINEERING PARADOX ('Why airplane windows are round + have a hole')\n"
+                    "2. WEIRD TRUE HISTORY ('How a 1919 molasses tank flood moved faster than a train')\n"
+                    "3. PSYCHOLOGY / HUMAN BRAIN GLITCH ('Why walking through a doorway wipes short-term memory')\n"
+                    "4. CAUSE-AND-EFFECT 'WHAT IF' ('What physically happens if everyone freezes for 10 seconds')\n"
+                    "STRICTLY BAN illogical sci-fi nonsense, politics, sports scores, or celebrity gossip! "
+                    "Return ONLY JSON: "
+                    '{"ideas": [{"topic": "<=14 word logical visual premise", "angle": "object_paradox|weird_history|psychology_mirror|what_if", "hook_concept": "<=12 word 3-sec scroll-stop hook", "source": "..."}]}'
                 )
                 usr_p = f"LIVE SIGNALS:\n{json.dumps(fresh_signals[:12], ensure_ascii=False)}"
                 try:
@@ -720,11 +764,11 @@ class ChannelIntelligence:
         if not remixed:
             for sig in fresh_signals[:max_topics]:
                 t_raw = str(sig["title"]).strip()[:110]
-                t_hook = f"What if {t_raw[0].lower() + t_raw[1:] if len(t_raw) > 1 else t_raw}" if not t_raw.lower().startswith("what if") else t_raw
+                t_hook = f"What if {t_raw[0].lower() + t_raw[1:] if len(t_raw) > 1 else t_raw}" if not re.match(r"^(?:why|how|what)\b", t_raw.lower()) else t_raw
                 remixed.append({
                     "topic": t_raw,
                     "angle": f"Live Trend ({sig['source']})",
-                    "hook_concept": f"Animated visual breakdown: {t_hook}",
+                    "hook_concept": f"{t_hook}",
                     "source": str(sig["source"]),
                 })
 

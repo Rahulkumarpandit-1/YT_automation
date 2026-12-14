@@ -376,6 +376,62 @@ def measure_max_held_shot_sec(script: VideoScript | None, aligned_beats: list[Al
     return round(max((boundaries[i + 1] - boundaries[i] for i in range(len(boundaries) - 1)), default=0.0), 2)
 
 
+def ensure_dynamic_camera_cadence(
+    script: VideoScript | None,
+    aligned_beats: list[AlignedBeat],
+    *,
+    max_hold_sec: float = 1.95,
+) -> None:
+    """Insert or deduplicate mid-beat camera cuts so no shot holds longer than `max_hold_sec`."""
+    if not aligned_beats:
+        return
+    beat_map = {b.beat_id: b for b in script.beats} if script else {}
+    cam_cycle = ["close_up", "over_shoulder", "reaction_cut", "dramatic_zoom", "two_shot"]
+    prev_cam: str | None = None
+    for ab in aligned_beats:
+        sb = beat_map.get(ab.beat_id)
+        entry_cam = (sb.camera if sb and sb.camera else "two_shot")
+        if prev_cam and entry_cam == prev_cam:
+            entry_cam = next((c for c in cam_cycle if c != prev_cam), "close_up")
+            if sb is not None:
+                sb.camera = entry_cam
+        cur_cam = entry_cam
+        last_t = 0.0
+        beat_dur = max(0.2, float(ab.duration_sec))
+        raw_cues = sorted(list(getattr(ab, "cues", None) or []), key=lambda c: c.t_offset_sec)
+        existing_cam_cues = [c for c in raw_cues if c.camera and c.t_offset_sec > 0.05]
+        extra_cues: list[ResolvedCue] = []
+        checkpoints = existing_cam_cues + [None]
+        for nxt in checkpoints:
+            end_t = min(beat_dur, float(nxt.t_offset_sec)) if nxt is not None else beat_dur
+            nxt_cam = nxt.camera if nxt is not None else ""
+            while (end_t - last_t) > max_hold_sec:
+                step_t = round(last_t + 1.45, 3)
+                if (end_t - step_t) < 0.35:
+                    step_t = round(last_t + (end_t - last_t) * 0.5, 3)
+                    if (step_t - last_t) < 0.35:
+                        break
+                avoid_next = nxt_cam if (end_t - step_t) <= max_hold_sec else ""
+                new_cam = next((c for c in cam_cycle if c != cur_cam and c != avoid_next), None) or next(
+                    (c for c in cam_cycle if c != cur_cam), "close_up"
+                )
+                cam_cycle = cam_cycle[1:] + cam_cycle[:1]
+                extra_cues.append(ResolvedCue(t_offset_sec=step_t, actor=0, camera=new_cam))
+                cur_cam = new_cam
+                last_t = step_t
+            if nxt is not None:
+                if nxt.camera == cur_cam:
+                    nxt.camera = next((alt for alt in cam_cycle if alt != cur_cam), "reaction_cut")
+                    cam_cycle = cam_cycle[1:] + cam_cycle[:1]
+                cur_cam = nxt.camera
+                last_t = float(nxt.t_offset_sec)
+        if extra_cues:
+            raw_cues.extend(extra_cues)
+            raw_cues.sort(key=lambda c: c.t_offset_sec)
+            ab.cues = raw_cues
+        prev_cam = cur_cam
+
+
 class AudioAligner:
     """Extracts word-level timestamps using faster-whisper with clean proportional fallback."""
 
@@ -644,9 +700,17 @@ class AudioAligner:
             b_end = round(max(b_start + 0.4, min(total_dur, b_end)), 3)
             b_dur = round(b_end - b_start, 3)
             cap_text = (getattr(b, "caption", "") or "").strip()
+            has_devanagari = bool(re.search(r"[\u0900-\u097f]", b.narration or ""))
+            use_caption_words = bool(
+                cap_text
+                and (
+                    has_devanagari
+                    or len(cap_text.split()) >= max(3, int(len((b.narration or "").split()) * 0.6))
+                )
+            )
             display_words = (
                 _proportional_word_timestamps(cap_text, b_start, b_end)
-                if cap_text
+                if use_caption_words
                 else beat_words
             )
             resolved_cues = resolve_beat_cues(

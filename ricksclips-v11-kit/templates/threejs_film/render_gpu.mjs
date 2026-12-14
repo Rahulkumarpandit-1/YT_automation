@@ -59,7 +59,9 @@ const FILM_PATCHES = has('--no-patch') ? [] : [
 const POW_GUARD = String.raw`(() => { const P = '#define pow(a, b) pow(__GUARD__, b)\n'; for (const C of [self.WebGL2RenderingContext, self.WebGLRenderingContext]) { if (!C) continue; const ss = C.prototype.shaderSource;
   C.prototype.shaderSource = function (sh, src) { src = String(src); const m = /^\s*#version[^\n]*\n/.exec(src); return ss.call(this, sh, m ? m[0] + P + src.slice(m[0].length) : P + src); }; } })()`;
 const server = http.createServer((q, r) => {
-  const u = decodeURIComponent(q.url.split('?')[0]), m = /^\/(kit|ep|puppets|pieces)\/(.*)$/.exec(u), f = m && path.normalize(path.join(ROOTS[m[1]], m[2]));
+  const u = decodeURIComponent(q.url.split('?')[0]);
+  if (u === '/favicon.ico') { r.writeHead(204); return r.end(); }
+  const m = /^\/(kit|ep|puppets|pieces)\/(.*)$/.exec(u), f = m && path.normalize(path.join(ROOTS[m[1]], m[2]));
   if (!f || !f.startsWith(ROOTS[m[1]]) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end('not found'); }
   if (m[1] === 'kit' && m[2] === 'film.js') { let s = fs.readFileSync(f, 'utf8'); for (const [a, b] of FILM_PATCHES) { if (!s.includes(a)) console.warn('render_gpu: film.js patch did not find its place: ' + a.slice(0, 60)); s = s.replace(a, b); } r.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }); return r.end(s + ' ;window.__R = () => R;'); }   // GPU: film.js is served with the small changes of FILM_PATCHES; the file on disk is never touched
   r.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' }); fs.createReadStream(f).pipe(r);

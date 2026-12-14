@@ -973,7 +973,16 @@ def test_narrator_vs_character_voice_switching_and_upgraded_3d_stage(tmp_path: P
 
     assert _beat_edge_voice(narr_beat, "hi-IN-MadhurNeural", language="hi") == "hi-IN-MadhurNeural"
     assert _beat_edge_voice(diag_fem, "hi-IN-MadhurNeural", language="hi") == "hi-IN-SwaraNeural"
-    assert _beat_edge_voice(diag_male, "hi-IN-MadhurNeural", language="hi") == "en-US-AndrewMultilingualNeural"
+    assert _beat_edge_voice(diag_male, "hi-IN-MadhurNeural", language="hi") == "en-IN-PrabhatNeural"
+    diag_hi_male = StoryboardBeat(
+        beat_id="s3_hi",
+        narration="'ये तो जादू है!'",
+        scene_type=SceneType.OUTRO_LOOP,
+        speak_mode="dialogue",
+        active_speaker=1,
+        cast=[female_ch, male_ch],
+    )
+    assert _beat_edge_voice(diag_hi_male, "hi-IN-MadhurNeural", language="hi") == "hi-IN-MadhurNeural"
     assert _beat_edge_voice(diag_fem, "en-US-GuyNeural", language="en") == "en-US-JennyNeural"
     male_char_voice = _beat_edge_voice(diag_male, "en-US-GuyNeural", language="en")
     assert male_char_voice == "en-US-SteffanNeural"

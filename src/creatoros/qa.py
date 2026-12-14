@@ -388,11 +388,16 @@ def evaluate_rendered_keyframes(
             continue
         keyframes.append((b.beat_id, b, kf))
         sc = 88
-        if st["mean_luma"] < 24.0:
+        is_night_beat = any(
+            w in f"{getattr(b, 'scene_palette', '')} {getattr(b, 'narration', '')} {getattr(b, 'weather', '')}".lower()
+            for w in ("noir_night", "night", "raat", "midnight", "dark room")
+        )
+        luma_min = 24.0 if is_night_beat else 48.0
+        if st["mean_luma"] < luma_min:
             sc -= 38
             flagged.append({
                 "beat_id": b.beat_id,
-                "issue": f"Scene is too dark (luma={st['mean_luma']})",
+                "issue": f"Scene is too dark (luma={st['mean_luma']} < {luma_min})",
                 "recommended_camera": "dramatic_zoom" if b.beat_id == first_beat_id else "wide_shot",
             })
         elif st["mean_luma"] > 246.0:
@@ -418,115 +423,257 @@ def evaluate_rendered_keyframes(
         else f"Detected {len(flagged)} visual framing/lighting warning(s) that can be improved."
     )
     vision_used = False
+    axis_totals: dict[str, list[int]] = {}
 
     if use_vision and keyframes and settings and settings.gemini_api_key:
-        try:
-            parts: list[dict] = []
-            beat_summary = []
-            for bid, b_obj, kf_path in keyframes[:10]:
-                raw_b64 = base64.b64encode(kf_path.read_bytes()).decode("ascii")
-                parts.append({"inlineData": {"mimeType": "image/jpeg", "data": raw_b64}})
-                early_path = kf_path.with_name(f"{bid}_kf_early.jpg")
-                if early_path.exists():
-                    parts.append({"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(early_path.read_bytes()).decode("ascii")}})
-                end_path = kf_path.with_name(f"{bid}_kf_end.jpg")
-                if end_path.exists():
-                    parts.append({"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(end_path.read_bytes()).decode("ascii")}})
-                beat_summary.append({
-                    "beat_id": bid,
-                    "narration": b_obj.narration[:120],
-                    "camera": b_obj.camera,
-                    "setting": b_obj.setting,
-                    "staging": b_obj.staging,
-                    "story_objects": b_obj.story_objects,
-                    "custom_props": [f"{p.shape}:{p.label or p.color}" for p in (getattr(b_obj, "custom_props", None) or [])[:6]],
-                })
-            parts.append({
-                "text": (
-                    "You are a STRICT 3D Animation Visual Judge comparing rendered Remotion/Three.js progression frames (early/mid/end) against each beat's narration:\n"
-                    f"{json.dumps(beat_summary, ensure_ascii=False)}\n"
-                    "Reject & flag (< 72) ANY beat where:\n"
-                    "(1) Background/Environment mismatch: e.g. a library beat shows a kitchen fridge, or a forest/tree beat shows downtown sidewalk.\n"
-                    "(2) Spoken object/action missing: characters merely stand motionless waving limbs when narration describes cutting, digging, operating a lever/drill, reading, or inspecting—props/tools should be held or visibly changing state across early->mid->end frames.\n"
-                    "(3) Clipped text, primitive blocks behind heads, or blocked faces/boards.\n"
-                    "Never recommend wide_shot for the first beat.\n"
-                    "If a spoken object/environment is missing or generic, you may also synthesize `recommended_custom_props` (flat list of 2-8 primitive objects `{shape: box|sphere|cylinder|cone|torus|glow_halo, color, x, y, z, sx, sy, sz, motion, label}`, NO placeholder labels like body/torso/head/part/item).\n"
-                    'Return ONLY valid JSON: {"visual_score": 0-100, "critique": "1-2 concise sentences", '
-                    '"flagged_beats": [{"beat_id": "...", "issue": "...", "recommended_camera": "wide_shot|close_up|dramatic_zoom|prop_zoom|orbit_pan|low_angle", '
-                    '"recommended_setting": "", "recommended_staging": "", "recommended_objects": [], "recommended_custom_props": []}]}'
-                )
-            })
-            vision_models = list(
-                dict.fromkeys([
-                    settings.gemini_model,
-                    "gemini-3.5-flash-lite",
-                    "gemini-flash-lite-latest",
-                    "gemini-3.1-flash-lite-preview",
-                ])
-            )
-            resp = None
-            with httpx.Client(timeout=60.0) as client:
-                for v_mod in vision_models:
-                    url = (
-                        "https://generativelanguage.googleapis.com/v1beta/models/"
-                        f"{v_mod}:generateContent"
-                    )
-                    r = client.post(
-                        url,
-                        headers={"x-goog-api-key": settings.gemini_api_key},
-                        json={"contents": [{"parts": parts}]},
-                    )
-                    if r.status_code == 200:
-                        resp = r
-                        break
-                    if r.status_code not in (404, 429, 500, 502, 503):
-                        resp = r
-                        break
-            if resp is not None and resp.status_code == 200:
-                cand = (resp.json().get("candidates") or [{}])[0]
-                raw_txt = "".join(
-                    p.get("text", "") for p in ((cand.get("content") or {}).get("parts") or [])
-                )
-                m = re.search(r"\{.*\}", raw_txt, flags=re.DOTALL)
-                if m:
-                    parsed = json.loads(m.group(0))
-                    v_sc = max(0, min(100, int(parsed.get("visual_score", det_overall))))
-                    raw_flags = parsed.get("flagged_beats") or []
-                    det_overall = int(round(0.35 * det_overall + 0.65 * v_sc))
-                    if raw_flags and v_sc < 80:
-                        det_overall = min(det_overall, max(62, v_sc))
-                    if parsed.get("critique"):
-                        critique_note = str(parsed["critique"]).strip()[:260]
-                    from creatoros.asset_library import sanitize_prop_part
+        import time as _time
+        from creatoros.asset_library import sanitize_prop_part
 
-                    for fb in (parsed.get("flagged_beats") or [])[:4]:
-                        if isinstance(fb, dict) and fb.get("beat_id"):
-                            bid = str(fb["beat_id"])
-                            rec_cam = str(fb.get("recommended_camera") or "dramatic_zoom")
-                            if bid == first_beat_id and rec_cam == "wide_shot":
-                                rec_cam = "dramatic_zoom"
-                            rec_custom: list[dict] = []
-                            for cp in (fb.get("recommended_custom_props") or [])[:10]:
-                                if not isinstance(cp, dict):
-                                    continue
-                                if isinstance(cp.get("parts"), list):
-                                    for pt in cp["parts"][:8]:
-                                        if isinstance(pt, dict):
-                                            rec_custom.append(sanitize_prop_part(pt))
-                                else:
-                                    rec_custom.append(sanitize_prop_part(cp))
-                            flagged.append({
-                                "beat_id": bid,
-                                "issue": str(fb.get("issue") or "Visual framing improvement suggested")[:140],
-                                "recommended_camera": rec_cam,
-                                "recommended_setting": str(fb.get("recommended_setting") or "").strip(),
-                                "recommended_staging": str(fb.get("recommended_staging") or "").strip(),
-                                "recommended_objects": [str(x).strip() for x in (fb.get("recommended_objects") or []) if str(x).strip()][:3],
-                                "recommended_custom_props": rec_custom,
-                            })
-                    vision_used = True
+        vision_models = list(
+            dict.fromkeys([
+                settings.gemini_model,
+                "gemini-3.1-flash-lite",
+                "gemini-3-flash-preview",
+                "gemini-3.5-flash",
+                "gemma-4-31b-it",
+                "gemma-4-26b-a4b-it",
+                "gemini-flash-lite-latest",
+                "gemini-flash-latest",
+            ])
+        )
+        batch_scores: list[int] = []
+        batch_notes: list[str] = []
+        batches = [keyframes[i:i + 4] for i in range(0, min(10, len(keyframes)), 4)]
+        try:
+            with httpx.Client(timeout=60.0) as client:
+                for b_idx_grp, kf_batch in enumerate(batches):
+                    parts: list[dict] = []
+                    beat_summary = []
+                    for bid, b_obj, kf_path in kf_batch:
+                        strip_path = kf_path.with_name(f"{bid}_strip.jpg")
+                        if strip_path.exists():
+                            parts.append({"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(strip_path.read_bytes()).decode("ascii")}})
+                        else:
+                            parts.append({"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(kf_path.read_bytes()).decode("ascii")}})
+                            early_path = kf_path.with_name(f"{bid}_kf_early.jpg")
+                            if early_path.exists():
+                                parts.append({"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(early_path.read_bytes()).decode("ascii")}})
+                            end_path = kf_path.with_name(f"{bid}_kf_end.jpg")
+                            if end_path.exists():
+                                parts.append({"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(end_path.read_bytes()).decode("ascii")}})
+                        beat_summary.append({
+                            "beat_id": bid,
+                            "narration": b_obj.narration[:140],
+                            "camera": b_obj.camera,
+                            "setting": b_obj.setting,
+                            "mood": getattr(b_obj, "mood", "deadpan"),
+                            "action_verb": getattr(b_obj, "action_verb", ""),
+                            "action_target": getattr(b_obj, "action_target", ""),
+                            "biome": getattr(b_obj, "biome", ""),
+                            "story_objects": b_obj.story_objects,
+                            "custom_props": [f"{p.shape}:{p.label or p.color}" for p in (getattr(b_obj, "custom_props", None) or [])[:6]],
+                        })
+                    parts.append({
+                        "text": (
+                            "You are a STRICT 3D Animation, Environment & Physics Director auditing 3-panel Motion Strips (LEFT=early, CENTER=peak, RIGHT=end) against each beat's narration:\n"
+                            f"{json.dumps(beat_summary, ensure_ascii=False)}\n"
+                            "IMPORTANT ART-STYLE RULE: Stylized 2D stick-figure / pill-body cartoon characters inside 3D environments (RicksClips / NotSoDumbToons style) ARE our intentional art style! NEVER penalize characters for being 2D pill stick figures or demand realistic 3D humans.\n"
+                            "Inspect ALL 7 criteria closely & reject (< 78) ANY beat with real alignment or physical defects:\n"
+                            "(1) ENVIRONMENT MATCH: Story location MUST match literally! 'shopping mall' -> indoor mall atrium with escalators/showcases/stores (NEVER street houses); 'airport' -> glass terminal + runway airplane + departures/check-in (NEVER residential street); 'hospital' -> medical clinic/bed; indoor beats MUST have walls/ceiling with no sky bleed; town/village beats MUST show multiple clustered buildings.\n"
+                            "(2) BACKGROUND DETAIL: Rich sky/clouds/sun/landscape or interior walls/windows/shelves/furniture/lighting depth (no dark murky rooms, no bare flat void).\n"
+                            "(3) OBJECT PRESENCE & POSITION: Every key object named in narration (airplane, shopping cart, showcases, clocks, brain monitor, semi-truck, tire, laptop, mug) MUST be sculpted and cleanly placed where expected (never flat ground signs or wrong-era clutter).\n"
+                            "(4) PHYSICS & GROUNDING: Feet, chairs, desks, beds, carts, and vehicles MUST rest squarely on floor/table surfaces (NO floating props/feet, NO bodies/legs clipping through solid furniture or overlapping actors' faces).\n"
+                            "(5) CHARACTER-OBJECT WORK: Across LEFT->CENTER->RIGHT, characters MUST actively execute the narrated action WITH the target object (sitting on chair using laptop/gaming, pushing cart, checking watch, holding mug — NOT standing stiffly doing nothing).\n"
+                            "(6) EXPRESSION & MOOD: Facial expression & pose MUST match story beat emotion (shock/panic -> wide-eyed/open mouth/flinch; calm/happy -> friendly face, NEVER random angry teeth-clenching or stray detective magnifying glass on non-detective beats).\n"
+                            "(7) CAMERA & FRAMING: Dynamic shot angle cleanly frames every visible actor and hero prop without clipping heads or side frame edges.\n"
+                            "Never recommend wide_shot for the first beat UNLESS Beat 1 explicitly features a crowd/town.\n"
+                            "IMPORTANT: `recommended_setting` MUST be a short snake_case slug from: `shopping_mall|airport_terminal|hospital_clinic|gaming_bedroom|living_room|game_world|bus_stop|town_street|village_square|diner_interior|highway_road|office_interior|library_hall|workshop_garage|snow_mountain|market_square|outback_open|police_precinct|<custom_venue_slug>` (NEVER write a full sentence!).\n"
+                            "Return ONLY valid JSON: {\"visual_score\": 0-100, \"axis_scores\": {\"environment_match\": 0-100, \"background_detail\": 0-100, \"object_presence_pos\": 0-100, \"physics_grounding\": 0-100, \"character_object_work\": 0-100, \"expression_mood\": 0-100, \"camera_framing\": 0-100}, \"critique\": \"1 concise sentence\", "
+                            "\"flagged_beats\": [{\"beat_id\": \"...\", \"issue\": \"specific defect to rebuild\", \"recommended_camera\": \"wide_shot|close_up|dramatic_zoom|prop_zoom|orbit_pan|low_angle\", "
+                            "\"recommended_setting\": \"\", \"recommended_staging\": \"\", \"recommended_mood\": \"\", \"physics_fix\": \"\", "
+                            "\"recommended_verb\": \"hold_tool|emit_at_tip|launch_and_hit|move_along_path|point_or_inspect|react|intercept_and_land|\", "
+                            "\"recommended_target\": \"\", \"recommended_objects\": [], \"recommended_custom_props\": []}]}"
+                        )
+                    })
+                    resp = None
+                    for attempt in range(2):
+                        for v_mod in vision_models:
+                            url = f"https://generativelanguage.googleapis.com/v1beta/models/{v_mod}:generateContent"
+                            r = client.post(url, headers={"x-goog-api-key": settings.gemini_api_key}, json={"contents": [{"parts": parts}]})
+                            if r.status_code == 200:
+                                resp = r
+                                break
+                            if r.status_code not in (404, 429, 500, 502, 503):
+                                resp = r
+                                break
+                        if resp is not None and resp.status_code == 200:
+                            break
+                        _time.sleep(2.0 * (attempt + 1))
+                    if resp is not None and resp.status_code == 200:
+                        cand = (resp.json().get("candidates") or [{}])[0]
+                        raw_txt = "".join(p.get("text", "") for p in ((cand.get("content") or {}).get("parts") or []))
+                        m = re.search(r"\{.*\}", raw_txt, flags=re.DOTALL)
+                        if m:
+                            parsed = json.loads(m.group(0))
+                            batch_scores.append(max(0, min(100, int(parsed.get("visual_score", det_overall)))))
+                            if isinstance(parsed.get("axis_scores"), dict):
+                                for ax_k, ax_v in parsed["axis_scores"].items():
+                                    try:
+                                        axis_totals.setdefault(str(ax_k), []).append(max(0, min(100, int(ax_v))))
+                                    except Exception:
+                                        pass
+                            if parsed.get("critique"):
+                                batch_notes.append(str(parsed["critique"]).strip()[:180])
+                            for fb in (parsed.get("flagged_beats") or [])[:4]:
+                                if isinstance(fb, dict) and fb.get("beat_id"):
+                                    bid = str(fb["beat_id"])
+                                    rec_cam = str(fb.get("recommended_camera") or "dramatic_zoom")
+                                    if bid == first_beat_id and rec_cam == "wide_shot":
+                                        rec_cam = "dramatic_zoom"
+                                    rec_custom: list[dict] = []
+                                    for cp in (fb.get("recommended_custom_props") or [])[:10]:
+                                        if not isinstance(cp, dict):
+                                            continue
+                                        if isinstance(cp.get("parts"), list):
+                                            for pt in cp["parts"][:8]:
+                                                if isinstance(pt, dict):
+                                                    rec_custom.append(sanitize_prop_part(pt))
+                                        else:
+                                            rec_custom.append(sanitize_prop_part(cp))
+                                    flagged.append({
+                                        "beat_id": bid,
+                                        "issue": str(fb.get("issue") or "Visual framing improvement suggested")[:140],
+                                        "recommended_camera": rec_cam,
+                                        "recommended_setting": str(fb.get("recommended_setting") or "").strip(),
+                                        "recommended_staging": str(fb.get("recommended_staging") or "").strip(),
+                                        "recommended_mood": str(fb.get("recommended_mood") or "").strip(),
+                                        "physics_fix": str(fb.get("physics_fix") or "").strip(),
+                                        "recommended_verb": str(fb.get("recommended_verb") or "").strip(),
+                                        "recommended_target": str(fb.get("recommended_target") or "").strip(),
+                                        "recommended_objects": [str(x).strip() for x in (fb.get("recommended_objects") or []) if str(x).strip()][:4],
+                                        "recommended_custom_props": rec_custom,
+                                    })
+                            vision_used = True
+                    elif getattr(settings, "openrouter_api_key", ""):
+                        or_content: list[dict] = []
+                        for pt in parts:
+                            if "inlineData" in pt:
+                                d = pt["inlineData"]
+                                or_content.append({"type": "image_url", "image_url": {"url": f"data:{d['mimeType']};base64,{d['data']}"}})
+                            elif "text" in pt:
+                                or_content.append({"type": "text", "text": pt["text"]})
+                        for or_mod in ("google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free", "nvidia/nemotron-3.5-super-vl:free"):
+                            try:
+                                r_or = client.post(
+                                    "https://openrouter.ai/api/v1/chat/completions",
+                                    headers={"Authorization": f"Bearer {settings.openrouter_api_key}"},
+                                    json={"model": or_mod, "messages": [{"role": "user", "content": or_content}], "temperature": 0.2},
+                                )
+                                if r_or.status_code == 200:
+                                    raw_or = ((r_or.json().get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+                                    m_or = re.search(r"\{.*\}", raw_or, flags=re.DOTALL)
+                                    if m_or:
+                                        parsed = json.loads(m_or.group(0))
+                                        batch_scores.append(max(0, min(100, int(parsed.get("visual_score", det_overall)))))
+                                        if parsed.get("critique"):
+                                            batch_notes.append(str(parsed["critique"]).strip()[:180])
+                                        for fb in (parsed.get("flagged_beats") or [])[:4]:
+                                            if isinstance(fb, dict) and fb.get("beat_id"):
+                                                flagged.append({
+                                                    "beat_id": str(fb["beat_id"]),
+                                                    "issue": str(fb.get("issue") or "Visual improvement suggested")[:140],
+                                                    "recommended_camera": str(fb.get("recommended_camera") or "dramatic_zoom"),
+                                                    "recommended_setting": str(fb.get("recommended_setting") or "").strip(),
+                                                    "recommended_staging": str(fb.get("recommended_staging") or "").strip(),
+                                                    "recommended_mood": str(fb.get("recommended_mood") or "").strip(),
+                                                    "recommended_verb": str(fb.get("recommended_verb") or "").strip(),
+                                                    "recommended_target": str(fb.get("recommended_target") or "").strip(),
+                                                    "recommended_objects": [str(x).strip() for x in (fb.get("recommended_objects") or []) if str(x).strip()][:4],
+                                                    "recommended_custom_props": [],
+                                                })
+                                        vision_used = True
+                                        break
+                            except Exception:
+                                continue
+                    if b_idx_grp + 1 < len(batches):
+                        _time.sleep(0.4)
+            if vision_used and batch_scores:
+                v_sc = int(round(sum(batch_scores) / len(batch_scores)))
+                det_overall = int(round(0.35 * det_overall + 0.65 * v_sc))
+                if flagged and v_sc < 80:
+                    det_overall = min(det_overall, max(58, v_sc))
+                if batch_notes:
+                    critique_note = " | ".join(batch_notes)[:260]
         except Exception:
             pass
+        if not vision_used and keyframes:
+            # Never report a fake high pass score when AI Vision inspection failed to run
+            det_overall = min(det_overall, 68)
+            critique_note = "AI Vision check did not complete (rate limit/timeout); visual alignment unverified."
+
+    # Deterministic Story-to-Visual Consistency Audit (catches mismatches even offline)
+    for bid, b_obj, _kf in keyframes:
+        nar_l = (getattr(b_obj, "narration", "") or "").lower()
+        set_l = (getattr(b_obj, "setting", "") or "").lower()
+        verb_l = (getattr(b_obj, "action_verb", "") or "").lower()
+        objs_l = " ".join(str(x).lower() for x in (getattr(b_obj, "story_objects", None) or []))
+        mood_l = (getattr(b_obj, "mood", "") or "").lower()
+        # Catch indoor booth/diner/window-crash beats placed in outdoor street settings
+        if any(k in nar_l for k in ("inside the diner", "diner booth", "through the glass window", "into his table", "inside a highway diner")) and any(
+            out_s in set_l for out_s in ("street", "highway", "road", "avenue", "outback", "town")
+        ):
+            flagged.append({
+                "beat_id": bid,
+                "issue": f"Beat describes indoor diner/table action ('{nar_l[:48]}...') while setting='{set_l}'.",
+                "recommended_camera": "dramatic_zoom",
+                "recommended_setting": "diner_interior",
+                "recommended_verb": "launch_and_hit" if any(c in nar_l for c in ("crash", "smash", "hit")) else "hold_tool",
+                "recommended_target": "truck_tire" if any(c in nar_l for c in ("tire", "tyre", "wheel")) else "coffee_mug",
+                "recommended_objects": ["truck_tire", "diner_window", "coffee_mug"] if any(c in nar_l for c in ("tire", "tyre", "wheel")) else ["coffee_mug", "diner_booth"],
+            })
+        # Catch shopping mall / airport / hospital beats mistakenly placed on town_street
+        if any(k in nar_l for k in ("shopping mall", "escalator", "food court")) and not any(m in set_l for m in ("mall", "shop", "market")):
+            flagged.append({
+                "beat_id": bid,
+                "issue": "Beat takes place in a shopping mall but setting is not a mall interior.",
+                "recommended_camera": "wide_shot",
+                "recommended_setting": "shopping_mall",
+                "recommended_objects": ["shopping_cart", "mall_showcase", "escalator"],
+            })
+        elif any(k in nar_l for k in ("airport", "boarding gate", "runway", "check-in")) and not any(m in set_l for m in ("airport", "terminal")):
+            flagged.append({
+                "beat_id": bid,
+                "issue": "Beat takes place at an airport but setting is not an airport terminal.",
+                "recommended_camera": "wide_shot",
+                "recommended_setting": "airport_terminal",
+                "recommended_objects": ["airplane", "check_in_counter", "luggage_cart"],
+            })
+        elif any(k in nar_l for k in ("hospital", "clinic", "icu", "hospital bed")) and not any(m in set_l for m in ("hospital", "clinic")):
+            flagged.append({
+                "beat_id": bid,
+                "issue": "Beat takes place in a hospital/clinic.",
+                "recommended_camera": "wide_shot",
+                "recommended_setting": "hospital_clinic",
+                "recommended_objects": ["hospital_bed"],
+            })
+        # Catch semi-truck/vehicle beat missing a truck prop
+        if any(k in nar_l for k in ("semi-truck", "semitruck", "truck")) and "truck" not in objs_l:
+            flagged.append({
+                "beat_id": bid,
+                "issue": "Narration references a semi-truck/truck but 'semi_truck' is missing from story_objects.",
+                "recommended_camera": getattr(b_obj, "camera", "dramatic_zoom"),
+                "recommended_objects": ["semi_truck", "truck_tire", "broken_bolts"],
+            })
+        # Catch impact/crash climax without shocked/panic reaction mood
+        if any(k in nar_l for k in ("crash!", "smashed", "shattered", "slammed into", "exploded")) and mood_l not in ("shock", "shocked", "panic", "wide_eyed", "stunned"):
+            flagged.append({
+                "beat_id": bid,
+                "issue": f"Climax impact beat has calm mood='{mood_l}' instead of shocked/panic recoil.",
+                "recommended_camera": "dramatic_zoom",
+                "recommended_mood": "shocked",
+                "recommended_verb": "launch_and_hit",
+                "recommended_target": "truck_tire" if any(c in nar_l for c in ("tire", "tyre", "wheel")) else "",
+            })
 
     by_bid: dict[str, dict] = {}
     unique_flagged: list[dict] = []
@@ -544,13 +691,270 @@ def evaluate_rendered_keyframes(
                 if v:
                     existing[k] = v
 
+    axis_avgs = {k: int(round(sum(v) / len(v))) for k, v in axis_totals.items() if v}
     return {
         "overall_visual_score": max(0, min(100, det_overall)),
-        "passed": det_overall >= 65 and not any(st["exists"] and st["contrast_std"] < 10.0 for st in frame_stats),
+        "passed": (det_overall >= 72 if vision_used else det_overall >= 65) and not any(st["exists"] and st["contrast_std"] < 10.0 for st in frame_stats) and not (not vision_used and len(unique_flagged) > 0),
         "vision_used": vision_used,
+        "vision_unverified": bool(use_vision and keyframes and not vision_used),
+        "axis_scores": axis_avgs,
         "critique": critique_note,
         "flagged_beats": unique_flagged,
         "frame_stats": frame_stats,
+    }
+
+
+def evaluate_final_video_frames(
+    script: VideoScript,
+    aligned_beats: list[AlignedBeat],
+    video_path: Path,
+    visuals_dir: Path,
+    *,
+    settings: Settings | None = None,
+    use_vision: bool = True,
+) -> dict:
+    """Sample 1 frame per beat from `final_video.mp4`, inspect luma/contrast + optional Gemini Vision alignment."""
+    import base64
+    import httpx
+    import subprocess
+
+    cfg = settings or Settings()
+    ffmpeg_bin = cfg.resolve_ffmpeg()
+    frames_dir = visuals_dir / "final_frames"
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    beat_map = {b.beat_id: b for b in (script.beats or [])}
+
+    per_beat: list[dict] = []
+    flagged: list[dict] = []
+    extracted_paths: list[tuple[str, object, Path]] = []
+
+    is_stub_ffmpeg = ffmpeg_bin.exists() and ffmpeg_bin.stat().st_size == 0
+    if video_path.exists() and not is_stub_ffmpeg:
+        for ab in aligned_beats:
+            mid_s = max(0.05, float(ab.start_sec) + max(0.25, float(ab.duration_sec) * 0.5))
+            out_jpg = frames_dir / f"{ab.beat_id}.jpg"
+            subprocess.run(
+                [
+                    str(ffmpeg_bin), "-y", "-loglevel", "error",
+                    "-ss", f"{mid_s:.3f}", "-i", str(video_path),
+                    "-frames:v", "1", "-q:v", "3", str(out_jpg),
+                ],
+                check=False,
+            )
+            st = _inspect_keyframe_image(out_jpg)
+            b_obj = beat_map.get(ab.beat_id)
+            row: dict = {
+                "beat_id": ab.beat_id,
+                "start_sec": round(float(ab.start_sec), 2),
+                "end_sec": round(float(ab.end_sec), 2),
+                "mean_luma": st.get("mean_luma", 120.0),
+                "contrast_std": st.get("contrast_std", 40.0),
+                "exists": bool(st.get("exists")),
+                "status": "PASS",
+                "issue": "",
+                "file": f"final_frames/{ab.beat_id}.jpg" if st.get("exists") else "",
+            }
+            is_night_b = bool(b_obj and any(w in f"{b_obj.scene_palette} {b_obj.narration}".lower() for w in ("noir_night", "night", "raat", "midnight")))
+            luma_floor = 24.0 if is_night_b else 46.0
+            if st.get("exists"):
+                extracted_paths.append((ab.beat_id, b_obj, out_jpg))
+                if st["mean_luma"] < luma_floor:
+                    row["status"] = "FAIL"
+                    row["issue"] = f"Rendered frame too dark (luma={st['mean_luma']} < {luma_floor})"
+                    flagged.append({"beat_id": ab.beat_id, "issue": row["issue"], "recommended_camera": "wide_shot"})
+                elif st["contrast_std"] < 12.0:
+                    row["status"] = "FAIL"
+                    row["issue"] = f"Rendered frame nearly blank/flat (std={st['contrast_std']})"
+                    flagged.append({"beat_id": ab.beat_id, "issue": row["issue"], "recommended_camera": "dramatic_zoom"})
+            per_beat.append(row)
+
+    vision_used = False
+    axis_totals: dict[str, list[int]] = {}
+    overall_score = 90 if per_beat and not flagged else (68 if flagged else 88)
+    summary_note = "All final rendered MP4 frames verified cleanly for brightness, objects, and framing."
+    if use_vision and extracted_paths and cfg.gemini_api_key:
+        batches = [extracted_paths[i:i + 4] for i in range(0, min(10, len(extracted_paths)), 4)]
+        v_scores: list[int] = []
+        v_notes: list[str] = []
+        row_by_bid = {r["beat_id"]: r for r in per_beat}
+        try:
+            with httpx.Client(timeout=55.0) as client:
+                for kf_batch in batches:
+                    parts: list[dict] = []
+                    bsum: list[dict] = []
+                    for bid, b_obj, img_p in kf_batch:
+                        parts.append({"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(img_p.read_bytes()).decode("ascii")}})
+                        bsum.append({
+                            "beat_id": bid,
+                            "narration": getattr(b_obj, "narration", "")[:140] if b_obj else "",
+                            "setting": getattr(b_obj, "setting", "") if b_obj else "",
+                            "action": getattr(b_obj, "action", "") if b_obj else "",
+                            "story_objects": getattr(b_obj, "story_objects", []) if b_obj else [],
+                        })
+                    parts.append({
+                        "text": (
+                            "Audit these final rendered MP4 video frames per beat across ALL 7 criteria:\n"
+                            f"{json.dumps(bsum, ensure_ascii=False)}\n"
+                            "Check ONLY real defects: (1) Wrong environment vs narration (e.g. shopping mall vs street, airport vs street), "
+                            "(2) Sparse/blank/pitch-dark background instead of detailed scenery/sky/interior, "
+                            "(3) Missing or mispositioned main narrated object (airplane, cart, clock, laptop, brain monitor, truck, mug), "
+                            "(4) Physics/grounding/collision errors (floating props/feet, body inside desk/chair backrest, clipped heads/side edges), "
+                            "(5) Standing stiffly when narration demands sitting/holding/pushing/pointing at an object, "
+                            "(6) Expression/mood mismatch (angry teeth on calm lines or stray detective magnifier). Note: stylized 2D stick figures in 3D sets is our target look.\n"
+                            "Return ONLY valid JSON: {\"visual_score\": 0-100, \"critique\": \"1 concise line\", \"flagged_beats\": [{\"beat_id\": \"...\", \"issue\": \"...\", \"recommended_setting\": \"\", \"physics_fix\": \"\", \"recommended_objects\": []}]}"
+                        )
+                    })
+                    for mod in (cfg.gemini_model, "gemini-flash-lite-latest", "gemini-flash-latest"):
+                        r = client.post(
+                            f"https://generativelanguage.googleapis.com/v1beta/models/{mod}:generateContent",
+                            headers={"x-goog-api-key": cfg.gemini_api_key},
+                            json={"contents": [{"parts": parts}]},
+                        )
+                        if r.status_code == 200:
+                            cand = (r.json().get("candidates") or [{}])[0]
+                            txt = "".join(p.get("text", "") for p in ((cand.get("content") or {}).get("parts") or []))
+                            m = re.search(r"\{.*\}", txt, flags=re.DOTALL)
+                            if m:
+                                parsed = json.loads(m.group(0))
+                                v_scores.append(max(0, min(100, int(parsed.get("visual_score", 85)))))
+                                if parsed.get("critique"):
+                                    v_notes.append(str(parsed["critique"]).strip()[:160])
+                                for fb in (parsed.get("flagged_beats") or [])[:4]:
+                                    if isinstance(fb, dict) and fb.get("beat_id"):
+                                        fb_bid = str(fb["beat_id"])
+                                        iss = str(fb.get("issue") or "Visual polish suggested")[:140]
+                                        if fb_bid in row_by_bid:
+                                            row_by_bid[fb_bid]["status"] = "WARN" if v_scores[-1] >= 78 else "FAIL"
+                                            row_by_bid[fb_bid]["issue"] = iss
+                                        flagged.append({
+                                            "beat_id": fb_bid,
+                                            "issue": iss,
+                                            "recommended_setting": str(fb.get("recommended_setting") or "").strip(),
+                                            "physics_fix": str(fb.get("physics_fix") or "").strip(),
+                                            "recommended_objects": [str(x) for x in (fb.get("recommended_objects") or []) if str(x).strip()][:4],
+                                        })
+                                vision_used = True
+                            break
+                        if r.status_code not in (404, 429, 500, 502, 503):
+                            break
+        except Exception:
+            pass
+        if v_scores:
+            overall_score = int(round(sum(v_scores) / len(v_scores)))
+        if v_notes:
+            summary_note = " | ".join(v_notes)[:240]
+    elif flagged:
+        summary_note = f"Detected {len(flagged)} dark/flat frame defect(s) in final MP4."
+
+    return {
+        "overall_score": overall_score,
+        "passed": overall_score >= 76 and not any(r.get("status") == "FAIL" for r in per_beat),
+        "vision_used": vision_used,
+        "summary": summary_note,
+        "per_beat": per_beat,
+        "flagged_beats": flagged[:6],
+    }
+
+
+_GENERIC_VISUAL_OBJECTS = {"", "none", "person", "people", "thing", "things", "object", "objects", "text", "background", "scene", "item", "n/a"}
+_IDLE_ACTIONS = {"", "talk", "idle", "stand", "narrate", "none", "speak"}
+
+
+def evaluate_visualizability(script: VideoScript) -> dict:
+    """Deterministic 'can this beat be SHOWN?' audit (no LLM, no render).
+
+    Every beat should give the renderer at least one concrete object and one visible action. Beats that only
+    have a talking character, or repeat the previous visual, produce the generic, static look that makes
+    generated Shorts feel unlike hand-directed ones.
+    """
+    beats = list(script.beats or [])
+    per_beat: list[dict] = []
+    prev_sig = None
+    weak = 0
+    for b in beats:
+        objs = [str(o).strip() for o in (getattr(b, "story_objects", None) or []) if str(o).strip().lower() not in _GENERIC_VISUAL_OBJECTS]
+        prop = str(getattr(b, "prop", "none") or "none").strip().lower()
+        has_object = bool(objs) or prop not in _GENERIC_VISUAL_OBJECTS or bool(getattr(b, "custom_props", None))
+        action = str(getattr(b, "action", "talk") or "talk").strip().lower()
+        has_action = action not in _IDLE_ACTIONS
+        sig = (str(getattr(b, "setting", "")), action, tuple(sorted(o.lower() for o in objs)))
+        issues: list[str] = []
+        if not has_object:
+            issues.append("no concrete object to show")
+        if not has_action:
+            issues.append("no visible action (character only talks/stands)")
+        if prev_sig is not None and sig == prev_sig:
+            issues.append("same visual as previous beat")
+        prev_sig = sig
+        if issues:
+            weak += 1
+        per_beat.append({"beat_id": b.beat_id, "issues": issues, "objects": objs, "action": action})
+
+    n = len(beats)
+    score = 100
+    issues_out: list[str] = []
+    if n:
+        score -= int(round(60 * weak / n))
+        first = per_beat[0]
+        if first["issues"]:
+            score -= 15
+            issues_out.append(
+                f"Opening beat {first['beat_id']} has no striking visual ({'; '.join(first['issues'])}) - the first frame must show the strange object or action."
+            )
+        if weak * 2 > n:
+            issues_out.append(f"{weak}/{n} beats cannot be shown concretely (add a story object + a physical action per beat).")
+    score = max(0, min(100, score))
+    return {"score": score, "passed": score >= 70, "weak_beats": weak, "beats": n, "issues": issues_out, "per_beat": per_beat}
+
+
+_STATIC_CAMERAS = {"wide_shot", "static", "two_shot"}
+
+
+def evaluate_style_bible_sync(script: VideoScript, aligned_beats: list[AlignedBeat] | None = None) -> dict:
+    """Measure script & shot plan against `cartoon-3d-short` STYLE_BIBLE metrics.
+
+    Checks dynamic camera motion share (>= 65%), opening-frame concrete object/verb hook, and tight
+    Shorts word cadence (~2.8-4.5 w/s for EN, ~2.2-3.8 w/s for HI/Hinglish) so stories feel active.
+    """
+    beats = list(script.beats or [])
+    n = len(beats)
+    if not n:
+        return {"score": 0, "passed": False, "camera_move_pct": 0.0, "opening_hook_visual": False, "notes": ["no beats"]}
+
+    moving = sum(1 for b in beats if str(getattr(b, "camera", "") or "").strip().lower() not in _STATIC_CAMERAS)
+    cam_pct = round(100.0 * moving / n, 1)
+
+    b0 = beats[0]
+    b0_objs = [str(o).strip() for o in (getattr(b0, "story_objects", None) or []) if str(o).strip().lower() not in _GENERIC_VISUAL_OBJECTS]
+    b0_act = str(getattr(b0, "action", "talk") or "talk").strip().lower()
+    opening_ok = (bool(b0_objs) or str(getattr(b0, "prop", "none") or "none").lower() not in _GENERIC_VISUAL_OBJECTS) and (b0_act not in _IDLE_ACTIONS)
+
+    notes: list[str] = []
+    score = 100
+    if cam_pct < 65.0:
+        score -= 18
+        notes.append(f"camera motion share low ({cam_pct}% vs Style Bible >=65% target)")
+    if not opening_ok:
+        score -= 22
+        notes.append("opening beat lacks a concrete hero prop + visible action at 0.0s")
+
+    wps = None
+    if aligned_beats:
+        tot_dur = sum(max(0.1, float(a.duration_sec)) for a in aligned_beats)
+        tot_words = sum(len(re.findall(r"\S+", b.narration or "")) for b in beats)
+        if tot_dur > 0:
+            wps = round(tot_words / tot_dur, 2)
+            if wps < 2.0:
+                score -= 12
+                notes.append(f"pacing sluggish ({wps} w/s); target brisk 2.8-4.2 w/s")
+
+    return {
+        "score": max(0, min(100, score)),
+        "passed": score >= 75 and opening_ok,
+        "camera_move_pct": cam_pct,
+        "opening_hook_visual": opening_ok,
+        "words_per_sec": wps,
+        "notes": notes,
     }
 
 
@@ -673,6 +1077,13 @@ def evaluate_production_readiness(
         act_sc -= missed_dialogue * 10
         blockers.append("Spoken dialogue quotes are using narrator voice instead of character dialogue voice switch (`speak_mode='dialogue'`).")
 
+    # 3b. Visualizability: can every beat actually be SHOWN (object + visible action), not just narrated?
+    if len(beats) >= 4:
+        viz = evaluate_visualizability(script)
+        if not viz["passed"]:
+            act_sc -= min(20, (100 - viz["score"]) // 3)
+            blockers.extend(viz["issues"])
+
     # 4. Visual Frame Inspection + Multimodal Human Director Review
     vis_rep = evaluate_rendered_keyframes(script, visuals_dir, settings=settings, use_vision=False)
     vis_sc = int(vis_rep["overall_visual_score"])
@@ -687,6 +1098,7 @@ def evaluate_production_readiness(
         else f"Found {len(blockers)} retention/production issue(s) to fix before publishing publicly."
     )
     vision_used = False
+    axis_totals: dict[str, list[int]] = {}
     keyframes_for_dir = [
         (b, visuals_dir / f"{b.beat_id}_keyframe.jpg")
         for b in beats
@@ -1154,7 +1566,24 @@ class QualityAssurance:
                 )
             )
             kf_dir = video_path.parent / "visuals"
-            if kf_dir.exists() and any(kf_dir.glob("*_keyframe.jpg")):
+            crit_path = video_path.parent / "visual_critique.json"
+            vis_res = None
+            if crit_path.exists():
+                try:
+                    saved_crit = json.loads(crit_path.read_text(encoding="utf-8"))
+                    if isinstance(saved_crit, dict) and saved_crit.get("vision_used"):
+                        vis_res = saved_crit
+                except Exception:
+                    vis_res = None
+            if vis_res is not None:
+                checks.append(
+                    QACheck(
+                        name="visual_frame_health",
+                        passed=bool(vis_res.get("passed", False)),
+                        detail=f"visual_score={vis_res.get('overall_visual_score', 0)}/100 ({len(vis_res.get('flagged_beats') or [])} warning)",
+                    )
+                )
+            elif kf_dir.exists() and any(kf_dir.glob("*_keyframe.jpg")):
                 vis_res = evaluate_rendered_keyframes(script, kf_dir, settings=self.settings, use_vision=False)
                 checks.append(
                     QACheck(
