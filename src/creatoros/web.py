@@ -109,6 +109,7 @@ class ChangeJobVoiceRequest(BaseModel):
     voice: str = Field(min_length=1, max_length=32)
     language: Language | None = None
     rerender: bool = True
+    voice_only: bool = True
 
 
 class SyncChannelRequest(BaseModel):
@@ -349,6 +350,75 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 render_states.pop(job_id, None)
                 if job_id in queue_order:
                     queue_order.remove(job_id)
+
+    def _has_reusable_video_for_voice_swap(work_dir: Path) -> bool:
+        import re as _re
+        from creatoros.ricks_v11_renderer import V11_KIT_DIR
+
+        ep_job_name = _re.sub(r"[^a-zA-Z0-9_-]", "_", work_dir.name) or "auto_v11"
+        ep_anim = V11_KIT_DIR / "episodes" / ep_job_name / "out" / "animatic.mp4"
+        return any(
+            p.exists() and p.stat().st_size > 0
+            for p in (
+                work_dir / "ricks_v11_raw.mp4",
+                work_dir / "remotion_raw.mp4",
+                work_dir / "stitched_silent.mp4",
+                ep_anim,
+                work_dir / "final_video.mp4",
+            )
+        )
+
+    def _run_voice_swap_bg(job_id: str, voice: str, language: Language | None) -> None:
+        with active_lock:
+            if job_id in render_states:
+                render_states[job_id]["state"] = "running"
+                render_states[job_id]["started_at"] = time.time()
+                render_states[job_id]["stage"] = "tts"
+                render_states[job_id]["percent"] = 12
+                render_states[job_id]["detail"] = f"Generating {voice} narration (keeping existing video)..."
+
+        def _on_progress(stage: str, pct: int, detail: str) -> None:
+            with active_lock:
+                st = render_states.get(job_id)
+                if st is not None:
+                    st["stage"] = stage
+                    st["percent"] = pct
+                    st["detail"] = detail
+
+        try:
+            VideoFactoryPipeline(cfg).replace_voice_only(
+                job_id=job_id,
+                voice=voice,
+                language=language,
+                progress_cb=_on_progress,
+            )
+        except Exception:
+            pass
+        finally:
+            with active_lock:
+                render_states.pop(job_id, None)
+                if job_id in queue_order:
+                    queue_order.remove(job_id)
+
+    def _enqueue_voice_swap(job_id: str, topic: str, voice: str, language: Language | None) -> int:
+        with active_lock:
+            if job_id in render_states:
+                return queue_order.index(job_id)
+            render_states[job_id] = {
+                "job_id": job_id,
+                "topic": topic,
+                "state": "queued",
+                "stage": "tts",
+                "percent": 5,
+                "detail": f"Queueing voice-only swap to {voice}...",
+                "queued_at": time.time(),
+                "started_at": None,
+                "signature": "",
+            }
+            queue_order.append(job_id)
+            pos = len(queue_order)
+        executor.submit(_run_voice_swap_bg, job_id, voice, language)
+        return pos
 
     def _enqueue_job(
         *,
@@ -837,26 +907,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         saved_style = _resolve_studio_style(saved_meta.get("visual_style"), job.aspect_ratio)
 
         pos = 0
+        used_voice_only = False
         if req.rerender:
-            _clear_render_cache(work_dir, wipe_audio=True)
-            pos = _enqueue_job(
-                job_id=job.job_id,
-                topic=job.topic,
-                aspect=job.aspect_ratio,
-                visual_style=saved_style,
-                story_mode=saved_mode,
-                language=saved_lang,
-                voice=new_voice,
-                custom_script=None,
-                preserve_exact_script=(work_dir / "script.json").exists(),
-                use_llm_director=True,
-                topic_id=None,
-            )
+            can_voice_only = req.voice_only and (work_dir / "script.json").exists() and _has_reusable_video_for_voice_swap(work_dir)
+            if can_voice_only:
+                used_voice_only = True
+                pos = _enqueue_voice_swap(job.job_id, job.topic, new_voice, saved_lang)
+            else:
+                _clear_render_cache(work_dir, wipe_audio=True)
+                pos = _enqueue_job(
+                    job_id=job.job_id,
+                    topic=job.topic,
+                    aspect=job.aspect_ratio,
+                    visual_style=saved_style,
+                    story_mode=saved_mode,
+                    language=saved_lang,
+                    voice=new_voice,
+                    custom_script=None,
+                    preserve_exact_script=(work_dir / "script.json").exists(),
+                    use_llm_director=True,
+                    topic_id=None,
+                )
         return {
             "job": job.model_dump(mode="json"),
             "voice": new_voice,
             "language": saved_lang.value,
             "rerendering": req.rerender,
+            "voice_only": used_voice_only,
+            "video_rerendered": bool(req.rerender and not used_voice_only),
             "queue_position": pos,
         }
 
@@ -3372,7 +3450,7 @@ async function loadJobDetail(id) {
             <span style="font-size:12px;color:var(--muted);font-weight:600;">Edit Video Voice:</span>
             <select id="job-voice-select" style="width:auto;min-width:190px;margin:0;padding:7px 10px;font-size:12.5px;"></select>
             <button type="button" class="btn secondary" onclick="previewJobVoice()" title="Preview selected voice">&#9654; Listen</button>
-            <button type="button" class="btn secondary" ${isBusy ? 'disabled' : ''} onclick="changeJobVoice('${esc(j.job_id)}')">&#127908; Apply Voice &amp; Re-Render</button>
+            <button type="button" class="btn secondary" ${isBusy ? 'disabled' : ''} onclick="changeJobVoice('${esc(j.job_id)}')" title="Swap only the narration voice without re-rendering video">&#127908; Apply Voice Only</button>
             <button type="button" class="btn secondary" onclick="setAsDefaultVoice(document.getElementById('job-voice-select')?.value)" title="Save as permanent default voice">&#9733; Set Default</button>
             <audio id="job-voice-audio" class="hidden" controls style="height:30px;margin-top:4px;width:100%;"></audio>
           </div>
@@ -3704,11 +3782,11 @@ async function changeJobVoice(id) {
   const sel = document.getElementById('job-voice-select');
   const voice = sel ? sel.value : 'Puck';
   const msg = document.getElementById('detail-msg');
-  if (msg) msg.textContent = `Switching voice to ${voice} and queueing re-render...`;
+  if (msg) msg.textContent = `Applying ${voice} narration onto existing video (no video re-render)...`;
   const res = await fetch(`/api/jobs/${id}/voice`, {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({voice, rerender: true})
+    body: JSON.stringify({voice, rerender: true, voice_only: true})
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -3717,7 +3795,7 @@ async function changeJobVoice(id) {
     showToast(err);
     return;
   }
-  showToast(`Voice updated to ${voice} — re-rendering whole video!`);
+  showToast(data.voice_only ? `Voice updated to ${voice} — keeping video (no re-render)!` : `Voice updated to ${voice} — queueing render!`);
   lastJobSignature = null;
   activeDetailTab = 'preview';
   await Promise.all([loadHealth(), loadJobs()]);

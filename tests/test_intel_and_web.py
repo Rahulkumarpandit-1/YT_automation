@@ -294,12 +294,18 @@ def test_web_job_meta_voice_detail_and_change_voice_endpoint(monkeypatch, tmp_pa
     (job_dir / "audio" / "narration.wav").write_bytes(b"RIFF")
     (job_dir / "final_video.mp4").write_bytes(b"MP4")
 
-    captured: dict = {}
+    captured_swap: dict = {}
+    captured_full: dict = {}
+
+    def _fake_swap(self, *, job_id, voice, language=None, progress_cb=None):
+        captured_swap.update({"job_id": job_id, "voice": voice, "language": language})
+        return JobStore(self.settings.db_path).get_job(job_id), None
 
     def _fake_run(self, topic, **kwargs):
-        captured.update(kwargs)
+        captured_full.update(kwargs)
         raise RuntimeError("stop-after-capture")
 
+    monkeypatch.setattr("creatoros.web.VideoFactoryPipeline.replace_voice_only", _fake_swap)
     monkeypatch.setattr("creatoros.web.VideoFactoryPipeline.run", _fake_run)
     client = TestClient(create_app(settings))
 
@@ -308,26 +314,39 @@ def test_web_job_meta_voice_detail_and_change_voice_endpoint(monkeypatch, tmp_pa
     assert detail.json()["meta"]["voice"] == "Puck"
     assert detail.json()["meta"]["voice_engine"] == "gemini-tts:Puck(lively_story)"
 
+    # Default Apply Voice on an already-rendered job swaps ONLY audio & keeps existing video
     chg = client.post("/api/jobs/voice-job/voice", json={"voice": "Fenrir", "rerender": True})
     assert chg.status_code == 200
     assert chg.json()["voice"] == "Fenrir"
     assert chg.json()["rerendering"] is True
+    assert chg.json()["voice_only"] is True
+    assert chg.json()["video_rerendered"] is False
 
-    # Old audio & mp4 wiped, script preserved, job_meta updated
     updated_meta = json.loads((job_dir / "job_meta.json").read_text(encoding="utf-8"))
     assert updated_meta["voice"] == "Fenrir"
     assert (job_dir / "script.json").exists()
-    assert not (job_dir / "audio" / "narration.wav").exists()
-    assert not (job_dir / "final_video.mp4").exists()
+    assert (job_dir / "final_video.mp4").exists()
 
-    # Wait briefly for background thread capture
     import time
-    for _ in range(20):
-        if "voice" in captured:
+    for _ in range(40):
+        if "voice" in captured_swap and client.get("/api/jobs/voice-job").json().get("render") is None:
             break
         time.sleep(0.05)
-    assert captured.get("voice") == "Fenrir"
-    assert captured.get("preserve_exact_script") is True
+    assert captured_swap.get("voice") == "Fenrir"
+    assert captured_full == {}
+
+    # Explicit voice_only=False still triggers full pipeline re-render if requested
+    chg_full = client.post("/api/jobs/voice-job/voice", json={"voice": "Charon", "rerender": True, "voice_only": False})
+    assert chg_full.status_code == 200
+    assert chg_full.json()["voice_only"] is False
+    assert chg_full.json()["video_rerendered"] is True
+    assert not (job_dir / "final_video.mp4").exists()
+    for _ in range(20):
+        if "voice" in captured_full:
+            break
+        time.sleep(0.05)
+    assert captured_full.get("voice") == "Charon"
+    assert captured_full.get("preserve_exact_script") is True
 
 
 def test_global_default_voice_setting_niche_analyzer_and_job_critique(monkeypatch, tmp_path: Path) -> None:

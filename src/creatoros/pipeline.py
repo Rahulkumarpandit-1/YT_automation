@@ -1451,3 +1451,262 @@ class VideoFactoryPipeline:
                 increment_retry=True,
             )
             raise
+
+    def replace_voice_only(
+        self,
+        *,
+        job_id: str,
+        voice: str,
+        language: Language | str | None = None,
+        progress_cb: Callable[[str, int, str], None] | None = None,
+    ) -> tuple[JobRecord, QAReport]:
+        """Re-synthesize only narration audio and re-mux onto existing video without re-rendering visuals."""
+        import shutil
+
+        def _emit(stage: str, pct: int, detail: str) -> None:
+            if progress_cb is not None:
+                progress_cb(stage, pct, detail)
+
+        job = self.store.get_job(job_id)
+        if not job:
+            raise ValueError(f"Unknown job_id: {job_id}")
+        work_dir = Path(job.work_dir)
+        script_path = work_dir / "script.json"
+        if not script_path.exists():
+            raise FileNotFoundError(f"Missing script.json for job {job_id}")
+
+        script = VideoScript.model_validate_json(script_path.read_text(encoding="utf-8"))
+        meta_path = work_dir / "job_meta.json"
+        saved_meta: dict = {}
+        if meta_path.exists():
+            try:
+                saved_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            except Exception:
+                saved_meta = {}
+
+        effective_lang = (
+            language.value if isinstance(language, Language) else (language or saved_meta.get("language") or self.settings.default_language)
+        ).strip().lower()
+        effective_voice = (voice or saved_meta.get("voice") or "Puck").strip()
+        raw_style = saved_meta.get("visual_style")
+        if not raw_style:
+            effective_style = VisualStyle.RICKS_V11 if job.aspect_ratio == AspectRatio.SHORTS else VisualStyle.DOCUMENTARY
+        else:
+            effective_style = VisualStyle(raw_style)
+        raw_mode = saved_meta.get("story_mode") or getattr(script, "style_profile", None) or "auto"
+        effective_story_mode = classify_story_mode(job.topic, str(raw_mode), has_custom_script=False)
+
+        from creatoros.ricks_v11_renderer import V11_KIT_DIR
+        from creatoros.style_profiles import select_style_profile
+
+        resolved_profile = select_style_profile(
+            job.topic,
+            effective_story_mode,
+            style_override=getattr(script, "style_profile", None) or saved_meta.get("style_profile"),
+        )
+        ep_job_name = re.sub(r"[^a-zA-Z0-9_-]", "_", work_dir.name) or "auto_v11"
+        ep_animatic_mp4 = V11_KIT_DIR / "episodes" / ep_job_name / "out" / "animatic.mp4"
+        raw_candidate = next(
+            (
+                p
+                for p in (
+                    work_dir / "ricks_v11_raw.mp4",
+                    work_dir / "remotion_raw.mp4",
+                    work_dir / "stitched_silent.mp4",
+                    ep_animatic_mp4,
+                )
+                if p.exists() and p.stat().st_size > 0
+            ),
+            None,
+        )
+        final_mp4 = work_dir / "final_video.mp4"
+        old_visual_map: dict[str, str] = {}
+        aligned_path = work_dir / "aligned_beats.json"
+        if aligned_path.exists():
+            try:
+                for raw_ab in json.loads(aligned_path.read_text(encoding="utf-8")):
+                    ab_old = AlignedBeat.model_validate(raw_ab)
+                    if ab_old.visual_path and Path(ab_old.visual_path).exists():
+                        old_visual_map[ab_old.beat_id] = ab_old.visual_path
+            except Exception:
+                old_visual_map = {}
+
+        have_beat_mp4s = len(old_visual_map) == len(script.beats) and all(
+            Path(old_visual_map[b.beat_id]).suffix.lower() == ".mp4" and Path(old_visual_map[b.beat_id]) != final_mp4
+            for b in script.beats
+        )
+        if raw_candidate is None and not have_beat_mp4s and not (final_mp4.exists() and final_mp4.stat().st_size > 0):
+            raise FileNotFoundError("No existing rendered video found to update voice.")
+
+        width, height = self.settings.dimensions(job.aspect_ratio.value)
+        ass_path = work_dir / "subtitles.ass"
+        is_story_anim = effective_style in (VisualStyle.CARTOON, VisualStyle.REMOTION_KIT, VisualStyle.RICKS_V11)
+        _emit("tts", 28, f"Swapping voice to {effective_voice} ({effective_lang.upper()}) without re-rendering video...")
+
+        aligner = AudioAligner(self.settings.whisper_model_size)
+        used_voice_engine = f"voice:{effective_voice}"
+        if is_story_anim and job.aspect_ratio == AspectRatio.SHORTS:
+            if effective_lang in ("hi", "hinglish"):
+                tmp_payload = script.model_dump()
+                if ensure_devanagari_hindi_narration(tmp_payload, self.settings):
+                    script = VideoScript.model_validate(tmp_payload)
+                    script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
+            tts_engine = ExpressiveVoiceEngine(self.settings)
+            narration_wav, used_voice_engine = tts_engine.synthesize_continuous(
+                script,
+                work_dir / "audio",
+                language=effective_lang,
+                voice=effective_voice,
+                story_mode=effective_story_mode,
+            )
+            _emit("align", 52, f"Aligning timestamps for {effective_voice} ({used_voice_engine})...")
+            aligned_beats = aligner.align_continuous_narration(script.beats, narration_wav, language=effective_lang)
+            voice_audit = evaluate_voice_quality(
+                narration_wav,
+                aligned_beats,
+                script,
+                used_voice_engine=used_voice_engine,
+                language=effective_lang,
+                requested_voice=effective_voice,
+            )
+            if not voice_audit.get("passed"):
+                retry_voice = "Madhur" if (effective_lang in ("hi", "hinglish") and "en-us-" in str(used_voice_engine).lower()) else effective_voice
+                if retry_voice != effective_voice or voice_audit.get("roman_hindi_beats"):
+                    narration_wav, used_voice_engine = tts_engine.synthesize_continuous(
+                        script,
+                        work_dir / "audio",
+                        language=effective_lang,
+                        voice=retry_voice,
+                        story_mode=effective_story_mode,
+                    )
+                    aligned_beats = aligner.align_continuous_narration(script.beats, narration_wav, language=effective_lang)
+                    voice_audit = evaluate_voice_quality(
+                        narration_wav,
+                        aligned_beats,
+                        script,
+                        used_voice_engine=used_voice_engine,
+                        language=effective_lang,
+                        requested_voice=retry_voice,
+                    )
+            (work_dir / "voice_audit.json").write_text(json.dumps(voice_audit, indent=2), encoding="utf-8")
+        else:
+            tts_kokoro = KokoroVoiceEngine(self.settings)
+            aligned_beats, narration_wav = tts_kokoro.synthesize_script(script, work_dir / "audio")
+            aligned_beats = aligner.align_script_beats(script.beats, aligned_beats)
+            used_voice_engine = "kokoro"
+
+        saved_meta["voice"] = effective_voice
+        saved_meta["language"] = effective_lang
+        saved_meta["voice_engine"] = used_voice_engine
+        meta_path.write_text(json.dumps(saved_meta, indent=2), encoding="utf-8")
+
+        write_kinetic_ass_subtitles(
+            aligned_beats,
+            ass_path,
+            width=width,
+            height=height,
+            aspect_ratio=job.aspect_ratio,
+            words_per_chunk=2,
+            caption_colors=resolved_profile.caption_colors,
+        )
+
+        _emit("compose", 74, "Muxing new voice, SFX & ambient audio onto existing rendered video...")
+        composer = VideoComposer(self.settings)
+        tmp_out = work_dir / "final_video.voice_tmp.mp4"
+        fallback_src: Path | None = None
+        try:
+            if raw_candidate is not None:
+                burn_subs = raw_candidate.name != "remotion_raw.mp4"
+                composer.compose(
+                    script=script,
+                    aligned_beats=aligned_beats,
+                    narration_wav=narration_wav,
+                    ass_path=ass_path,
+                    out_video_path=tmp_out,
+                    work_dir=work_dir,
+                    stitched_video_override=raw_candidate,
+                    burn_subtitles=burn_subs,
+                    fit_video_to_audio=True,
+                )
+                for ab in aligned_beats:
+                    ab.visual_path = str(final_mp4)
+            elif have_beat_mp4s:
+                for ab in aligned_beats:
+                    ab.visual_path = old_visual_map[ab.beat_id]
+                composer.compose(
+                    script=script,
+                    aligned_beats=aligned_beats,
+                    narration_wav=narration_wav,
+                    ass_path=ass_path,
+                    out_video_path=tmp_out,
+                    work_dir=work_dir,
+                    burn_subtitles=True,
+                    fit_video_to_audio=True,
+                )
+            else:
+                fallback_src = work_dir / "final_video.voice_src.mp4"
+                shutil.copy2(final_mp4, fallback_src)
+                composer.compose(
+                    script=script,
+                    aligned_beats=aligned_beats,
+                    narration_wav=narration_wav,
+                    ass_path=ass_path,
+                    out_video_path=tmp_out,
+                    work_dir=work_dir,
+                    stitched_video_override=fallback_src,
+                    burn_subtitles=False,
+                    fit_video_to_audio=True,
+                )
+                for ab in aligned_beats:
+                    ab.visual_path = str(final_mp4)
+            shutil.move(str(tmp_out), str(final_mp4))
+        finally:
+            tmp_out.unlink(missing_ok=True)
+            if fallback_src is not None:
+                fallback_src.unlink(missing_ok=True)
+
+        aligned_path.write_text(json.dumps([ab.model_dump() for ab in aligned_beats], indent=2), encoding="utf-8")
+
+        _emit("qa", 92, "Validating updated audio & loudness QA metrics...")
+        dossier_path = work_dir / "dossier.json"
+        if dossier_path.exists():
+            dossier = ResearchDossier.model_validate_json(dossier_path.read_text(encoding="utf-8"))
+        else:
+            dossier = ResearchDossier(topic=job.topic, canonical_title=job.topic, summary=job.topic, facts=[], media_candidates=[])
+
+        qa = QualityAssurance(self.settings).evaluate(
+            video_path=final_mp4,
+            ass_path=ass_path,
+            script=script,
+            dossier=dossier,
+            aspect_ratio=job.aspect_ratio,
+            aligned_beats=aligned_beats,
+        )
+        (work_dir / "qa_report.json").write_text(qa.model_dump_json(indent=2), encoding="utf-8")
+        try:
+            from creatoros.ricks_checker import evaluate_ricks_style
+
+            evaluate_ricks_style(
+                final_mp4,
+                words_list=[
+                    {"w": str(w.word), "s": float(getattr(w, "start", getattr(w, "start_sec", 0.0))), "e": float(getattr(w, "end", getattr(w, "end_sec", 0.0)))}
+                    for ab in aligned_beats
+                    for w in (ab.words or [])
+                ]
+                or None,
+                settings=self.settings,
+                out_json_path=work_dir / "ricks_check.json",
+                language=effective_lang,
+            )
+        except Exception:
+            pass
+
+        final_status = JobStatus.QA_PASSED if qa.passed else JobStatus.QA_FAILED
+        _emit("done", 100, "Voice updated without re-rendering video!")
+        job = self.store.update_status(
+            job.job_id,
+            final_status,
+            output_video_path=str(final_mp4),
+            error_message=None if qa.passed else "One or more QA checks failed.",
+        )
+        return job, qa

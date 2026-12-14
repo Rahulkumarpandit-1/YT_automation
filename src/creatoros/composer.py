@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 from creatoros.config import Settings
-from creatoros.ffmpeg_utils import escape_ffmpeg_filter_path, h264_encoder_args
+from creatoros.ffmpeg_utils import escape_ffmpeg_filter_path, h264_encoder_args, probe_media_duration
 from creatoros.models import AlignedBeat, AspectRatio, MediaCandidate, SFXType, VideoScript
 from creatoros.sfx import ensure_sfx_pack
 
@@ -33,6 +33,7 @@ class VideoComposer:
         work_dir: Path,
         stitched_video_override: Path | None = None,
         burn_subtitles: bool = True,
+        fit_video_to_audio: bool = False,
     ) -> Path:
         """Assemble final MP4 with loudness-normalized narration + SFX + optional burned ASS subtitles."""
         out_video_path.parent.mkdir(parents=True, exist_ok=True)
@@ -136,11 +137,29 @@ class VideoComposer:
             f"loudnorm=I={self.settings.target_lufs}:TP=-1.0:LRA=9,aresample=48000[aout]"
         )
 
+        pts_filter = ""
+        pts_scale = 1.0
+        if fit_video_to_audio:
+            try:
+                ffprobe_bin = self.settings.resolve_ffprobe()
+            except FileNotFoundError:
+                ffprobe_bin = self.ffmpeg.with_name("ffprobe")
+            v_dur = probe_media_duration(ffprobe_bin, stitched_video)
+            a_dur = probe_media_duration(ffprobe_bin, narration_wav)
+            if v_dur and a_dur and v_dur > 0.2 and a_dur > 0.2 and abs(a_dur - v_dur) > 0.12:
+                pts_scale = max(0.60, min(2.0, a_dur / v_dur))
+                pts_filter = f"setpts={pts_scale:.6f}*PTS"
+
         if burn_subtitles:
             ass_escaped = escape_ffmpeg_filter_path(ass_path)
             fonts_dir = self.settings.resolve_fonts_dir()
             ass_opts = f":fontsdir='{escape_ffmpeg_filter_path(fonts_dir)}'" if fonts_dir else ""
-            filter_parts.append(f"[0:v]ass='{ass_escaped}'{ass_opts}[vout]")
+            v_chain = f"{pts_filter},ass='{ass_escaped}'{ass_opts}" if pts_filter else f"ass='{ass_escaped}'{ass_opts}"
+            filter_parts.append(f"[0:v]{v_chain}[vout]")
+            v_map = "[vout]"
+            v_codec_args = self._video_encoder_args()
+        elif pts_filter and abs(pts_scale - 1.0) > 0.02:
+            filter_parts.append(f"[0:v]{pts_filter}[vout]")
             v_map = "[vout]"
             v_codec_args = self._video_encoder_args()
         else:

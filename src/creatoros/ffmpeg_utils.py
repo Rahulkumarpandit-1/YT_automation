@@ -46,3 +46,44 @@ def h264_encoder_args(ffmpeg: Path, *, cq: int = 20) -> list[str]:
     if supports_nvenc(ffmpeg):
         return ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", str(cq), "-pix_fmt", "yuv420p"]
     return ["-c:v", "libx264", "-preset", "fast", "-crf", str(cq), "-pix_fmt", "yuv420p"]
+
+
+def probe_media_duration(ffprobe: Path, media_path: Path) -> float | None:
+    """Return media duration in seconds via ffprobe or WAV header fallback."""
+    if not media_path.exists():
+        return None
+    if ffprobe.exists() and ffprobe.stat().st_size > 0:
+        try:
+            res = subprocess.run(
+                [
+                    str(ffprobe),
+                    "-v",
+                    "error",
+                    "-show_entries",
+                    "format=duration",
+                    "-of",
+                    "default=noprint_wrappers=1:nokey=1",
+                    str(media_path),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=15,
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                val = float(res.stdout.strip())
+                if val > 0:
+                    return val
+        except Exception:
+            pass
+    if media_path.suffix.lower() == ".wav":
+        import wave
+
+        try:
+            with wave.open(str(media_path), "rb") as wf:
+                frames = wf.getnframes()
+                rate = wf.getframerate() or 1
+                return frames / float(rate)
+        except Exception:
+            pass
+    return None
