@@ -3197,6 +3197,10 @@ async function loadHealth() {
 function scheduleNextPoll(busy) {
   clearTimeout(pollTimer);
   pollTimer = setTimeout(async () => {
+    if (document.hidden) {
+      scheduleNextPoll(false);
+      return;
+    }
     const pubOpen = !document.getElementById('tab-publish').classList.contains('hidden');
     try {
       await Promise.all([loadHealth(), loadJobs(), pubOpen ? loadPublishAndAutomation() : Promise.resolve()]);
@@ -3205,7 +3209,7 @@ function scheduleNextPoll(busy) {
       renderMonitorBanner();
       scheduleNextPoll(false);
     }
-  }, busy ? 1800 : 6000);
+  }, busy ? 2200 : 12000);
 }
 
 function setJobFilter(f, el) {

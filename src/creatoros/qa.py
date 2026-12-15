@@ -487,7 +487,7 @@ def evaluate_rendered_keyframes(
                             "(6) EXPRESSION & MOOD: Facial expression & pose MUST match story beat emotion (shock/panic -> wide-eyed/open mouth/flinch; calm/happy -> friendly face, NEVER random angry teeth-clenching or stray detective magnifying glass on non-detective beats).\n"
                             "(7) CAMERA & FRAMING: Dynamic shot angle cleanly frames every visible actor and hero prop without clipping heads or side frame edges.\n"
                             "Never recommend wide_shot for the first beat UNLESS Beat 1 explicitly features a crowd/town.\n"
-                            "IMPORTANT: `recommended_setting` MUST be a short snake_case slug from: `shopping_mall|airport_terminal|hospital_clinic|gaming_bedroom|living_room|game_world|bus_stop|town_street|village_square|diner_interior|highway_road|office_interior|library_hall|workshop_garage|snow_mountain|market_square|outback_open|police_precinct|<custom_venue_slug>` (NEVER write a full sentence!).\n"
+                            "IMPORTANT: `recommended_setting` MUST be a short snake_case slug from: `shopping_mall|airport_terminal|aircraft_cabin|xray_cutaway|hospital_clinic|gaming_bedroom|living_room|game_world|bus_stop|town_street|village_square|diner_interior|highway_road|office_interior|library_hall|workshop_garage|snow_mountain|market_square|outback_open|police_precinct|<custom_venue_slug>` (NEVER write a full sentence! Preserve `aircraft_cabin` for airplane interiors and `xray_cutaway` for exploded/internal mechanism explainers!).\n"
                             "Return ONLY valid JSON: {\"visual_score\": 0-100, \"axis_scores\": {\"environment_match\": 0-100, \"background_detail\": 0-100, \"object_presence_pos\": 0-100, \"physics_grounding\": 0-100, \"character_object_work\": 0-100, \"expression_mood\": 0-100, \"camera_framing\": 0-100}, \"critique\": \"1 concise sentence\", "
                             "\"flagged_beats\": [{\"beat_id\": \"...\", \"issue\": \"specific defect to rebuild\", \"recommended_camera\": \"wide_shot|close_up|dramatic_zoom|prop_zoom|orbit_pan|low_angle\", "
                             "\"recommended_setting\": \"\", \"recommended_staging\": \"\", \"recommended_mood\": \"\", \"physics_fix\": \"\", "
@@ -692,9 +692,16 @@ def evaluate_rendered_keyframes(
                     existing[k] = v
 
     axis_avgs = {k: int(round(sum(v) / len(v))) for k, v in axis_totals.items() if v}
+    axis_weak = any(v < 74 for v in axis_avgs.values())
+    passed_flag = (
+        (det_overall >= 76 if vision_used else det_overall >= 65)
+        and not any(st["exists"] and st["contrast_std"] < 10.0 for st in frame_stats)
+        and (len(unique_flagged) == 0 if not vision_used else len(unique_flagged) < 2)
+        and not axis_weak
+    )
     return {
         "overall_visual_score": max(0, min(100, det_overall)),
-        "passed": (det_overall >= 72 if vision_used else det_overall >= 65) and not any(st["exists"] and st["contrast_std"] < 10.0 for st in frame_stats) and not (not vision_used and len(unique_flagged) > 0),
+        "passed": passed_flag,
         "vision_used": vision_used,
         "vision_unverified": bool(use_vision and keyframes and not vision_used),
         "axis_scores": axis_avgs,

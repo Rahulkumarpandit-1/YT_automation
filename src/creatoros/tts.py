@@ -241,8 +241,9 @@ def resolve_story_voice(
     else:
         edge_v = en_edge
     if lang in ("hi", "hinglish"):
-        # Keep Hindi neural pronunciation clear & crisp (+4%..+7%, ~0Hz natural formants) and avoid English Gemini accent on Hindi words.
-        if gem_v.startswith("kokoro:") or not hi_curated:
+        # Keep Hindi neural fallback natural (+1%..+3%, ~0Hz formants) and preserve native Gemini voices (`Puck`, `Orus`, etc.)
+        # when explicitly chosen so Devanagari Hinglish gets rich human storytelling intonation.
+        if gem_v.startswith("kokoro:"):
             gem_v = f"edge:{edge_v}"
         if hi_curated:
             if mood_profile == "horror":
@@ -254,11 +255,11 @@ def resolve_story_voice(
             if mood_profile == "horror":
                 erate, epitch, bass_db = "-4%", "-5Hz", 4.5
             elif mood_profile == "suspense":
-                erate, epitch, bass_db = "+4%", "-2Hz", 3.5
+                erate, epitch, bass_db = "+1%", "-2Hz", 3.5
             elif female:
-                erate, epitch, bass_db = "+6%", "+0Hz", 2.8
+                erate, epitch, bass_db = "+2%", "+0Hz", 2.8
             else:
-                erate, epitch, bass_db = "+6%", "+0Hz", 3.0
+                erate, epitch, bass_db = "+2%", "+0Hz", 3.0
     return {
         "profile": mood_profile,
         "gemini_voice": gem_v,
@@ -416,7 +417,7 @@ def _beat_edge_prosody(
         # Dramatic beat pause right before final payoff line
         pause_after = max(pause_after, 0.24 if is_hi else 0.18)
 
-    r = max(-10, min(11, r)) if is_hi else max(-22, min(28, r))
+    r = max(-8, min(7, r)) if is_hi else max(-22, min(28, r))
     p = max(-8, min(6 if base_p > -8 else 2, p)) if is_hi else max(-20, min(16 if base_p > -8 else 2, p))
     return f"{r:+d}%", f"{p:+d}Hz", pause_after
 
@@ -751,16 +752,16 @@ class ExpressiveVoiceEngine:
                     if is_horror:
                         _enforce_target_wpm(
                             narration_path, ffmpeg_bin, w_cnt,
-                            min_wpm=124.0 if is_hi_lang else 145.0,
-                            target_wpm=134.0 if is_hi_lang else 158.0,
-                            max_atempo=1.08 if is_hi_lang else 1.28,
+                            min_wpm=118.0 if is_hi_lang else 145.0,
+                            target_wpm=130.0 if is_hi_lang else 158.0,
+                            max_atempo=1.05 if is_hi_lang else 1.28,
                         )
                     else:
                         _enforce_target_wpm(
                             narration_path, ffmpeg_bin, w_cnt,
-                            min_wpm=136.0 if is_hi_lang else 168.0,
-                            target_wpm=148.0 if is_hi_lang else 182.0,
-                            max_atempo=1.10 if is_hi_lang else 1.45,
+                            min_wpm=126.0 if is_hi_lang else 168.0,
+                            target_wpm=140.0 if is_hi_lang else 182.0,
+                            max_atempo=1.06 if is_hi_lang else 1.45,
                         )
                 return narration_path, f"gemini-tts:{chosen_gem}({spec['profile']})"
             except Exception as exc:
@@ -833,16 +834,16 @@ class ExpressiveVoiceEngine:
                     if str(spec.get("profile", "")) == "horror":
                         _enforce_target_wpm(
                             narration_path, ffmpeg_bin, w_cnt,
-                            min_wpm=124.0 if is_hi_lang else 145.0,
-                            target_wpm=134.0 if is_hi_lang else 158.0,
-                            max_atempo=1.08 if is_hi_lang else 1.28,
+                            min_wpm=118.0 if is_hi_lang else 145.0,
+                            target_wpm=130.0 if is_hi_lang else 158.0,
+                            max_atempo=1.05 if is_hi_lang else 1.28,
                         )
                     else:
                         _enforce_target_wpm(
                             narration_path, ffmpeg_bin, w_cnt,
-                            min_wpm=136.0 if is_hi_lang else 168.0,
-                            target_wpm=148.0 if is_hi_lang else 182.0,
-                            max_atempo=1.10 if is_hi_lang else 1.45,
+                            min_wpm=126.0 if is_hi_lang else 168.0,
+                            target_wpm=140.0 if is_hi_lang else 182.0,
+                            max_atempo=1.06 if is_hi_lang else 1.45,
                         )
                 return narration_path, f"edge-tts:{edge_voice}({spec['profile']})"
             except Exception as exc:
@@ -1180,8 +1181,9 @@ class ExpressiveVoiceEngine:
         if lang in ("hi", "hinglish"):
             extra_cue = f" {style_cue}" if style_cue else ""
             director_note = (
-                "Voice direction: Perform as an ultra-expressive, charismatic Indian YouTube Shorts storyteller talking directly to a friend—"
-                "warm energetic Hindi intonation, real surprise on shocking moments, hushed whispers during secrets, comic timing on punchlines, NEVER flat or robotic."
+                "Voice direction: Speak like a real, warm, charismatic Indian YouTube Shorts storyteller talking fluidly to a friend—"
+                "natural connected sentences (NEVER word-by-word choppy pauses or rushed teleprompter reading), clear Indian pronunciation of Devanagari Hindi & English nouns, "
+                "genuine excitement on hooks, smooth conversational rhythm."
                 f"{extra_cue}\nSpeak ONLY the exact story lines below:\n\n"
             )
         else:

@@ -59,14 +59,15 @@ def _apply_visual_critique_fixes(
     vis_crit: dict,
     *,
     settings: Settings,
-    score_threshold: int = 76,
-    max_beats: int = 2,
+    score_threshold: int = 80,
+    max_beats: int = 8,
 ) -> list[AlignedBeat]:
     """Apply camera/setting/staging/object/custom_prop fixes from Vision QA to script beats."""
     valid_rec_cams = {"wide_shot", "close_up", "dramatic_zoom", "prop_zoom", "orbit_pan", "low_angle"}
     valid_rec_stg = {"dialogue_pair", "hero_solo", "center_object", "dramatic_reveal", "sky_flyover", "vehicle_move", "crowd_march", "chase"}
     flagged = vis_crit.get("flagged_beats") or []
-    if not flagged or (int(vis_crit.get("overall_visual_score", 100)) >= score_threshold and vis_crit.get("passed", True)):
+    axis_weak = any(int(v or 100) < 74 for v in (vis_crit.get("axis_scores") or {}).values())
+    if not flagged and int(vis_crit.get("overall_visual_score", 100)) >= score_threshold and vis_crit.get("passed", True) and not axis_weak:
         return []
     ab_by_id = {ab.beat_id: ab for ab in aligned_beats}
     sb_by_id = {sb.beat_id: sb for sb in script.beats}
@@ -93,15 +94,21 @@ def _apply_visual_critique_fixes(
                 "town_street", "village_square", "diner_interior", "highway_road",
                 "office_interior", "library_hall", "scholar_study", "workshop_garage",
                 "snow_mountain", "market_square", "outback_open", "police_precinct",
-                "shopping_mall", "airport_terminal", "hospital_clinic",
-                "gaming_bedroom", "living_room", "game_world", "bus_stop",
+                "shopping_mall", "airport_terminal", "aircraft_cabin", "xray_cutaway",
+                "hospital_clinic", "gaming_bedroom", "living_room", "game_world", "bus_stop",
             }
-            if rec_low in valid_setting_slugs:
+            cur_biome_l = str(getattr(sb, "biome", "") or sb.setting or "").lower()
+            nar_l_b = str(getattr(sb, "narration", "") or "").lower()
+            if cur_biome_l == "xray_cutaway" or any(k in rec_low for k in ("cutaway", "xray", "x-ray", "cross_section")):
+                norm_set = "xray_cutaway"
+            elif (cur_biome_l == "aircraft_cabin" and rec_low in ("airport_terminal", "office_interior", "town_street")) or any(k in rec_low for k in ("cabin", "aircraft_cabin", "fuselage")):
+                norm_set = "aircraft_cabin"
+            elif rec_low in valid_setting_slugs:
                 norm_set = rec_low
             elif any(k in rec_low for k in ("mall", "shopping_mall", "escalator", "food court")):
                 norm_set = "shopping_mall"
             elif any(k in rec_low for k in ("airport", "terminal", "runway", "boarding")):
-                norm_set = "airport_terminal"
+                norm_set = "aircraft_cabin" if (cur_biome_l == "aircraft_cabin" or ("cabin" in nar_l_b and "terminal" not in nar_l_b)) else "airport_terminal"
             elif any(k in rec_low for k in ("hospital", "clinic", "ward", "icu")):
                 norm_set = "hospital_clinic"
             elif any(k in rec_low for k in ("diner", "cafe", "coffee", "restaurant")):
@@ -474,11 +481,11 @@ class VideoFactoryPipeline:
                 aligned_beats,
                 vis_crit,
                 settings=self.settings,
-                score_threshold=78,
+                score_threshold=80,
                 max_beats=8,
             )
-            axis_low = any(int(v or 100) < 72 for v in (vis_crit.get("axis_scores") or {}).values())
-            low_score = int(vis_crit.get("overall_visual_score", 88) or 88) < 78 or bool(vis_crit.get("flagged_beats")) or axis_low
+            axis_low = any(int(v or 100) < 74 for v in (vis_crit.get("axis_scores") or {}).values())
+            low_score = int(vis_crit.get("overall_visual_score", 88) or 88) < 78 or bool(vis_crit.get("flagged_beats")) or axis_low or not vis_crit.get("passed", True)
             if not repairs and not (low_score and vis_crit.get("vision_used")):
                 break
             emit("render_3d", 48 + _judge_round, f"AI Engine Tester Repair Loop (round {_judge_round + 1}/6, score={vis_crit.get('overall_visual_score')}): fixing environment/physics/objects...")
@@ -489,10 +496,17 @@ class VideoFactoryPipeline:
                 aligned_beats,
                 job_name=ep_job_name,
                 set_overrides=repaired_sets,
-                reuse_film_plan=not bool(repairs),
+                reuse_film_plan=False,
             )
             # Re-apply critique fixes directly to film.json after prepare_project so new HUDs/poses aren't wiped by re-plan
             v11.apply_critique_fixes_to_film_json(ep_dir, script, aligned_beats, vis_crit)
+            v11.run_plan_gates(ep_dir)
+            try:
+                fc_round = v11.run_frame_checks(ep_dir)
+                if fc_round.get("summary", {}).get("fail", 0) > 0:
+                    v11.heal_collisions_from_frame_checks(ep_dir, fc_round)
+            except Exception:
+                pass
             v11.render_keyframes_preview(script, aligned_beats, vis_dir, job_name=ep_job_name, reuse_sets=True)
             vis_crit = evaluate_rendered_keyframes(
                 script,
@@ -503,8 +517,8 @@ class VideoFactoryPipeline:
             cur_score = int(vis_crit.get("overall_visual_score", 0) or 0)
             if cur_score >= best_score:
                 best_score, best_film, best_sets, best_crit, best_script = _snap_ep()
-            if cur_score >= 78 and not vis_crit.get("flagged_beats") and not any(
-                int(v or 100) < 72 for v in (vis_crit.get("axis_scores") or {}).values()
+            if vis_crit.get("passed", False) and cur_score >= 78 and not vis_crit.get("flagged_beats") and not any(
+                int(v or 100) < 74 for v in (vis_crit.get("axis_scores") or {}).values()
             ):
                 break
         if int(vis_crit.get("overall_visual_score", 0) or 0) < best_score and best_film:
@@ -702,6 +716,11 @@ class VideoFactoryPipeline:
             ],
             check=False,
         )
+        # Reclaim large lossless raw intermediates once final_video.mp4 is finalized cleanly
+        if final_mp4.exists() and final_mp4.stat().st_size > 50_000:
+            v11_raw_mp4.unlink(missing_ok=True)
+            (ep_dir / "out" / "animatic.mp4").unlink(missing_ok=True)
+            shutil.rmtree(ep_dir / "out" / "tmp_frames", ignore_errors=True)
         return script, aligned_beats, vis_crit
 
     def run(
@@ -966,6 +985,21 @@ class VideoFactoryPipeline:
                     except Exception:
                         pass
                 audience_path.write_text(critique.model_dump_json(indent=2), encoding="utf-8")
+
+            # Ensure every beat has a non-talk visible action + concrete visual target before 3D staging
+            if is_story_anim and script.beats:
+                patched_viz = False
+                for _bi, _sb in enumerate(script.beats):
+                    if str(getattr(_sb, "action", "talk") or "talk").strip().lower() in ("", "talk", "idle", "stand", "speak"):
+                        _sb.action = ("recoil" if _bi == 0 else ("point", "lean_in", "walk", "nod")[_bi % 4])
+                        patched_viz = True
+                    if not (getattr(_sb, "story_objects", None) or []):
+                        tgt = str(getattr(_sb, "action_target", "") or getattr(_sb, "visual_focus", "") or "").strip()
+                        if tgt and tgt.lower() not in ("none", "person", "object", "scene"):
+                            _sb.story_objects = [tgt[:40]]
+                            patched_viz = True
+                if patched_viz:
+                    script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
 
             width, height = self.settings.dimensions(job.aspect_ratio.value)
 

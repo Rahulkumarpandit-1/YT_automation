@@ -1556,6 +1556,8 @@ def _sanitize_v11_puppet(raw_puppet: str | None, name: str = "", topic: str = ""
         return "cast:knitgran" if "old" in ctx_low else "form:lady"
     if short == "khoddeder2" and not any(w in ctx_low for w in ("bill", "shop", "market", "bazaar", "receipt", "store")):
         return "form:standard"
+    if short == "skater" and not any(w in ctx_low for w in ("skate", "skateboard", "skatepark", "ollie", "स्केट")):
+        return "form:standard"
     if short == "farmer" and not any(w in ctx_low for w in ("farm", "crop", "wheat", "emu", "fence", "village")):
         return "form:standard"
     if short == "bepari" and not any(w in ctx_low for w in ("driver", "trucker", "commuter", "motorist", "headset", "office", "call")):
@@ -1717,7 +1719,7 @@ MANDATORY TECHNICAL & QUALITY RULES (FOLLOW 100%):
      - **Parking meter / dial pole:** `const meter = sculpt.parkingMeter({{ label: '2H LIMIT' }}); meter.position.copy(B2T([x, y, 0])); scene.add(meter);`
      - **CRITICAL:** `zones.build(...)` returns `{{ zone, anchors, update }}` (NOT a `THREE.Object3D` and has NO `.group`) — NEVER pass `zoneRes` to `scene.add(...)`!
      - **Desk / beveled block:** `sculpt.desk({{ color: '#9c6b3e' }})` and `sculpt.extrudeBox(w, h, d, r, mat)` for custom curved shapes!
-     - **Spring impact recoil inside `update(f, t)`:** `sculpt.quiverMesh(mesh, f, hitFrame, amp)` and highlight pulses via `partFx.strongBlink(f, {{ f0, n: 3, len: 8 }})`!
+     - **Spring impact recoil inside `update(f, t)`:** call `sculpt.quiverMesh(mesh, f, hitFrame, amp);` as a standalone statement (never multiply numbers by it!) and highlight pulses via `partFx.strongBlink(f, {{ f0, n: 3, len: 8 }})`!
    - **BEAT-BY-BEAT PROP VISIBILITY & MOTION (SO SCENES EVOLVE WITH THE STORY!):** Toggle story-specific props inside `update(f, t)` by beat timestamp (`t >= beatStart`), e.g. hide Beat 3's `newsBoard` until Beat 3 (`newsBoard.visible = t >= 8.0`), animate `fence.setBuiltProgress(...)` on fencing beats, move birds/vehicles smoothly along `x` while staying grounded (`y = 0`), instead of leaving one static crate frozen for all beats!
    - **CRITICAL EXACT RETURN VALUES (NEVER `.group` ON `sky.clouds` OR `[0]` ON `B2T`!):**
      - `const clouds = sky.clouds({{ kind: {json.dumps(sky_kind)}, seed: 5 }});` -> **ALREADY adds to `scene`** and returns a `THREE.Group` directly! Use `clouds.position.x = ...`, **NEVER** `clouds.group` and **NEVER** `scene.add(clouds.group)`!
@@ -1835,6 +1837,12 @@ MANDATORY TECHNICAL & QUALITY RULES (FOLLOW 100%):
         code = re.sub(
             r"([A-Za-z_]\w*(?:\.group)?)\.position\.z\s*=\s*Math\.(?:sin|cos)\([^;]+\)\s*[^;]*;",
             r"/* depth z locked at B2T anchor */ \1.rotation.y = Math.sin(t * 1.4) * 0.04;",
+            code,
+        )
+        # Prevent multiplying by void return of sculpt.quiverMesh(...) which yields NaN and vanishes props!
+        code = re.sub(
+            r"\*\s*sculpt\.quiverMesh\s*\([^)]*\)",
+            "",
             code,
         )
         # Fix broken JS: scene.add(expr.position.set(...)) passes a Vector3 instead of Mesh!
@@ -1974,7 +1982,7 @@ SCRIPT CHARACTERS: {', '.join(cast_lines) or 'Hero, Companion'}
 EXACT TIMED BEATS & WORDS:
 {chr(10).join(beat_lines)}
 
-AVAILABLE PUPPETS (choose exact names — NEVER use `police_inspector` unless the story has police; for boys/gamers use `gamer` or `skater`; for soldiers use `captain`, `aviator`, or `knight`!):
+AVAILABLE PUPPETS (choose exact names — NEVER use `police_inspector` unless the story has police; for boys/gamers use `gamer` or `form:standard` — ONLY use `skater` for skateboarding stories!; for soldiers use `captain`, `aviator`, or `knight`!):
 gamer, skater, programmer, khoddeder2, farmer, aviator, captain, knight, sheriff, outlaw, police_inspector, mechanic, burglar, scientist, doctor, dokandar, chacha, soccermom, judge, construction, chef, scholar, cowboy, ninja, wizard, robot, alien
 
 AVAILABLE KINETIC MOVES (`m:<id>`) & IK POSES (PREFER `m:pieces/*` FOR OBJECT CONTACT!):
@@ -2528,9 +2536,9 @@ def _compile_blueprint_to_film_package(
     crowd_rotation = _HISTORICAL_CROWD_ROTATION if _is_historical_era(full_story_low) else [
         ("form:lady", 1.68),
         ("form:standard", 1.74),
-        ("cast:skater", 1.74),
-        ("cast:influencer", 1.66),
         ("form:dad", 1.76),
+        ("cast:influencer", 1.66),
+        ("form:chad", 1.78),
     ]
     if (wants_crowd or has_public_place) and len(cast) < max(target_cast_total, len(cast) + 2):
         for ex_pup, ex_h in crowd_rotation:
@@ -3322,7 +3330,7 @@ def _compile_blueprint_to_film_package(
             if beat_wants_crowd and framing != "W":
                 framing = "W"
             crowd_poses = ("m:react/dance", "m:cheer/A", "m:laugh/C", "m:react/dance") if is_dance_beat else (("hands_hips", "m:phone/A+props", "lean_in") if show_public_bystanders else ("point_out", "m:laugh/C", "cheer", "hands_hips"))
-            crowd_slots = [[0.76, 1.15, 0.0], [-0.82, 1.18, 0.0], [0.58, 1.90, 0.0], [-0.58, 1.92, 0.0]]
+            crowd_slots = [[0.92, 1.25, 0.0], [-1.18, 1.28, 0.0], [1.22, 2.05, 0.0], [-1.25, 2.08, 0.0]]
             max_bystanders = 2 if show_public_bystanders else 4
             for e_idx, ew in enumerate(crowd_members[:max_bystanders]):
                 if show_public_bystanders and ew not in extra_whos:
@@ -3331,8 +3339,8 @@ def _compile_blueprint_to_film_package(
                     continue
                 base_ex = crowd_slots[e_idx % len(crowd_slots)]
                 ex_pos = _push_actor_clear_of_props(base_ex, pcoords, pdescs)
-                if any(abs(op[0] - ex_pos[0]) < 0.85 and abs(op[1] - ex_pos[1]) < 0.65 for op in currently_visible.values()):
-                    alt_x = max(-0.95, min(0.95, round(ex_pos[0] + (0.58 if e_idx % 2 == 0 else -0.58), 3)))
+                if any(abs(op[0] - ex_pos[0]) < 1.10 and abs(op[1] - ex_pos[1]) < 0.78 for op in currently_visible.values()):
+                    alt_x = round(-1.28 if ex_pos[0] >= 0 else 1.15, 3)
                     ex_pos = [alt_x, round(ex_pos[1] + 0.55, 3), 0.0]
                 currently_visible[ew] = ex_pos
                 shot_visible_whos.append(ew)
@@ -3853,7 +3861,7 @@ def _build_story_hud_events(script: VideoScript, aligned_beats: list[AlignedBeat
                     "right_speed": 0.35,
                 })
                 continue
-        if any(k in txt for k in ("brain", "mind", "control", "attention", "focus", "dimaag", "dhyaan", "दिमाग", "ध्यान", "फोकस", "कंट्रोल")):
+        if any(k in txt for k in ("brain", "mind", "neuro", "dopamine", "dimaag", "दिमाग", "ध्यान")):
             out.append({
                 "kind": "meter",
                 "s": t0,

@@ -472,7 +472,7 @@ class RicksV11Renderer:
         want_point = any(k in inst_l for k in ("point at camera", "pointing", "point out", "point up", "remove magnifying", "no magnifying"))
         want_clean_cast = any(k in inst_l for k in ("mom", "soccermom", "megaphone", "change outfit", "lady outfit", "remove mom"))
         want_center = any(k in inst_l for k in ("center", "clipped", "cut off", "bring crowd", "inside frame", "edge", "zoom out"))
-        want_brain_hud = any(k in inst_l for k in ("brain", "mind", "focus", "control"))
+        want_brain_hud = any(k in inst_l for k in ("brain", "mind", "neuro", "dopamine", "dimaag", "brain meter"))
         want_clock_hud = any(k in inst_l for k in ("clock", "clocks", "watch", "time"))
         want_cart = any(k in inst_l for k in ("shopping cart", "cart", "trolley"))
         want_bright = any(k in inst_l for k in ("bright", "brighter", "too dark", "light up", "lighten"))
@@ -852,7 +852,7 @@ class RicksV11Renderer:
                         act["pos"][0] = round(max(-0.78, min(0.78, float(act["pos"][0]) * 0.72)), 3)
                         changes.append(f"{bid}:centered_actor")
 
-            if any(k in issue_l for k in ("brain", "mind", "control", "focus")) and not any(
+            if any(k in issue_l for k in ("brain", "mind", "neuro", "dopamine", "dimaag")) and not any(
                 h.get("kind") == "meter" and abs(float(h.get("s") or 0.0) - t0) < 1.5 for h in huds
             ):
                 huds.append({

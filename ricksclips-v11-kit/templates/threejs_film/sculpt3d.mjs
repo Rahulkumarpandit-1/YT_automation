@@ -391,11 +391,12 @@ export function makeSculpt3d(THREE, scene, ctx) {
   }
 
   function quiverMesh(obj, f, hitFrame, amp = 1.0, frames = 14) {
-    if (!obj) return;
+    if (!obj) return 0;
     const d = f - hitFrame;
-    if (d < 0 || d > frames) return;
+    if (d < 0 || d > frames) return 0;
     const decay = Math.exp(-d / 4.2);
     obj.rotation.z = 0.045 * amp * decay * Math.sin(d * 2.1);
+    return 0;
   }
 
   function bird({ scale = 1.0, bodyColor = '#46372d', beakColor = '#e09f3e', tag = '' } = {}) {

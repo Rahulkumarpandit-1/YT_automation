@@ -1495,7 +1495,7 @@ def _language_directive(language: str) -> str:
         return (
             "LANGUAGE RULE (CRITICAL HINGLISH FORMAT): This channel uses NATURAL HINGLISH (Hindi + English mix in Latin/Roman script) for ALL text viewers read, plus authentic spoken Hindi for voice:\n"
             "- Write ALL `title_candidates`, `description`, `hook_summary`, `loop_bridge`, `headline`, `subtext`, and EVERY beat's `caption` strictly in natural everyday ROMAN HINGLISH (Hindi + casual English words written in Latin letters, e.g. 'Is shehar mein log roz paison ki baarish mein bheegte hain!', 'Phone automatically reconnect ho gaya!'). NEVER write pure English like 'FIRED ON THE SPOT' or 'LIAR PENALTY' and NEVER put Devanagari in titles/headlines/captions!\n"
-            "- Write EVERY beat's spoken `narration` in ULTRA-NATURAL everyday spoken Indian Hindi (Devanagari script + casual English words like ऑफिस, बॉस, कॉफ़ी, फ़ोन written naturally in Hindi) so the voice actor speaks 100% authentic natural Hinglish/Hindi!\n"
+            "- Write EVERY beat's spoken `narration` in ULTRA-NATURAL everyday spoken Indian Hindi (Devanagari script + casual English nouns like ऑफिस, बॉस, ट्रैफ़िक सिग्नल, पावर ग्रिड, बैकअप बैटरी, लैपटॉप, फ़ोन). NEVER transliterate English fillers/conjunctions weirdly into Devanagari (NEVER write 'बट सड्डनली', 'फेन दूसरे सेकंड', 'सो पहला', 'टर्न्स आउट' — use smooth natural Hindi connectors like 'लेकिन अचानक', 'तो', 'फिर', 'और आखिर में')!\n"
             "- Keep JSON keys and enum fields (`setting`, `camera`, `mood`, `action`, `prop`, `shot_type`, `scene_palette`) in exact English enum values.\n"
         )
     return "LANGUAGE RULE: Write narration, titles, and captions in crisp, conversational everyday English.\n"
@@ -2153,32 +2153,32 @@ def _sanitize_storyboard_payload(
         elif cur_act == "panic" and not re.search(r"\b(scream\w*|yell\w*|panic\w*|crash\w*|fire|alarm\w*|run|running|emergency)\b|चिल्ला|चीख|हड़कंप", n_low_act):
             beat["action"] = "recoil" if re.search(r"\b(shock\w*|froze|gasp\w*|stare\w*|saw)\b|देखा|दंग|हैरान", n_low_act) else "talk"
 
-        # Prevent stiff frozen 'talk' pose during silent narrator beats; match physical story acting
-        if beat.get("speak_mode") == "narrator" and beat.get("action") == "talk":
+        # Prevent stiff frozen 'talk' pose on 3D story beats; keep explicit cartoon talk fallback intact
+        if beat.get("action") == "talk" and visual_style != "cartoon":
             b_mood = str(beat.get("mood") or "").lower()
-            if re.search(r"\b(phone|call|ring|screen|camera|photo|video|laptop)\b|फ़ोन|कॉल|कैमरा|लैपटॉप|स्क्रीन", n_low_act):
-                beat["action"] = "film"
-            elif re.search(r"\b(window|curtain|door|peek|look|outside|crept|stepped|dark|shadow)\b|खिड़की|पर्द|दरवाज़|बाहर|झाँक|देखा", n_low_act):
-                beat["action"] = "peek" if re.search(r"window|curtain|peek|look|खिड़की|झाँक", n_low_act) else "sneak"
-            elif re.search(r"\b(trembl\w*|shiver\w*|scared|afraid|fear|cold)\b|कांप|डर|सन्न|होश", n_low_act) or b_mood in ("worried", "sweating"):
-                beat["action"] = "shiver" if re.search(r"कांप|trembl|shiver|डर", n_low_act) else "recoil"
+            v_str = f"{n_low_act} {str(beat.get('action_verb') or '').lower()} {str(beat.get('action_target') or '').lower()}"
+            if re.search(r"\b(sit|sat|chair|sofa|bench|desk)\b|बैठ|कुर्सी", v_str):
+                beat["action"] = "sit"
+            elif re.search(r"\b(phone|call|ring|screen|monitor|camera|photo|video|laptop|code)\b|फ़ोन|कॉल|कैमरा|लैपटॉप|स्क्रीन", v_str):
+                beat["action"] = "film" if re.search(r"phone|camera|film|photo|video|फ़ोन|कैमरा", v_str) else "type"
+            elif re.search(r"\b(driv\w*|car|truck|vehicle|steer)\b|गाड़ी|कार|ट्रक|चला", v_str):
+                beat["action"] = "drive"
+            elif re.search(r"\b(battery|wire|fix|repair|engine|weld|switch|panel|machine|meter)\b|बैटरी|मशीन|मीटर|ठीक", v_str):
+                beat["action"] = "kneel_work" if "battery" in v_str or "repair" in v_str else "point"
+            elif re.search(r"\b(window|curtain|door|peek|look|outside|crept|stepped|dark|shadow)\b|खिड़की|पर्द|दरवाज़|बाहर|झाँक|देखा", v_str):
+                beat["action"] = "peek" if re.search(r"window|curtain|peek|look|खिड़की|झाँक", v_str) else "sneak"
+            elif re.search(r"\b(trembl\w*|shiver\w*|scared|afraid|fear|cold)\b|कांप|डर|सन्न|होश", v_str) or b_mood in ("worried", "sweating"):
+                beat["action"] = "shiver" if re.search(r"कांप|trembl|shiver|डर", v_str) else "recoil"
+            elif re.search(r"\b(money|invest\w*|wealth|spend|spent|gold|chest)\b|पैसा|खर्च|निवेश", v_str):
+                beat["action"] = "point"
+            elif re.search(r"\b(walk\w*|born|travel\w*|journey|street|town)\b|जनम|जन्म|गया|चला", v_str):
+                beat["action"] = "walk"
             elif b_mood in ("shocked", "panic", "wide_eyed") or i == 0:
                 beat["action"] = "recoil"
-        elif beat.get("action") == "talk":
-            if re.search(r"\b(sit|sat|chair|sofa|bench|desk)\b|बैठ|कुर्सी", n_low_act):
-                beat["action"] = "sit"
-            elif re.search(r"\b(driv\w*|car|truck|vehicle|steer)\b|गाड़ी|कार|चला", n_low_act):
-                beat["action"] = "drive"
-            elif re.search(r"\b(door|enter|open|knock)\b|दरवाज़|खोल", n_low_act):
-                beat["action"] = "open_door"
-            elif re.search(r"\b(money|invest\w*|wealth|spend|spent|gold|chest)\b|पैसा|खर्च|निवेश", n_low_act):
-                beat["action"] = "point"
-            elif re.search(r"\b(walk\w*|born|travel\w*|journey|street|town)\b|जनम|जन्म|गया|चला", n_low_act):
-                beat["action"] = "walk"
-            elif i == 0:
-                beat["action"] = "point"
-            elif i % 2 == 1:
-                beat["action"] = "lean_in"
+            else:
+                beat["action"] = ("point", "lean_in", "walk", "nod")[i % 4]
+        if not beat.get("story_objects") and str(beat.get("action_target") or "").strip():
+            beat["story_objects"] = [str(beat["action_target"]).strip()]
 
         # Dark moody horror/night rooms should never use bright default pink/cyan furniture
         if beat.get("scene_palette") in ("noir_night", "tension_red") and (beat.get("arch_theme") or "default") == "default":
