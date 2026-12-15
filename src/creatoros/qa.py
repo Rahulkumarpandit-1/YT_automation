@@ -807,7 +807,8 @@ def evaluate_final_video_frames(
                             "(3) Missing or mispositioned main narrated object (airplane, cart, clock, laptop, brain monitor, truck, mug), "
                             "(4) Physics/grounding/collision errors (floating props/feet, body inside desk/chair backrest, clipped heads/side edges), "
                             "(5) Standing stiffly when narration demands sitting/holding/pushing/pointing at an object, "
-                            "(6) Expression/mood mismatch (angry teeth on calm lines or stray detective magnifier). Note: stylized 2D stick figures in 3D sets is our target look.\n"
+                            "(6) Expression/mood mismatch (angry teeth on calm lines or stray detective magnifier), "
+                            "(7) Wrong substitute objects or stale HUD overlays (e.g. a wall clock appearing instead of a traffic light, wrong 'FUN TIME' banner, or geometric cones clipping a vehicle). Note: stylized 2D stick figures in 3D sets is our target look.\n"
                             "Return ONLY valid JSON: {\"visual_score\": 0-100, \"critique\": \"1 concise line\", \"flagged_beats\": [{\"beat_id\": \"...\", \"issue\": \"...\", \"recommended_setting\": \"\", \"physics_fix\": \"\", \"recommended_objects\": []}]}"
                         )
                     })
@@ -855,7 +856,7 @@ def evaluate_final_video_frames(
 
     return {
         "overall_score": overall_score,
-        "passed": overall_score >= 76 and not any(r.get("status") == "FAIL" for r in per_beat),
+        "passed": overall_score >= 78 and len(flagged) < 2 and not any(r.get("status") == "FAIL" for r in per_beat),
         "vision_used": vision_used,
         "summary": summary_note,
         "per_beat": per_beat,

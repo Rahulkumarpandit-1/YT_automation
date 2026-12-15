@@ -476,7 +476,7 @@ class VideoFactoryPipeline:
             return sc_i, f_txt, s_map, dict(vis_crit), script.model_copy(deep=True)
 
         best_score, best_film, best_sets, best_crit, best_script = _snap_ep()
-        for _judge_round in ([] if has_approved_preview else range(3)):
+        for _judge_round in ([] if has_approved_preview else range(2)):
             repairs = _apply_visual_critique_fixes(
                 script,
                 aligned_beats,
@@ -546,14 +546,14 @@ class VideoFactoryPipeline:
 
         emit("render_3d", 59, "Verifying 3D mesh, face occlusion & framing collisions (frame_checks)...")
         try:
-            fc_rep = v11.run_frame_checks(ep_dir)
-            for _hc_try in range(3):
+            fc_rep = v11.run_frame_checks(ep_dir, fast=True)
+            for _hc_try in range(2):
                 if fc_rep.get("summary", {}).get("fail", 0) <= 0:
                     break
                 healed = v11.heal_collisions_from_frame_checks(ep_dir, fc_rep)
                 if not healed:
                     break
-                fc_rep = v11.run_frame_checks(ep_dir)
+                fc_rep = v11.run_frame_checks(ep_dir, fast=True)
             (work_dir / "frame_checks.json").write_text(json.dumps(fc_rep.get("summary", {}), indent=2), encoding="utf-8")
         except Exception:
             pass
@@ -648,7 +648,7 @@ class VideoFactoryPipeline:
                 v11.prepare_project(script, aligned_beats, job_name=ep_job_name, set_overrides=repaired_sets, reuse_film_plan=True)
                 v11.apply_critique_fixes_to_film_json(ep_dir, script, aligned_beats, f_audit)
                 v11.run_plan_gates(ep_dir)
-                fc_rep2 = v11.run_frame_checks(ep_dir)
+                fc_rep2 = v11.run_frame_checks(ep_dir, fast=True)
                 if fc_rep2.get("summary", {}).get("fail", 0) > 0:
                     v11.heal_collisions_from_frame_checks(ep_dir, fc_rep2)
                 v11.render_video(

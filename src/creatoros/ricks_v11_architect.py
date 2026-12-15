@@ -86,8 +86,8 @@ _CAST_BY_ROLE: list[tuple[tuple[str, ...], str, float]] = [
     (("detective", "investigator"), "outlaw", 1.78),
     (("pilot", "aviator", "captain", "baron"), "aviator", 1.78),
     (("astronaut", "cosmonaut"), "astronaut", 1.78),
-    (("driver", "trucker", "commuter", "motorist"), "bepari", 1.76),
-    (("engineer", "worker", "builder", "miner", "foreman", "contractor"), "construction", 1.78),
+    (("driver", "trucker", "commuter", "motorist", "taxi", "bus_driver"), "railway", 1.76),
+    (("engineer", "worker", "builder", "miner", "foreman", "contractor", "electrician", "technician", "grid", "signal"), "construction", 1.78),
     (("mechanic",), "mechanic", 1.78),
     (("blacksmith", "woodcut", "lumber", "chopper"), "blacksmith", 1.82),
     (("farmer", "villager", "peasant", "gardener", "planter"), "farmer", 1.76),
@@ -115,10 +115,18 @@ _CAST_BY_ROLE: list[tuple[tuple[str, ...], str, float]] = [
 
 _BG_CROWD_ROTATION: list[tuple[str, float]] = [
     ("cast:dokandar", 1.72),
+    ("cast:business", 1.78),
+    ("cast:construction", 1.78),
+    ("cast:barista", 1.68),
     ("form:dad", 1.76),
     ("cast:chacha", 1.68),
     ("cast:knitgran", 1.66),
     ("cast:fishgramps", 1.70),
+    ("cast:influencer", 1.66),
+    ("cast:teacher", 1.72),
+    ("cast:nurse", 1.70),
+    ("cast:doctor", 1.76),
+    ("cast:plumber", 1.76),
     ("form:standard", 1.74),
     ("form:lady", 1.68),
     ("form:elder", 1.70),
@@ -255,7 +263,11 @@ def resolve_v11_puppet(name: str, role: str = "", shirt_style: str = "", hat: st
                 return "form:standard", height
             return f"cast:{cast_name}", height
     if _has_kw(blob, "hero") or _has_kw(blob, "protagonist") or _has_kw(blob, "narrator") or _has_kw(blob, "main"):
-        return ("form:standard", 1.74) if hist else ("cast:khoddeder2", 1.76)
+        if hist:
+            return "form:standard", 1.74
+        # Pick story-appropriate lead from topic keywords before defaulting cleanly
+        t_idx = sum(ord(ch) for ch in (topic or name or "hero")) % 4
+        return [("cast:business", 1.76), ("form:standard", 1.74), ("cast:influencer", 1.68), ("cast:construction", 1.78)][t_idx]
     tlow = (topic or "").lower()
     for keys, cast_name, height in _CAST_BY_ROLE:
         if any(_has_kw(tlow, k) for k in keys):
@@ -723,10 +735,14 @@ def build_deterministic_set_js(
     # Use modular zones3d + sculpt3d tools for general stories / unseen biomes (keep oak-tree/police showcases intact)
     hint_biome = str(place_spec.get("biome") or next((getattr(b, "biome", "") for b in beat_hints if getattr(b, "biome", "")), "") or "").lower()
     hint_wfx = str(place_spec.get("weather_fx") or next((getattr(b, "weather_fx", "") for b in beat_hints if getattr(b, "weather_fx", "")), "") or "none").lower()
-    if not hint_biome:
-        if any(w in f"{place_key} {blob}".lower() for w in ("xray_cutaway", "cutaway", "x-ray", "cross section", "three panes", "3 panes", "bleed hole", "equalizes cabin pressure")):
+    place_sig = f"{place_key} {place_spec.get('kind', '')} {place_spec.get('set_brief', '')} {blob}".lower()
+    # Explicit cutaway or specialized interior place keys MUST override generic `town_street` defaults
+    if any(w in f"{place_key} {place_spec.get('kind', '')} {place_spec.get('light', '')}".lower() for w in ("xray_cutaway", "cutaway", "studio_dark")):
+        hint_biome = "xray_cutaway"
+    elif (not hint_biome) or hint_biome == "town_street":
+        if any(w in place_sig for w in ("xray_cutaway", "cutaway", "x-ray", "cross section", "three panes", "3 panes", "bleed hole", "equalizes cabin pressure")):
             hint_biome = "xray_cutaway"
-        elif any(w in f"{place_key} {blob}".lower() for w in ("aircraft_cabin", "airplane window", "plane window", "cabin", "mid-air", "window seat")):
+        elif any(w in place_sig for w in ("aircraft_cabin", "airplane window", "plane window", "cabin", "mid-air", "window seat")):
             hint_biome = "aircraft_cabin"
         elif any(w in blob for w in ("snow", "ice", "winter", "mountain", "frost", "arctic", "बर्फ")):
             hint_biome = "snow_mountain"
@@ -738,7 +754,7 @@ def build_deterministic_set_js(
             hint_biome = "hospital_clinic"
         elif any(w in blob for w in ("garage", "workshop", "weld", "mechanic", "repair")):
             hint_biome = "workshop_garage"
-        elif any(w in f"{place_key} {blob}".lower() for w in ("bus stop", "bus_stop", "bus-stop")):
+        elif any(w in place_sig for w in ("bus stop", "bus_stop", "bus-stop")):
             hint_biome = "bus_stop"
         elif any(w in blob for w in ("highway", "freeway", "expressway", "truck", "tire", "tyre")):
             hint_biome = "highway_road"
@@ -752,7 +768,7 @@ def build_deterministic_set_js(
             hint_biome = "living_room"
         elif any(w in blob for w in ("laptop", "coding", "code", "programming")):
             hint_biome = "office_interior"
-        elif any(w in blob for w in ("town", "street", "city", "neighborhood", "painter", "roof")):
+        elif not hint_biome and any(w in blob for w in ("town", "street", "city", "neighborhood", "painter", "roof")):
             hint_biome = "town_street"
     place_blob = " ".join([b.narration for b in beat_hints] + [" ".join(b.story_objects or []) for b in beat_hints]).lower()
     is_cutaway_stage = hint_biome == "xray_cutaway" or str(place_spec.get("light") or "").lower() == "studio_dark"
@@ -797,20 +813,32 @@ def build_deterministic_set_js(
         want_tire = (not is_indoor_place) and bool(re.search(r"\b(?:tire|tyre|wheel|tires|tyres|wheels)\b", place_blob))
         want_fountain = (not is_indoor_place) and ("fountain" in place_blob or "फव्वारा" in place_blob)
         want_flock = (not is_indoor_place) and bool(re.search(r"\b(?:bird|birds|crow|crows|raven|pigeon|flock)\b|कौव|पक्षी", place_blob))
+        want_traffic_signal = (not is_indoor_place) and (not hist_era) and any(
+            w in f"{place_blob} {script.topic}".lower()
+            for w in ("traffic light", "traffic_light", "traffic signal", "traffic_signal", "red signal", "stoplight", "सिग्नल", "ट्रैफिक लाइट")
+        )
         want_two_clocks = bool(re.search(r"\btwo\s+clocks\b|dual\s*clock|दो\s*घड़", place_blob))
-        want_clock = want_two_clocks or ("clock" in place_blob and hint_biome not in ("gaming_bedroom", "living_room"))
+        want_clock = want_two_clocks or (
+            bool(re.search(r"\b(?:wall_clock|clock_face|broken_clock|room clock)\b|घड़ी", place_blob))
+            and hint_biome not in ("gaming_bedroom", "living_room", "xray_cutaway")
+            and not want_traffic_signal
+            and not any(w in place_blob for w in ("traffic", "grid", "blackout", "signal", "gear_box", "gearbox"))
+        )
         want_laptop = ("laptop" in place_blob or "coding" in place_blob) and hint_biome != "office_interior"
         want_brain_holo = any(k in place_blob for k in ("brain", "mind", "dimaag", "neuro"))
         want_mall_cart = any(k in place_blob for k in ("shopping cart", "trolley", "groceries")) and hint_biome != "shopping_mall"
-        # Collect bespoke custom_props blueprints generated dynamically by asset_library for unknown story nouns
+        # Collect bespoke custom_props blueprints generated dynamically by asset_library, filtering out fake human blobs
         custom_parts_payload: list[dict[str, Any]] = []
+        _human_part_rx = re.compile(r"\b(?:driver|person|human|bystander|pedestrian|character|actor|head|body|torso|face|arm|leg)\b", re.IGNORECASE)
         for b_h in beat_hints:
             for cp in (getattr(b_h, "custom_props", None) or [])[:6]:
-                if hasattr(cp, "model_dump"):
-                    custom_parts_payload.append(cp.model_dump())
-                elif isinstance(cp, dict):
-                    custom_parts_payload.append(dict(cp))
-        custom_parts_payload = custom_parts_payload[:10]
+                cp_d = cp.model_dump() if hasattr(cp, "model_dump") else (dict(cp) if isinstance(cp, dict) else None)
+                if not cp_d:
+                    continue
+                if _human_part_rx.search(str(cp_d.get("label") or "")):
+                    continue
+                custom_parts_payload.append(cp_d)
+        custom_parts_payload = custom_parts_payload[:8]
         clean_key = re.sub(r"^(?:place|scene|room|zone)_+", "", place_key.strip(), flags=re.IGNORECASE)
         label_raw = re.sub(r"[^A-Z0-9 &]", "", (clean_key if clean_key and clean_key != "station" else script.topic).replace("_", " ").upper())[:18] or "SCENE"
         if label_raw in ("STREET DAY", "VILLAGE DAY", "TOWN DAY", "PLACE A", "PLACE B", "PLACE STREET", "PLACE EXTERIOR", "SCENE"):
@@ -822,19 +850,35 @@ def build_deterministic_set_js(
         else:
             label_str = label_raw
         extra_blocks: list[str] = []
+        if want_traffic_signal:
+            extra_blocks.append("""  if (typeof sculpt.trafficSignal === 'function') {
+    const tSig = sculpt.trafficSignal({ label: 'SIGNAL 04', openPanel: true, blackoutStart: 0.0, blackoutEnd: 3.0 });
+    tSig.group.position.copy(B2T([0.85, 2.30, 0.0]));
+    scene.add(tSig.group);
+    anchors.traffic_light = [0.35, 2.30, 2.65];
+    anchors.red_traffic_light = [0.35, 2.30, 2.65];
+    anchors.street_pole = [0.85, 2.30, 1.50];
+    anchors.control_panel = [1.03, 2.14, 1.08];
+    anchors.gear_box = [1.03, 2.14, 1.08];
+    anchors.mechanical_timer = [1.03, 2.14, 1.08];
+    customAnimated.push(tSig);
+  }""")
         if want_truck:
             extra_blocks.append("""  const trk = sculpt.truck({ color: '#2563eb', label: 'TRUCK' });
   trk.group.name = 'hero_vehicle';
   trk.group.position.copy(B2T([2.45, 3.35, 0]));
   scene.add(trk.group);
   anchors.hero_vehicle = [2.45, 3.35, 0];
-  anchors.truck = [2.45, 3.35, 0];""")
+  anchors.truck = [2.45, 3.35, 0];
+  anchors.driver_door = [1.45, 2.65, 0];""")
         elif want_car:
             extra_blocks.append("""  const sed = sculpt.sedan({ color: '#dc2626' });
   sed.group.name = 'hero_vehicle';
-  sed.group.position.copy(B2T([2.35, 3.25, 0]));
+  sed.group.position.copy(B2T([2.15, 2.55, 0]));
   scene.add(sed.group);
-  anchors.hero_vehicle = [2.35, 3.25, 0];""")
+  anchors.hero_vehicle = [2.15, 2.55, 0];
+  anchors.car = [2.15, 2.55, 0];
+  anchors.driver_door = [1.22, 2.05, 0];""")
         if want_weld:
             extra_blocks.append("""  const torch = sculpt.weldingTorch({ bodyColor: '#ef4444' });
   torch.group.name = 'welding_torch';
@@ -926,7 +970,11 @@ def build_deterministic_set_js(
     anchors.shopping_cart = [1.55, 1.85, 0.5];
   }""")
         env_spec_js = json.dumps({"indoor": is_indoor_place, "biome": hint_biome}, ensure_ascii=False)
-        if is_cutaway_stage:
+        is_airplane_cutaway = any(
+            k in f"{place_blob} {script.topic}".lower()
+            for k in ("airplane", "aircraft", "pinhole", "bleed_hole", "bleed hole", "three panes", "3 panes", "acrylic pane", "cabin pressure", "हवाई जहाज")
+        )
+        if is_cutaway_stage and is_airplane_cutaway:
             extra_blocks.append("""  if (typeof sculpt.layeredWindowCutaway === 'function') {
     const cutWin = sculpt.layeredWindowCutaway({ accent: '#38bdf8', layers: 3 });
     cutWin.group.name = 'layered_window';
@@ -949,13 +997,25 @@ def build_deterministic_set_js(
       }
     });
   }""")
-        elif custom_parts_payload:
+        elif is_cutaway_stage:
+            mech_title = re.sub(r"[^A-Z0-9 ]", "", (script.topic or "INTERNAL MECHANISM").upper()).strip()[:20] or "INTERNAL SYSTEM"
+            extra_blocks.append(f"""  if (typeof sculpt.mechanismCutaway === 'function') {{
+    const mech = sculpt.mechanismCutaway({{ title: {json.dumps(mech_title)}, accent: '#38bdf8', sparks: true }});
+    mech.group.position.copy(B2T([0.0, 1.80, 0.0]));
+    scene.add(mech.group);
+    anchors.mechanism_cutaway = [0.0, 1.80, 1.05];
+    anchors.control_panel = [0.0, 1.80, 1.05];
+    anchors.gear_box = [0.0, 1.80, 1.05];
+    anchors.mechanical_timer = [0.0, 1.80, 1.05];
+    customAnimated.push(mech);
+  }}""")
+        elif custom_parts_payload and not want_traffic_signal:
             extra_blocks.append(f"""  const customParts = {json.dumps(custom_parts_payload, ensure_ascii=False)};
   if (customParts.length && typeof sculpt.fromParts === 'function') {{
     const dynObj = sculpt.fromParts(customParts, {{ name: 'story_custom_prop', scale: 0.9 }});
-    dynObj.group.position.copy(B2T([1.85, 2.55, 0.0]));
+    dynObj.group.position.copy(B2T([-1.65, 2.35, 0.0]));
     scene.add(dynObj.group);
-    anchors.story_custom_prop = [1.85, 2.55, 0.0];
+    anchors.story_custom_prop = [-1.65, 2.35, 0.0];
     customAnimated.push(dynObj);
   }}""")
         if not is_cutaway_stage:
@@ -1522,6 +1582,25 @@ def _sanitize_v11_face(raw_face: str | None, *, is_punch: bool = False) -> str:
     return choose_v11_story_face(f, is_punch=is_punch)
 
 
+_DYNAMIC_SHEET_CAST_CACHE: set[str] | None = None
+
+
+def _resolve_dynamic_sheet_cast(short: str) -> bool:
+    """Dynamically verify if `short` matches any cast character across sheet01..sheet17 (.mjs)."""
+    global _DYNAMIC_SHEET_CAST_CACHE
+    if _DYNAMIC_SHEET_CAST_CACHE is None:
+        names: set[str] = set()
+        sheets_dir = Path(__file__).resolve().parents[2] / "ricksclips-v11-kit" / "templates" / "vector2d_characters" / "code" / "sheets"
+        if sheets_dir.exists():
+            for p in sheets_dir.glob("sheet*.mjs"):
+                try:
+                    names.update(re.findall(r"name:\s*'([^']+)'", p.read_text(encoding="utf-8")))
+                except Exception:
+                    pass
+        _DYNAMIC_SHEET_CAST_CACHE = names
+    return short in _DYNAMIC_SHEET_CAST_CACHE
+
+
 def _sanitize_v11_puppet(raw_puppet: str | None, name: str = "", topic: str = "") -> str:
     rp = (raw_puppet or "").strip()
     ctx_low = f"{name} {topic}".lower()
@@ -1567,8 +1646,11 @@ def _sanitize_v11_puppet(raw_puppet: str | None, name: str = "", topic: str = ""
     if short == "mechanic" and any(w in ctx_low for w in ("driver", "trucker", "commuter", "motorist")) and not any(
         w in ctx_low for w in ("mechanic", "weld", "repair", "garage")
     ):
-        return "cast:bepari"
+        return "cast:railway"
     if short in _VALID_CAST_NAMES and short != "police":
+        return f"cast:{short}"
+    # Also accept any character puppet defined directly across sheet*.mjs even if newly added
+    if short and _resolve_dynamic_sheet_cast(short):
         return f"cast:{short}"
     if short == "police":
         return "cast:police_inspector"
@@ -1695,8 +1777,8 @@ MANDATORY TECHNICAL & QUALITY RULES (FOLLOW 100%):
    - `const {{ B2T, toon, pbr, relief, sky, trees, fx, sculpt, partFx, zones }} = ctx;`
 - **COMPOSABLE BIOME & WEATHER FOUNDATION (RECOMMENDED):** Start with `const zoneRes = zones.build({{ zone: {json.dumps(biome_hint)}, weather: {json.dumps(weather_hint)}, label: {json.dumps(re.sub(r'^(?:place|scene|room|zone)_+', '', str(place_key).strip(), flags=re.IGNORECASE).replace('_', ' ').upper()[:14] or 'SCENE')}, envSpec: {{ indoor: {str(indoor_flag).lower()} }} }});` (`zone` in `'town_street'|'bus_stop'|'snow_mountain'|'highway_road'|'workshop_garage'|'diner_interior'|'office_interior'|'gaming_bedroom'|'living_room'|'game_world'|'shopping_mall'|'airport_terminal'|'aircraft_cabin'|'xray_cutaway'|'hospital_clinic'|'police_precinct'|'outback_open'|'market_square'|'<any_custom_venue_slug>'`), keep the central actor corridor clear, and ALWAYS call `zoneRes.update(f, t);` inside `update(f, t)` so snow/rain/dust/clocks/escalators animate! Merge `...zoneRes.anchors` into your returned `anchors`.
    - **NO DUPLICATE INTERIORS / NO FLOATING DESKS / SAFE APIs:** For enclosed interior zones (`gaming_bedroom`, `office_interior`, `living_room`, `diner_interior`, `scholar_study`, `workshop_garage`, `shopping_mall`, `airport_terminal`, `aircraft_cabin`, `xray_cutaway`, `hospital_clinic`, `police_precinct`, and `auto_environment`), `zones.build()` ALREADY builds the complete furnished room, sky window, floor, chair, desk/counters/escalator/airplane/bed/cutaway-pedestal, and lighting without clipping! NEVER build duplicate custom floors, walls, ceilings, or extra desks (`sculpt.desk`, `BoxGeometry` tabletops) over `zones.build()`. Place tabletop items (`laptop`, `coffeeMug`, `controller`) at desk surface `z = 0.78` (`anchors.desk_center`), NEVER at `z = 0.0` (floor) and NEVER floating above `z = 1.0`. NEVER call `partFx.sparkBurst` (it does not exist); always guard `if (typeof obj.animate === 'function') obj.animate(t);`.
-   - **NEW SCULPTED, GLB & CUTAWAY BUILDERS AVAILABLE (`sculpt.*`):** `sculpt.glbModel('airplane'|'car_sedan'|'truck'|'laptop'|'chair'|'desk'|'sofa'|'tv_screen'|'vault_safe'|'robot_drone'|'camera_rig', {{ targetHeight, toonify: true }})`, `sculpt.layeredWindowCutaway({{ accent: '#38bdf8', layers: 3 }})`, `sculpt.flowParticles({{ from, to, color, count }})`, `sculpt.forceArrows({{ count, color, yBase }})`, `sculpt.airplane(...)`, `sculpt.mallShowcase(...)`, `sculpt.escalator(...)`, `sculpt.checkInCounter(...)`, `sculpt.luggageCart(...)`, `sculpt.shelfAisle(...)`, `sculpt.hospitalBed(...)`, `sculpt.brainHolo(...)`, `sculpt.shoppingCart(...)`, `sculpt.dualClocks(...)`, plus `sculpt.fromParts([...], {{ name }})` for ANY unseen story object!
-   - **BRIGHT LIGHTING, SITTING SEATS, LAPTOPS, GAMING & CLOCKS:** Keep indoor rooms well-lit (`#f5efe6`, `#e2e8f0`, `#ffffff`). Outdoor scenes automatically get sunlit sky + clouds (`sunrise`, `golden-sunset`, `clear-day`). Whenever adding seats/clocks not already in `zoneRes.anchors`, place `sculpt.chair` at `[0.08, 0.92, 0]`, `sculpt.desk` at `[0.95, 1.62, 0]`, ALWAYS use **`sculpt.wallClock({{ radius: 0.44, hour: 4.0, label: 'CLOCK' }})`** at `[-0.35, 4.16, 2.45]` (NEVER build blank white square `PlaneGeometry` clocks!), and `sculpt.gameWorldVfx(...)`!
+   - **NEW SCULPTED, GLB & CUTAWAY BUILDERS AVAILABLE (`sculpt.*`):** `sculpt.glbModel('airplane'|'car_sedan'|'truck'|'laptop'|'chair'|'desk'|'sofa'|'tv_screen'|'vault_safe'|'robot_drone'|'camera_rig', {{ targetHeight, toonify: true }})`, `sculpt.trafficSignal({{ label: 'SIGNAL 04', openPanel: true, blackoutStart: 0.0, blackoutEnd: 3.0 }})`, `sculpt.mechanismCutaway({{ title: 'INTERNAL MECHANISM', accent: '#38bdf8', sparks: true }})`, `sculpt.layeredWindowCutaway({{ accent: '#38bdf8', layers: 3 }})`, `sculpt.flowParticles({{ from, to, color, count }})`, `sculpt.forceArrows({{ count, color, yBase }})`, `sculpt.airplane(...)`, `sculpt.mallShowcase(...)`, `sculpt.escalator(...)`, `sculpt.checkInCounter(...)`, `sculpt.luggageCart(...)`, `sculpt.shelfAisle(...)`, `sculpt.hospitalBed(...)`, `sculpt.brainHolo(...)`, `sculpt.shoppingCart(...)`, `sculpt.dualClocks(...)`, plus `sculpt.fromParts([...], {{ name }})` ONLY for inorganic machinery/props (NEVER create sphere/box fake human bodies or heads!).
+   - **BRIGHT LIGHTING, SITTING SEATS, LAPTOPS, GAMING & CLOCKS:** Keep indoor rooms well-lit (`#f5efe6`, `#e2e8f0`, `#ffffff`). Outdoor scenes automatically get sunlit sky + clouds (`sunrise`, `golden-sunset`, `clear-day`). Whenever adding seats/clocks not already in `zoneRes.anchors`, place `sculpt.chair` at `[0.08, 0.92, 0]`, `sculpt.desk` at `[0.95, 1.62, 0]`, use `sculpt.wallClock(...)` ONLY if the story explicitly features a wall clock (NEVER substitute a clock for a traffic light or control box!), use `sculpt.mechanismCutaway(...)` for general X-ray mechanisms (reserve `layeredWindowCutaway` strictly for airplane windows), and `sculpt.gameWorldVfx(...)`!
    - **GROUNDED `z = 0.0` & TRANSPARENT WINDOWS & BRIGHT PALETTE:** ALL `sculpt.desk`, `sculpt.crate`, `sculpt.fence`, `sculpt.tire`, `sculpt.truck`, `sculpt.sedan`, `sculpt.streetShop` ALREADY sit on `y=0` — place every booth, desk, table, truck, and tire on the floor at `B2T([x, y, 0.0])` (NEVER `z=0.8`!). NEVER build a window out of opaque dark `toon('#1e293b')` boxes (use transparent blue pane `transparent: true, opacity: 0.35`, or rely on `zones.build`). Keep rooms brightly lit (`#f5efe6`, `#fef3c7`).{indoor_rule}
    - **`relief(kind, hex, opts)`**: 1st arg MUST be a preset string `'stone'|'cobble'|'brick'|'wood'|'mud'|'bark'|'grass'|'tile'|'plaster'`, 2nd arg hex `'#888888'`, 3rd optional `{{ scale: 1.4 }}`.
    - **`pbr.metal(preset)`**: arg MUST be a preset string `'iron'|'steel'|'bronze'|'gold'|'brass'|'wet'` — NEVER pass an object `{{...}}`!
@@ -3081,11 +3163,25 @@ def _compile_blueprint_to_film_package(
                 pos_xyz = _push_actor_clear_of_props(pos_xyz, clr_coords, pdescs, is_seated=pose in ("sit_chair", "sit", "m:sit/A", "m:sit/B", "m:sit/C"))
                 if seat_pt and abs(pos_xyz[0] - seat_pt[0]) < 0.85 and abs(pos_xyz[1] - seat_pt[1]) < 0.85:
                     pos_xyz = [round(max(-1.35, float(seat_pt[0]) - 0.96), 3), round(max(0.45, float(seat_pt[1]) - 0.16), 3), 0.0]
-            # Keep multiple standing actors well separated by >= 0.95m horizontally so hats/props never stack over faces
+            # Snap character beside interactive world anchors (car door, control panel, traffic light) when targeting them
+            tprop_act = str(sh.get("target_prop") or raw_act.get("hand_at_prop") or "").strip().lower()
+            if who == subj_who and not (seat_pt and pose in ("sit_chair", "sit", "m:sit/A", "m:sit/B", "m:sit/C")):
+                if any(k in tprop_act for k in ("car", "sedan", "vehicle", "driver")) and (pcoords.get("driver_door") or pcoords.get("hero_vehicle")):
+                    vp = pcoords.get("driver_door") or pcoords.get("hero_vehicle")
+                    pos_xyz = [round(max(-1.35, min(1.35, float(vp[0]) - 0.15)), 3), round(max(0.45, float(vp[1]) - 0.18), 3), 0.0]
+                elif any(k in tprop_act for k in ("traffic", "control", "gear", "panel", "timer")) and (pcoords.get("control_panel") or pcoords.get("traffic_light")):
+                    tp = pcoords.get("control_panel") or pcoords.get("traffic_light")
+                    pos_xyz = [round(max(-1.35, min(1.35, float(tp[0]) - 0.68)), 3), round(max(0.45, float(tp[1]) - 0.55), 3), 0.0]
+            # Keep multiple visible actors cleanly separated horizontally (>= 0.85m X even at different Y depths) so they never stack behind each other!
             for ow, op in currently_visible.items():
-                if ow != who and abs(op[0] - pos_xyz[0]) < 0.95 and abs(op[1] - pos_xyz[1]) < 0.72:
-                    shift = 1.05 if pos_xyz[0] >= op[0] else -1.05
-                    pos_xyz[0] = round(max(-1.65, min(1.55, op[0] + shift)), 3)
+                if ow != who and abs(op[0] - pos_xyz[0]) < 0.85 and abs(op[1] - pos_xyz[1]) < 1.95:
+                    shift = 0.95 if pos_xyz[0] >= op[0] else -0.95
+                    cand_x = op[0] + shift
+                    if cand_x > 1.55:
+                        cand_x = op[0] - 0.95
+                    elif cand_x < -1.55:
+                        cand_x = op[0] + 0.95
+                    pos_xyz[0] = round(max(-1.60, min(1.55, cand_x)), 3)
             prev_p = last_pos_by_who.get(who)
             # Ensure characters walk dynamically between beats/props instead of staying frozen on one coordinate (unless seated!)
             is_seated_pose = pose in ("sit_chair", "sit", "m:sit/A", "m:sit/B", "m:sit/C", "m:desk/A", "m:desk/B", "m:desk/C")
@@ -3852,18 +3948,24 @@ def _build_story_hud_events(script: VideoScript, aligned_beats: list[AlignedBeat
         # Never stack two HUD widgets in overlapping time intervals
         if any(float(e["s"]) < t1 - 0.05 and float(e["until"]) > t0 + 0.05 for e in out):
             continue
-        if any(k in txt for k in ("two clock", "clock", "clocks", "3 hour", "three hour", "30 second", "5 min", "ghadi", "samay", "time fly", "घड़ी", "घंटे")):
-            if any(k in txt for k in ("two clock", "helicopter", "diff", "vs", "wait", "bored", "contrast", "fast", "slow", "दूसरी तरफ", "इंतज़ार", "बोर", "वेट", "तेज़", "धीम")):
-                out.append({
-                    "kind": "clock_compare",
-                    "s": t0,
-                    "until": t1,
-                    "left_label": "FUN TIME",
-                    "right_label": "WAITING",
-                    "left_speed": 7.5,
-                    "right_speed": 0.35,
-                })
-                continue
+        # Only show clock_compare ('FUN TIME' vs 'WAITING') when the beat genuinely contrasts fast fun vs slow waiting (or explicit dual clocks)
+        is_explicit_dual = bool(re.search(r"\btwo\s+clocks\b|dual\s*clock|दो\s*घड़", txt))
+        has_time_feel_topic = any(w in (script.topic or "").lower() for w in ("fun", "gaming", "time fly", "waiting", "bored", "इंतज़ार", "मज़े"))
+        if is_explicit_dual or (
+            has_time_feel_topic
+            and any(k in txt for k in ("two clock", "3 hour", "three hour", "5 min", "ghadi", "घड़ी", "घंटे"))
+            and any(k in txt for k in ("wait", "waiting", "bored", "empty room", "slow second", "इंतज़ार", "बोर", "धीम"))
+        ):
+            out.append({
+                "kind": "clock_compare",
+                "s": t0,
+                "until": t1,
+                "left_label": "FUN TIME",
+                "right_label": "WAITING",
+                "left_speed": 7.5,
+                "right_speed": 0.35,
+            })
+            continue
         if any(k in txt for k in ("brain", "mind", "neuro", "dopamine", "dimaag", "दिमाग", "ध्यान")):
             out.append({
                 "kind": "meter",
@@ -3993,7 +4095,9 @@ def build_v11_film_package(
             name_to_who[key_l] = who
 
     if not cast:
-        cast["actor_0"] = {"puppet": "cast:khoddeder2", "height": 1.76, "heads_tall": 2.9}
+        def_p, def_h = resolve_v11_puppet("hero", topic=script.topic)
+        cast["actor_0"] = {"puppet": def_p, "height": def_h, "heads_tall": 2.9}
+        used_puppets.add(def_p)
         name_to_who["hero"] = "actor_0"
 
     primary_who = next(iter(cast.keys()))

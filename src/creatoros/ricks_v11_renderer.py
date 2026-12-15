@@ -855,8 +855,10 @@ class RicksV11Renderer:
                         act["pos"][0] = round(max(-0.78, min(0.78, float(act["pos"][0]) * 0.72)), 3)
                         changes.append(f"{bid}:centered_actor")
 
-            if any(k in issue_l for k in ("brain", "mind", "neuro", "dopamine", "dimaag")) and not any(
-                h.get("kind") == "meter" and abs(float(h.get("s") or 0.0) - t0) < 1.5 for h in huds
+            if (
+                any(k in issue_l for k in ("brain missing", "missing brain", "add brain", "dopamine", "neuro"))
+                and "instead of" not in issue_l
+                and not any(h.get("kind") == "meter" and abs(float(h.get("s") or 0.0) - t0) < 1.5 for h in huds)
             ):
                 huds.append({
                     "kind": "meter",
@@ -868,8 +870,11 @@ class RicksV11Renderer:
                     "color": "#38bdf8",
                 })
                 changes.append(f"{bid}:added_brain_hud")
-            elif any(k in issue_l for k in ("clock", "clocks", "time fly")) and not any(
-                h.get("kind") == "clock_compare" and abs(float(h.get("s") or 0.0) - t0) < 1.5 for h in huds
+            elif (
+                any(k in issue_l for k in ("missing two clocks", "dual clocks", "add two clocks", "fun time"))
+                and "instead of" not in issue_l
+                and "not a " not in issue_l
+                and not any(h.get("kind") == "clock_compare" and abs(float(h.get("s") or 0.0) - t0) < 1.5 for h in huds)
             ):
                 huds.append({
                     "kind": "clock_compare",
@@ -881,6 +886,14 @@ class RicksV11Renderer:
                     "right_speed": 0.35,
                 })
                 changes.append(f"{bid}:added_clock_hud")
+
+            # Strip irrelevant clock_compare HUDs if critique flagged wrong clock fallback
+            if any(k in issue_l for k in ("instead of a clock", "instead of clock", "to a clock", "traffic light", "not a clock")):
+                before_n = len(huds)
+                huds = [h for h in huds if h.get("kind") != "clock_compare"]
+                if len(huds) != before_n:
+                    film_dict["hud_events"] = huds
+                    changes.append(f"{bid}:removed_wrong_clock_hud")
 
             if wants_cutaway_clear:
                 for tk in (film_dict.get("takes") or []):
@@ -896,12 +909,18 @@ class RicksV11Renderer:
                         pspec["light_over"] = {**(pspec.get("light_over") or {}), "si": 2.65, "ai": 1.80, "tint": "#ffffff"}
                 changes.append(f"{bid}:boosted_light")
 
-        if huds:
+        if "hud_events" in film_dict or huds:
             film_dict["hud_events"] = huds[:8]
         if changes:
             film_path.write_text(json.dumps(film_dict, ensure_ascii=False, indent=1), encoding="utf-8")
             self.run_plan_gates(ep_dir)
-            fc = self.run_frame_checks(ep_dir)
+            import inspect
+
+            _fc_sig = inspect.signature(self.run_frame_checks)
+            _supports_fast = "fast" in _fc_sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in _fc_sig.parameters.values()
+            )
+            fc = self.run_frame_checks(ep_dir, fast=True) if _supports_fast else self.run_frame_checks(ep_dir)
             if fc.get("summary", {}).get("fail", 0) > 0:
                 self.heal_collisions_from_frame_checks(ep_dir, fc)
         return list(dict.fromkeys(changes))
@@ -956,14 +975,23 @@ class RicksV11Renderer:
             sb = beat_map.get(bid_str)
             if sb is None:
                 continue
+            issue_txt = str(fb.get("issue") or "").lower()
+            cur_objs = list(sb.story_objects or [])
+            # Remove hallucinated/wrong substitute props flagged by Vision AI (e.g., "react to a clock instead of traffic light")
+            m_wrong = re.search(r"\b(?:to|show(?:ing)?|has)\s+a?\s*([a-z_]+)\s+instead\s+of\b", issue_txt)
+            if m_wrong:
+                wrong_tok = m_wrong.group(1).strip().lower()
+                cur_objs = [o for o in cur_objs if wrong_tok not in o.lower()]
+                if sb.custom_props:
+                    sb.custom_props = [cp for cp in sb.custom_props if wrong_tok not in str(getattr(cp, "label", "") or "").lower()]
+                added_missing_objs = True
             rec_objs = [str(o).strip() for o in (fb.get("recommended_objects") or []) if str(o).strip()]
             if rec_objs:
-                cur_objs = list(sb.story_objects or [])
                 for ro in rec_objs[:3]:
                     if ro not in cur_objs:
                         cur_objs.append(ro)
                         added_missing_objs = True
-                sb.story_objects = cur_objs[:4]
+                sb.story_objects = cur_objs[:5]
         if added_missing_objs:
             try:
                 updated_glbs = _preload_glbs_for_story(script, places_dict, places_dict)
@@ -1027,7 +1055,7 @@ class RicksV11Renderer:
                 continue
             rebuilt_keys.add(pkey)
             prev = repaired_sets.get(pkey, "")
-            repaired_sets[pkey] = generate_v11_set_js(
+            cand_js = generate_v11_set_js(
                 pkey,
                 pspec,
                 script,
@@ -1037,6 +1065,19 @@ class RicksV11Renderer:
                 error_feedback=crit_txt,
                 beat_timings=timings,
             )
+            _tmp_chk = ep_dir / "sets" / f".__chk_{pkey}.mjs"
+            _tmp_chk.parent.mkdir(parents=True, exist_ok=True)
+            _tmp_chk.write_text(cand_js, encoding="utf-8")
+            try:
+                chk_rc = subprocess.run([_node_bin(), "--check", str(_tmp_chk)], capture_output=True, text=True, check=False).returncode
+            finally:
+                _tmp_chk.unlink(missing_ok=True)
+            if chk_rc == 0:
+                repaired_sets[pkey] = cand_js
+            else:
+                from creatoros.ricks_v11_architect import build_deterministic_set_js
+
+                repaired_sets[pkey] = build_deterministic_set_js(pkey, pspec, script, list(script.beats), beat_timings=timings)
         return repaired_sets
 
     def render_video(

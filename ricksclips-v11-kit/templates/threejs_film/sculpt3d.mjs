@@ -1616,6 +1616,11 @@ export function makeSculpt3d(THREE, scene, ctx) {
     const list = Array.isArray(parts) ? parts : [];
     for (let i = 0; i < list.length; i++) {
       const sp = list[i] || {};
+      const lblLow = String(sp.label || '').toLowerCase();
+      // Never spawn raw sphere/box snowman blobs for human actors (2D puppets represent characters)
+      if (/\b(?:driver|person|human|bystander|pedestrian|character|actor)\b|\b(?:head|body|torso|face|arm|leg)\b/.test(lblLow)) {
+        continue;
+      }
       const shape = String(sp.shape || 'box').toLowerCase();
       const col = sp.color || '#cbd5e1';
       const mat = sp.emissive
@@ -1665,21 +1670,22 @@ export function makeSculpt3d(THREE, scene, ctx) {
       m.castShadow = true;
       m.receiveShadow = true;
       m.scale.set(sx, sy, sz);
-      // Convert blueprint offsets into grounded local Y-up proportions
-      const px = Number(sp.x || 0) * 0.45;
-      const py = Math.max(0.12, Number(sp.y || 0.6) * 0.55);
-      const pz = Number(sp.z || 0) * 0.18;
+      // Grounded 1:1 local proportions (compact offsets keep assemblies coherent)
+      const px = Math.max(-2.2, Math.min(2.2, Number(sp.x || 0) * 0.65));
+      const py = Math.max(0.08, Math.min(2.6, Number(sp.y || 0.5) * 0.72));
+      const pz = Math.max(-1.4, Math.min(1.4, Number(sp.z || 0) * 0.45));
       m.position.set(px, py, pz);
       if (sp.rx) m.rotation.x = Number(sp.rx);
       if (sp.ry) m.rotation.y = Number(sp.ry);
       if (sp.rz) m.rotation.z = Number(sp.rz);
-      if (sp.label && (shape === 'sign_board' || shape === 'screen' || shape === 'story_card')) {
+      if (sp.label && (shape === 'sign_board' || shape === 'screen' || shape === 'story_card' || shape === 'box')) {
         const cv = document.createElement('canvas');
         cv.width = 256; cv.height = 128;
         const c2 = cv.getContext('2d');
         c2.fillStyle = '#0f172a'; c2.fillRect(0, 0, 256, 128);
-        c2.fillStyle = '#f8fafc'; c2.font = 'bold 28px sans-serif'; c2.textAlign = 'center'; c2.textBaseline = 'middle';
-        c2.fillText(String(sp.label).slice(0, 16), 128, 64);
+        c2.strokeStyle = '#38bdf8'; c2.lineWidth = 4; c2.strokeRect(4, 4, 248, 120);
+        c2.fillStyle = '#f8fafc'; c2.font = 'bold 26px sans-serif'; c2.textAlign = 'center'; c2.textBaseline = 'middle';
+        c2.fillText(String(sp.label).slice(0, 18), 128, 64);
         const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
         m.material = new THREE.MeshBasicMaterial({ map: tex, toneMapped: false });
       }
@@ -1951,7 +1957,157 @@ export function makeSculpt3d(THREE, scene, ctx) {
     return g;
   }
 
+  function trafficSignal({ poleHeight = 3.25, openPanel = true, label = 'SIGNAL 04', blackoutStart = 0.0, blackoutEnd = 2.8 } = {}) {
+    const g = new THREE.Group();
+    g.name = 'traffic_light';
+    const steelMat = pbr && pbr.metal ? pbr.metal('steel') : toon('#334155');
+    const darkMat = toon('#0f172a');
+    const basePlinth = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.22, 16), toon('#475569'));
+    basePlinth.position.set(0, 0.11, 0);
+    basePlinth.castShadow = true;
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.09, poleHeight, 14), steelMat);
+    pole.position.set(0, poleHeight * 0.5, 0);
+    pole.castShadow = true;
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.10, 0.10), steelMat);
+    arm.position.set(-0.28, poleHeight - 0.12, 0);
+
+    // Signal visor housing with Red / Amber / Green lenses facing camera (+Z)
+    const housing = new THREE.Mesh(new THREE.BoxGeometry(0.46, 1.18, 0.34), darkMat);
+    housing.position.set(-0.52, poleHeight - 0.52, 0.05);
+    housing.castShadow = true;
+    const backTrim = new THREE.Mesh(new THREE.BoxGeometry(0.54, 1.26, 0.08), toon('#facc15'));
+    backTrim.position.set(-0.52, poleHeight - 0.52, -0.10);
+
+    const makeLamp = (yOff, onCol, offCol) => {
+      const visor = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.145, 0.14, 18, 1, true, -Math.PI * 0.65, Math.PI * 1.3), darkMat);
+      visor.rotation.x = Math.PI / 2;
+      visor.position.set(-0.52, poleHeight + yOff, 0.24);
+      const lensMat = new THREE.MeshStandardMaterial({ color: offCol, emissive: onCol, emissiveIntensity: 0.2, roughness: 0.25 });
+      const lens = new THREE.Mesh(new THREE.CircleGeometry(0.12, 20), lensMat);
+      lens.position.set(-0.52, poleHeight + yOff, 0.225);
+      g.add(visor, lens);
+      return lensMat;
+    };
+    const redMat = makeLamp(-0.18, '#ff2e2e', '#450a0a');
+    const amberMat = makeLamp(-0.52, '#fbbf24', '#451a03');
+    const greenMat = makeLamp(-0.86, '#22c55e', '#052e16');
+
+    // Control junction cabinet at chest/waist height so hero can open & inspect internal gears
+    const boxGrp = new THREE.Group();
+    boxGrp.name = 'control_panel';
+    boxGrp.position.set(0.18, 1.08, 0.16);
+    const cabinet = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.72, 0.32), toon('#64748b'));
+    cabinet.castShadow = true;
+    const innerCavity = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.58, 0.06), darkMat);
+    innerCavity.position.set(0, 0, 0.14);
+    const gearA = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.05, 12), toon('#f59e0b'));
+    gearA.rotation.x = Math.PI / 2;
+    gearA.position.set(-0.08, 0.09, 0.17);
+    const gearB = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.05, 10), toon('#38bdf8'));
+    gearB.rotation.x = Math.PI / 2;
+    gearB.position.set(0.09, -0.04, 0.17);
+    const doorPivot = new THREE.Group();
+    doorPivot.position.set(-0.24, 0, 0.17);
+    const doorMesh = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.62, 0.04), toon('#94a3b8'));
+    doorMesh.position.set(0.24, 0, 0);
+    const hdrSign = kioskScreen({ width: 0.42, height: 0.18, title: label, lines: ['GRID SYNC'], accent: '#ef4444' });
+    hdrSign.position.set(0.24, 0.16, 0.025);
+    doorPivot.add(doorMesh, hdrSign);
+    boxGrp.add(cabinet, innerCavity, gearA, gearB, doorPivot);
+
+    g.add(basePlinth, pole, arm, housing, backTrim, boxGrp);
+    g.group = g;
+    g.animate = (t) => {
+      const inBlackout = t >= blackoutStart && t <= blackoutEnd;
+      const pulse = 0.85 + 0.35 * Math.sin(t * 7.0);
+      if (inBlackout) {
+        // Brief blackout flicker -> stuck all-red warning state
+        const flick = Math.sin(t * 28.0) > -0.2 ? 0.1 : 1.4;
+        redMat.emissiveIntensity = flick;
+        amberMat.emissiveIntensity = 0.05;
+        greenMat.emissiveIntensity = 0.05;
+      } else {
+        const anomaly = t > blackoutEnd;
+        redMat.emissiveIntensity = anomaly ? 1.8 * pulse : 1.6;
+        amberMat.emissiveIntensity = anomaly && ((Math.floor(t * 2) % 2) === 0) ? 1.1 : 0.1;
+        greenMat.emissiveIntensity = anomaly ? 0.15 : 0.08;
+      }
+      if (openPanel) {
+        const swing = t > blackoutEnd * 0.8 ? -1.45 : -0.25;
+        doorPivot.rotation.y = swing;
+      }
+      gearA.rotation.y = -t * 3.4;
+      gearB.rotation.y = t * 4.8;
+    };
+    return g;
+  }
+
+  function mechanismCutaway({ title = 'INTERNAL MECHANISM', accent = '#38bdf8', labels = ['RELAY', 'TIMER', 'GEAR'], sparks = true } = {}) {
+    const g = new THREE.Group();
+    g.name = 'mechanism_cutaway';
+    const steel = pbr && pbr.metal ? pbr.metal('steel') : toon('#1e293b');
+    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.05, 0.22, 24), toon('#0f172a'));
+    plinth.position.set(0, 0.11, 0);
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.78, 1.56, 0.54), steel);
+    chassis.position.set(0, 1.04, -0.05);
+    const cavity = new THREE.Mesh(new THREE.BoxGeometry(1.56, 1.24, 0.18), toon('#090f1d'));
+    cavity.position.set(0, 1.02, 0.16);
+    const bezel = new THREE.Mesh(new THREE.BoxGeometry(1.64, 1.32, 0.04), new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.28, depthWrite: false }));
+    bezel.position.set(0, 1.02, 0.28);
+
+    const makeGear = (rad, col, x, y, teeth) => {
+      const gg = new THREE.Group();
+      const rim = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, 0.08, teeth), toon(col));
+      rim.rotation.x = Math.PI / 2;
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(rad * 0.28, rad * 0.28, 0.12, 12), toon('#f8fafc'));
+      hub.rotation.x = Math.PI / 2;
+      gg.add(rim, hub);
+      for (let i = 0; i < teeth; i++) {
+        const ang = (i / teeth) * Math.PI * 2;
+        const tooth = new THREE.Mesh(new THREE.BoxGeometry(rad * 0.24, rad * 0.26, 0.09), toon(col));
+        tooth.position.set(Math.cos(ang) * (rad + 0.04), Math.sin(ang) * (rad + 0.04), 0);
+        tooth.rotation.z = ang;
+        gg.add(tooth);
+      }
+      gg.position.set(x, y, 0.23);
+      return gg;
+    };
+    const gearA = makeGear(0.32, '#f59e0b', -0.34, 1.12, 10);
+    const gearB = makeGear(0.22, accent, 0.20, 0.94, 8);
+    const gearC = makeGear(0.16, '#ef4444', 0.48, 1.26, 7);
+
+    const coil = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.42, 14), new THREE.MeshStandardMaterial({ color: '#ef4444', emissive: '#ef4444', emissiveIntensity: 0.8 }));
+    coil.position.set(-0.48, 0.66, 0.23);
+
+    const hdr = kioskScreen({ width: 1.52, height: 0.34, title: String(title).slice(0, 22), lines: [labels.slice(0, 3).join(' • ')], accent });
+    hdr.position.set(0, 1.98, 0.24);
+
+    const sparkMesh = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.11, 0),
+      new THREE.MeshBasicMaterial({ color: '#facc15', toneMapped: false })
+    );
+    sparkMesh.position.set(-0.08, 1.02, 0.27);
+    sparkMesh.visible = Boolean(sparks);
+
+    g.add(plinth, chassis, cavity, bezel, gearA, gearB, gearC, coil, hdr, sparkMesh);
+    g.group = g;
+    g.animate = (t) => {
+      gearA.rotation.z = -t * 1.9;
+      gearB.rotation.z = t * 2.75;
+      gearC.rotation.z = -t * 3.8;
+      coil.material.emissiveIntensity = 0.55 + 0.65 * Math.abs(Math.sin(t * 5.0));
+      if (sparks) {
+        sparkMesh.visible = Math.sin(t * 17.0) > 0.2;
+        sparkMesh.rotation.y = t * 9.0;
+        sparkMesh.scale.setScalar(0.75 + 0.55 * Math.abs(Math.sin(t * 11.0)));
+      }
+    };
+    return g;
+  }
+
   return {
+    trafficSignal,
+    mechanismCutaway,
     sedan,
     truck,
     cottage,

@@ -531,23 +531,25 @@ export function makeZones3d(THREE, scene, ctx) {
       if (isIndoor) {
         addGround(es.floorColor || '#cbd5e1');
         addEnclosingRoom({ width: 16.0, height: 5.8, depth: 11.5, zBack: -4.6, color: es.wallColor || '#f1f5f9', trimColor: es.trimColor || '#1e293b', ceilColor: '#ffffff', signText: cleanLbl, windowView: true });
-        if (sculpt.mallShowcase) {
-          const disp = sculpt.mallShowcase({ title: cleanLbl.slice(0, 12), accent: es.accentColor || '#38bdf8' });
-          disp.position.set(-2.4, 0, -2.9); scene.add(disp);
-          zoneUpdaters.push((f, t) => disp.animate && disp.animate(t));
+        if (sculpt.desk) {
+          const dsk = sculpt.desk({ width: 1.85, depth: 0.85, height: 0.78, topColor: '#b45309', bodyColor: es.trimColor || '#334155' });
+          dsk.position.set(1.25, 0, -2.15);
+          scene.add(dsk);
+          anchors.desk_center = [1.25, 2.15, 0.80];
         }
         if (sculpt.kioskScreen) {
-          const info = sculpt.kioskScreen({ width: 1.4, height: 0.9, title: cleanLbl, lines: ['LIVE SCENE', 'ACTIVE'], accent: es.accentColor || '#0ea5e9' });
-          info.position.set(2.4, 1.35, -3.5); scene.add(info);
+          const info = sculpt.kioskScreen({ width: 1.45, height: 0.92, title: cleanLbl, lines: ['SYSTEM READOUT', 'ACTIVE'], accent: es.accentColor || '#0ea5e9' });
+          info.position.set(-2.1, 1.45, -3.45);
+          scene.add(info);
         }
       } else {
         addGround(es.floorColor || '#64748b');
-        const mainSign = sculpt.signBoard ? sculpt.signBoard({ title: cleanLbl, lines: ['LOCATION'], accent: es.accentColor || '#0ea5e9', standHeight: 1.8 }) : sculpt.crate({ label: cleanLbl });
-        mainSign.position.set(-3.2, 0, -3.8);
-        const structL = sculpt.streetShop({ width: 3.4, height: 3.6, depth: 2.5, wallColor: '#f1f5f9', roofColor: '#2563eb', signText: cleanLbl.slice(0, 12) });
-        structL.position.set(0.0, 0, -5.4);
+        const mainSign = sculpt.signBoard ? sculpt.signBoard({ title: cleanLbl, lines: ['STORY ZONE'], accent: es.accentColor || '#0ea5e9', standHeight: 1.9 }) : sculpt.crate({ label: cleanLbl });
+        mainSign.position.set(-3.4, 0, -3.9);
+        const structL = sculpt.streetShop ? sculpt.streetShop({ width: 3.4, height: 3.6, depth: 2.5, wallColor: es.wallColor || '#f1f5f9', roofColor: es.accentColor || '#2563eb', signText: cleanLbl.slice(0, 14) }) : sculpt.crate({ label: cleanLbl });
+        structL.position.set(-0.4, 0, -5.6);
         const trR = sculpt.pineTree ? sculpt.pineTree({ scale: 1.05 }) : sculpt.crate({ label: 'TREE' });
-        trR.position.set(3.8, 0, -4.4);
+        trR.position.set(3.9, 0, -4.5);
         scene.add(mainSign, structL, trR);
       }
       if (Array.isArray(es.customParts) && es.customParts.length && sculpt.fromParts) {
