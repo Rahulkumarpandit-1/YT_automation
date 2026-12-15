@@ -548,6 +548,24 @@ class VideoFactoryPipeline:
         )
 
         emit("compose", 88, "Mastering narration, SFX, ambient music, -14 LUFS & kinetic subtitles...")
+        film_sfx_cues: list[tuple[float, SFXType]] = []
+        try:
+            f_path_snd = ep_dir / "film.json"
+            if f_path_snd.exists():
+                f_snd = json.loads(f_path_snd.read_text(encoding="utf-8")).get("sound") or []
+                for sc in f_snd:
+                    if not isinstance(sc, dict):
+                        continue
+                    at_v = sc.get("at")
+                    t_s = float(at_v.get("s", 0.0)) if isinstance(at_v, dict) else (float(at_v) / 30.0 if isinstance(at_v, (int, float)) else 0.0)
+                    sfx_nm = str(sc.get("name") or sc.get("sfx") or "").strip().lower()
+                    if sfx_nm:
+                        try:
+                            film_sfx_cues.append((t_s, SFXType(sfx_nm)))
+                        except ValueError:
+                            pass
+        except Exception:
+            pass
         composer = VideoComposer(self.settings)
         composer.compose(
             script=script,
@@ -558,6 +576,7 @@ class VideoFactoryPipeline:
             work_dir=work_dir,
             stitched_video_override=v11_raw_mp4,
             burn_subtitles=True,
+            extra_sfx_events=film_sfx_cues or None,
         )
 
         for ab in aligned_beats:

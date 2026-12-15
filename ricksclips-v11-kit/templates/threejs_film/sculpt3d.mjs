@@ -595,6 +595,10 @@ export function makeSculpt3d(THREE, scene, ctx) {
   }
 
   function fountain({ radius = 1.45, waterColor = '#38bdf8' } = {}) {
+    if (ctx.glbBank && ctx.glbBank.fountain) {
+      const mdl = glbModel('fountain', { targetHeight: 1.75, toonify: true });
+      if (mdl) { mdl.name = 'fountain'; return mdl; }
+    }
     const g = new THREE.Group();
     const stone = relief ? relief('stone', '#cbd5e1', { scale: 1.5 }) : toon('#cbd5e1');
     const rimPts = [
@@ -1023,6 +1027,68 @@ export function makeSculpt3d(THREE, scene, ctx) {
     g.group = g;
     return g;
   }
+
+  function autoStoryGlbs(targetScene, anchors = {}, B2Tfn = null, { exclude = [] } = {}) {
+    const bank = ctx.glbBank || {};
+    const b2t = B2Tfn || ctx.B2T;
+    const pre = Array.isArray(ctx && ctx.film && ctx.film.preload_glbs) ? ctx.film.preload_glbs : Object.keys(bank);
+    const heightMap = {
+      rocket: 2.15, helicopter: 1.35, airplane: 1.95, truck: 2.15, car_sedan: 1.55, boat: 1.65,
+      fountain: 1.65, vault_safe: 1.55, bed: 1.05, sofa: 0.95, desk: 0.78, table: 0.78,
+      bench: 0.85, door: 2.15, tv_screen: 1.35, camera_rig: 1.42, robot_drone: 0.88,
+      microphone: 1.42, cat: 0.45, frog: 0.35, bird: 0.45, crown: 0.36, sword: 0.95,
+      chest: 0.72, chair: 0.92, laptop: 0.38, box_crate: 0.65,
+    };
+    const skip = new Set((exclude || []).map(x => String(x).toLowerCase()));
+    if (anchors.airplane) skip.add('airplane');
+    if (anchors.chair_seat) skip.add('chair');
+    if (anchors.desk_center || anchors.desk) skip.add('desk');
+    if (anchors.sofa_seat) skip.add('sofa');
+    if (anchors.laptop) skip.add('laptop');
+    if (anchors.truck || anchors.hero_vehicle) { skip.add('truck'); skip.add('car_sedan'); }
+    if (anchors.fountain) skip.add('fountain');
+    if (anchors.hospital_bed) skip.add('bed');
+    skip.add('lamp_post');
+    skip.add('tree_broadleaf');
+
+    const slots = [
+      [-2.35, 3.15, 0.0, 0.42],
+      [2.35, 3.25, 0.0, -0.42],
+      [-2.85, 4.10, 0.0, 0.30],
+      [2.75, 4.15, 0.0, -0.30],
+    ];
+    const spawned = [];
+    const animated = [];
+    let sIdx = 0;
+    for (const rawKey of pre) {
+      const k = String(rawKey || '').toLowerCase().trim();
+      if (!k || skip.has(k) || anchors[k] || !bank[k]) continue;
+      if (sIdx >= slots.length) break;
+      const [sx, sy, sz, yaw] = slots[sIdx++];
+      const th = heightMap[k] || 1.35;
+      const mdl = glbModel(k, { targetHeight: th, toonify: true, yaw });
+      if (!mdl) continue;
+      const baseZ = ['robot_drone', 'helicopter'].includes(k) ? 0.55 : sz;
+      mdl.group.name = k;
+      mdl.group.position.copy(b2t([sx, sy, baseZ]));
+      targetScene.add(mdl.group);
+      anchors[k] = [sx, sy, roundNum(baseZ + th * 0.45)];
+      spawned.push(k);
+      if (['robot_drone', 'helicopter', 'rocket', 'bird'].includes(k)) {
+        const y0 = mdl.group.position.y;
+        animated.push({ grp: mdl.group, y0, kind: k });
+      }
+    }
+    return {
+      spawned,
+      update: (f, t) => {
+        for (const it of animated) {
+          it.grp.position.y = it.y0 + Math.sin(t * 2.4) * (it.kind === 'rocket' ? 0.14 : 0.08);
+        }
+      },
+    };
+  }
+  function roundNum(v) { return Math.round(v * 1000) / 1000; }
 
   function layeredWindowCutaway({ width = 1.45, height = 1.85, holeRadius = 0.055, accent = '#38bdf8', layers = 3 } = {}) {
     const g = new THREE.Group();
@@ -1900,6 +1966,7 @@ export function makeSculpt3d(THREE, scene, ctx) {
     streetLamp,
     loadNormalizedGlb,
     glbModel,
+    autoStoryGlbs,
     layeredWindowCutaway,
     flowParticles,
     forceArrows,

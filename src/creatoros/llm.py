@@ -216,7 +216,7 @@ class LLMRouter:
                 raw = self._call_openai_compat(
                     "https://openrouter.ai/api/v1/chat/completions",
                     self.settings.openrouter_api_key,
-                    "openrouter/free",
+                    self.settings.openrouter_model or "openrouter/free",
                     system,
                     prompt,
                 )
@@ -258,7 +258,7 @@ class LLMRouter:
                 raw = self._call_openai_compat(
                     "https://openrouter.ai/api/v1/chat/completions",
                     self.settings.openrouter_api_key,
-                    "openrouter/free",
+                    self.settings.openrouter_model or "openrouter/free",
                     system,
                     prompt,
                     json_mode=False,

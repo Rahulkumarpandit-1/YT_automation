@@ -958,6 +958,11 @@ def build_deterministic_set_js(
     anchors.story_custom_prop = [1.85, 2.55, 0.0];
     customAnimated.push(dynObj);
   }}""")
+        if not is_cutaway_stage:
+            extra_blocks.append("""  if (typeof sculpt.autoStoryGlbs === 'function') {
+    const glbAuto = sculpt.autoStoryGlbs(scene, anchors, B2T, { exclude: ['chair', 'desk', 'sofa', 'laptop', 'lamp_post', 'tree_broadleaf'] });
+    if (glbAuto && typeof glbAuto.update === 'function') customAnimated.push(glbAuto);
+  }""")
         extra_js = "\n".join(extra_blocks)
         return f"""// Modular Zones3D + Sculpt3D set ({place_key} / biome={hint_biome})
 export function build(THREE, scene, film, ctx) {{
@@ -1919,6 +1924,12 @@ MANDATORY TECHNICAL & QUALITY RULES (FOLLOW 100%):
             )
             code = re.sub(r"(return\s*\{\s*\n?\s*anchors)", flock_patch + r"  \1", code, count=1)
             code = re.sub(r"(zoneRes\.update\([^)]*\)\s*;?)", r"\1\n      if (typeof storyFlock !== 'undefined') storyFlock.update(f, t);", code, count=1)
+        if light_mode != "studio_dark" and "autoStoryGlbs" not in code:
+            glb_patch = (
+                "\n  const __glbAuto = (sculpt && typeof sculpt.autoStoryGlbs === 'function') ? sculpt.autoStoryGlbs(scene, anchors, B2T, { exclude: ['chair', 'desk', 'sofa', 'laptop', 'lamp_post', 'tree_broadleaf'] }) : null;\n"
+            )
+            code = re.sub(r"(return\s*\{\s*\n?\s*anchors)", glb_patch + r"  \1", code, count=1)
+            code = re.sub(r"(update:\s*\(\s*f\s*,\s*t\s*\)\s*=>\s*\{)", r"\1\n      if (__glbAuto && __glbAuto.update) __glbAuto.update(f, t);", code, count=1)
         return code
     except Exception as exc:
         record_fallback("set_js", f"llm_call_failed (place={place_key})", detail=f"{type(exc).__name__}: {exc}")
@@ -3735,7 +3746,7 @@ def _compile_blueprint_to_film_package(
         "moods": moods_list,
         "transitions": transitions_list,
         "preload_glbs": _preload_glbs_for_story(script, places, place_specs),
-        "sound": [],
+        "sound": _compile_sound_cues(kicks_list, hand_at_list, fx_list, transitions_list, takes, total_end_sec),
     }
     beat_to_place = {
         ab.beat_id: next(iter(places.keys()))
@@ -3763,6 +3774,57 @@ def _compile_blueprint_to_film_package(
     if hud_events:
         film_dict["hud_events"] = hud_events
     return film_dict, set_modules, words_list
+
+
+def _compile_sound_cues(
+    kicks_list: list[dict[str, Any]],
+    hand_at_list: list[dict[str, Any]],
+    fx_list: list[dict[str, Any]],
+    transitions_list: list[dict[str, Any]],
+    takes: list[dict[str, Any]],
+    total_end_sec: float,
+) -> list[dict[str, Any]]:
+    """Build frame-locked SFX cues (`sound` array in film.json: `{at, name, gain}`) from 3D impacts, touches, FX, and cuts."""
+    cues: list[dict[str, Any]] = [{"at": {"s": 0.0}, "name": "pop", "gain": -2}]
+
+    def _sec(v: Any) -> float | None:
+        if isinstance(v, dict) and v.get("s") is not None:
+            return float(v["s"])
+        if isinstance(v, (int, float)):
+            return float(v) / 30.0
+        return None
+
+    def _add(t_s: float, sfx_nm: str, gain: int = -2) -> None:
+        t_c = round(max(0.0, min(total_end_sec - 0.1, t_s)), 3)
+        if not any(abs(_sec(c["at"]) - t_c) < 0.25 for c in cues if _sec(c["at"]) is not None):  # type: ignore[operator]
+            cues.append({"at": {"s": t_c}, "name": sfx_nm, "gain": gain})
+
+    for kk in kicks_list:
+        ts = _sec(kk.get("at"))
+        if ts is not None:
+            _add(ts, "impact")
+    for ha in hand_at_list:
+        f0 = ha.get("f0")
+        if isinstance(f0, (int, float)):
+            _add(float(f0) / 30.0, "tick")
+    for fx_it in fx_list:
+        ts = _sec(fx_it.get("at"))
+        if ts is None:
+            continue
+        k = str(fx_it.get("kind") or "").lower()
+        _add(ts, "impact" if any(x in k for x in ("hit", "spark", "clank")) else ("whoosh" if any(x in k for x in ("dust", "steam", "smoke")) else "ding"))
+    for tr in transitions_list:
+        ts = _sec(tr.get("at"))
+        if ts is not None:
+            _add(ts, "whoosh")
+    for tk in takes[1:]:
+        sts = tk.get("stations") or []
+        if sts:
+            ts = _sec(sts[0].get("at"))
+            if ts is not None:
+                _add(ts, "whoosh")
+    cues.sort(key=lambda c: _sec(c["at"]) or 0.0)
+    return cues[:28]
 
 
 def _build_story_hud_events(script: VideoScript, aligned_beats: list[AlignedBeat]) -> list[dict[str, Any]]:
@@ -4339,7 +4401,7 @@ def build_v11_film_package(
         "fx": fx_list,
         "highlights": highlights_list,
         "moods": moods_list,
-        "sound": sound_list,
+        "sound": _compile_sound_cues(kicks, [], fx_list, [], takes, total_end_sec),
         "verbs": verbs_list,
         "preload_glbs": _preload_glbs_for_story(script, places, place_specs),
     }

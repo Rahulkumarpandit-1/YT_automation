@@ -34,6 +34,7 @@ class VideoComposer:
         stitched_video_override: Path | None = None,
         burn_subtitles: bool = True,
         fit_video_to_audio: bool = False,
+        extra_sfx_events: list[tuple[float, SFXType]] | None = None,
     ) -> Path:
         """Assemble final MP4 with loudness-normalized narration + SFX + optional burned ASS subtitles."""
         out_video_path.parent.mkdir(parents=True, exist_ok=True)
@@ -117,8 +118,12 @@ class VideoComposer:
             for rc in getattr(ab, "cues", []) or []:
                 if rc.sfx != SFXType.NONE:
                     sfx_events.append((ab.start_sec + rc.t_offset_sec, rc.sfx))
+        for t_ex, k_ex in (extra_sfx_events or []):
+            if k_ex != SFXType.NONE and not any(abs(float(t0) - float(t_ex)) < 0.22 for t0, _ in sfx_events):
+                sfx_events.append((max(0.0, float(t_ex)), k_ex))
+        sfx_events.sort(key=lambda item: float(item[0]))
 
-        for t_sec, sfx_kind in sfx_events[:28]:
+        for t_sec, sfx_kind in sfx_events[:32]:
             wav = sfx_map.get(sfx_kind)
             if not wav or not wav.exists():
                 continue

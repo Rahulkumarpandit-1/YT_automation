@@ -219,3 +219,135 @@ def test_real_airplane_cutaway_and_glb_render_smoke(tmp_path: Path) -> None:
             assert kf.exists() and kf.stat().st_size > 5000
     finally:
         shutil.rmtree(ep_dir, ignore_errors=True)
+
+
+def test_sound_cues_openrouter_model_and_cutaway_critique_fix(monkeypatch, tmp_path: Path) -> None:
+    import json
+    from creatoros.ricks_v11_architect import _compile_sound_cues
+
+    monkeypatch.setenv("OPENROUTER_MODEL", "nvidia/nemotron-test:free")
+    cfg = Settings(workspace_dir=tmp_path, db_path=tmp_path / "c.db", cache_dir=tmp_path / ".c", GEMINI_API_KEY="", GROQ_API_KEY="")
+    assert cfg.openrouter_model == "nvidia/nemotron-test:free"
+
+    cues = _compile_sound_cues(
+        [{"at": {"s": 1.25}, "amp": 0.7}],
+        [{"who": "actor_0", "f0": 60, "f1": 80}],
+        [{"at": {"s": 2.9}, "kind": "glint"}],
+        [{"at": {"s": 4.1}, "kind": "steam"}],
+        [{"id": "t1", "stations": [{"at": 0}]}, {"id": "t2", "stations": [{"at": {"s": 5.2}}]}],
+        7.0,
+    )
+    sfx_kinds = {c["name"] for c in cues}
+    assert cues[0]["at"] == {"s": 0.0} and cues[0]["name"] == "pop"
+    assert {"impact", "tick", "ding", "whoosh"} <= sfx_kinds
+
+    script, aligned = _airplane_script()
+    renderer = RicksV11Renderer(settings=cfg)
+    ep_dir = renderer.prepare_project(script, aligned, job_name="pytest_cutaway_fix_unit")
+    try:
+        changes = renderer.apply_critique_fixes_to_film_json(
+            ep_dir,
+            script,
+            aligned,
+            {"flagged_beats": [{"beat_id": "beat_1", "issue": "Actor standing in front of mechanism blocking cutaway"}]},
+        )
+        assert any("cleared_actor_for_cutaway" in c for c in changes)
+        updated = json.loads((ep_dir / "film.json").read_text(encoding="utf-8"))
+        b1_acts = [a for a in updated["acts"] if (a.get("at") == 0 or (isinstance(a.get("at"), dict) and a["at"]["s"] <= aligned[0].end_sec))]
+        assert any(a.get("visible") is False for a in b1_acts)
+    finally:
+        shutil.rmtree(ep_dir, ignore_errors=True)
+
+
+def test_auto_story_glbs_multi_model_render_smoke(tmp_path: Path) -> None:
+    beats = [
+        StoryboardBeat(
+            beat_id="beat_1",
+            narration="Inside the bank vault, a rocket and robot drone sit beside a fountain.",
+            caption="MULTI GLB!",
+            scene_type=SceneType.HOOK_CARD,
+            action="point",
+            mood="curious",
+            speak_mode="narrator",
+            setting="city_avenue",
+            story_objects=["vault safe", "rocket", "robot drone", "fountain"],
+            cast=[CharacterSpec(char_id="hero", name="Aarav", role="scientist", shirt_style="casual", hat="none")],
+        ),
+        StoryboardBeat(
+            beat_id="beat_2",
+            narration="He checked the helicopter and camera rig on the avenue.",
+            caption="HELI CHECK",
+            scene_type=SceneType.TIMELINE_CARD,
+            action="inspect",
+            mood="focused",
+            speak_mode="narrator",
+            setting="city_avenue",
+            story_objects=["helicopter", "camera rig"],
+            cast=[CharacterSpec(char_id="hero", name="Aarav", role="scientist", shirt_style="casual", hat="none")],
+        ),
+        StoryboardBeat(
+            beat_id="beat_3",
+            narration="Then the rocket lifted off cleanly past the drone.",
+            caption="LIFTOFF!",
+            scene_type=SceneType.OUTRO_LOOP,
+            action="celebrate",
+            mood="happy",
+            speak_mode="narrator",
+            setting="city_avenue",
+            story_objects=["rocket", "robot drone"],
+            cast=[CharacterSpec(char_id="hero", name="Aarav", role="scientist", shirt_style="casual", hat="none")],
+        ),
+    ]
+    script = VideoScript(
+        topic="Rocket drone and vault safe",
+        title_candidates=["Rocket Drone Vault"],
+        description="Multi-GLB test.",
+        hook_summary="Multi GLB",
+        beats=beats,
+    )
+    aligned = [
+        AlignedBeat(
+            beat_id="beat_1",
+            start_sec=0.0,
+            end_sec=2.4,
+            duration_sec=2.4,
+            subtitle_text=beats[0].narration,
+            words=[WordTimestamp(word=w, start=round(i * 0.18, 3), end=round(i * 0.18 + 0.16, 3)) for i, w in enumerate(beats[0].narration.split())],
+            audio_path="narration.wav",
+        ),
+        AlignedBeat(
+            beat_id="beat_2",
+            start_sec=2.4,
+            end_sec=4.8,
+            duration_sec=2.4,
+            subtitle_text=beats[1].narration,
+            words=[WordTimestamp(word=w, start=round(2.4 + i * 0.18, 3), end=round(2.4 + i * 0.18 + 0.16, 3)) for i, w in enumerate(beats[1].narration.split())],
+            audio_path="narration.wav",
+        ),
+        AlignedBeat(
+            beat_id="beat_3",
+            start_sec=4.8,
+            end_sec=7.2,
+            duration_sec=2.4,
+            subtitle_text=beats[2].narration,
+            words=[WordTimestamp(word=w, start=round(4.8 + i * 0.18, 3), end=round(4.8 + i * 0.18 + 0.16, 3)) for i, w in enumerate(beats[2].narration.split())],
+            audio_path="narration.wav",
+        ),
+    ]
+    cfg = Settings(workspace_dir=tmp_path, db_path=tmp_path / "c.db", cache_dir=tmp_path / ".c", GEMINI_API_KEY="", GROQ_API_KEY="")
+    film_dict, set_modules, _ = build_v11_film_package(script, aligned, settings=None)
+    assert {"rocket", "robot_drone", "vault_safe"} <= set(film_dict["preload_glbs"])
+    assert any("autoStoryGlbs" in js for js in set_modules.values())
+    assert film_dict["sound"] and film_dict["sound"][0]["name"] == "pop"
+
+    renderer = RicksV11Renderer(settings=cfg)
+    ep_dir = renderer.prepare_project(script, aligned, job_name="pytest_multi_glb_smoke")
+    try:
+        renderer.run_plan_gates(ep_dir)
+        vis_dir = tmp_path / "vis_multi_glb"
+        prev = renderer.render_keyframes_preview(script, aligned, vis_dir, job_name="pytest_multi_glb_smoke", reuse_sets=True)
+        assert len(prev["rendered_keyframes"]) == 3
+        for bid in ("beat_1", "beat_2", "beat_3"):
+            assert (vis_dir / f"{bid}_keyframe.jpg").stat().st_size > 5000
+    finally:
+        shutil.rmtree(ep_dir, ignore_errors=True)

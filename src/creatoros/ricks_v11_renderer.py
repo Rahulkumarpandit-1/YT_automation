@@ -827,10 +827,15 @@ class RicksV11Renderer:
             wants_edge_fix = any(k in issue_l for k in ("edge", "clip", "cut off", "off-screen", "partially", "overlap", "collision"))
             wants_ground_fix = any(k in issue_l for k in ("float", "floating", "ground", "floor", "feet"))
             wants_dark_fix = any(k in issue_l for k in ("dark", "dim", "black"))
+            wants_cutaway_clear = any(k in issue_l for k in ("cutaway", "x-ray", "cross section", "in front of mechanism", "blocking mechanism", "blocking the diagram"))
 
             for act in (film_dict.get("acts") or []):
                 a_s = _at_s(act.get("at"))
                 if t0 - 0.45 <= a_s <= t1 + 0.35:
+                    if wants_cutaway_clear:
+                        act["visible"] = False
+                        changes.append(f"{bid}:cleared_actor_for_cutaway")
+                        continue
                     if wants_sit:
                         act["pose"] = "sit_chair"
                         changes.append(f"{bid}:pose->sit_chair")
@@ -874,6 +879,14 @@ class RicksV11Renderer:
                 })
                 changes.append(f"{bid}:added_clock_hud")
 
+            if wants_cutaway_clear:
+                for tk in (film_dict.get("takes") or []):
+                    for st in (tk.get("stations") or []):
+                        s_t = _at_s(st.get("at"))
+                        if t0 - 0.25 <= s_t <= t1 + 0.2:
+                            st["framing"] = "O"
+                            st["shows"] = []
+                changes.append(f"{bid}:station_framing_O_cutaway")
             if wants_dark_fix:
                 for pspec in (film_dict.get("places") or {}).values():
                     if isinstance(pspec, dict):
@@ -899,7 +912,7 @@ class RicksV11Renderer:
         job_name: str = "auto_v11",
     ) -> dict[str, str]:
         """Re-author flagged V1.1 `sets/*.js` + patch `film.json` with Gemini Vision critique before full MP4 encode."""
-        from creatoros.ricks_v11_architect import classify_v11_place, generate_v11_set_js
+        from creatoros.ricks_v11_architect import _preload_glbs_for_story, classify_v11_place, generate_v11_set_js
 
         ep_dir = self.kit_dir / "episodes" / job_name
         self.apply_critique_fixes_to_film_json(ep_dir, script, aligned_beats, vis_crit)
@@ -949,6 +962,14 @@ class RicksV11Renderer:
                         added_missing_objs = True
                 sb.story_objects = cur_objs[:4]
         if added_missing_objs:
+            try:
+                updated_glbs = _preload_glbs_for_story(script, places_dict, places_dict)
+                if updated_glbs and film_data:
+                    merged_glbs = list(dict.fromkeys(list(film_data.get("preload_glbs") or []) + updated_glbs))[:8]
+                    film_data["preload_glbs"] = merged_glbs
+                    (ep_dir / "film.json").write_text(json.dumps(film_data, ensure_ascii=False, indent=1), encoding="utf-8")
+            except Exception:
+                pass
             try:
                 from creatoros.asset_library import resolve_and_cache_missing_assets
                 from creatoros.models import PropPrimitive
