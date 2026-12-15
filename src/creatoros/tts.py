@@ -733,23 +733,15 @@ class ExpressiveVoiceEngine:
                 )
                 trimmed = _trim_edges(pcm_samples, sr, pad_sec=0.06)
                 is_horror = str(spec.get("profile", "")) == "horror"
-                if kokoro_fallback_script is not None and kokoro_fallback_script.topic != "Voice Audition":
-                    trimmed = _compress_internal_silences(
-                        trimmed,
-                        sr,
-                        max_pause_s=0.34 if is_horror else 0.20,
-                        keep_pause_s=0.22 if is_horror else 0.12,
-                    )
                 tail = np.zeros(int(0.18 * sr), dtype=np.float32)
                 final_wave = np.concatenate([trimmed, tail])
                 if kokoro_fallback_script is not None and kokoro_fallback_script.topic != "Voice Audition":
-                    clipped_sr = sr
-                    is_horror_edge = str(spec.get("profile", "")) == "horror"
                     final_wave = _compress_internal_silences(
                         final_wave,
-                        clipped_sr,
-                        max_pause_s=0.30 if is_horror_edge else 0.16,
-                        keep_pause_s=0.18 if is_horror_edge else 0.09,
+                        sr,
+                        max_pause_s=0.38 if is_horror else 0.28,
+                        keep_pause_s=0.24 if is_horror else 0.16,
+                        threshold=0.005,
                     )
                 sf.write(str(narration_path), final_wave, sr, subtype="PCM_16")
                 _master_voice_wav(narration_path, ffmpeg_bin, bass_db=bass_db)
@@ -776,10 +768,20 @@ class ExpressiveVoiceEngine:
 
         if not prefer_kokoro:
             try:
+                has_dialogue_switch = bool(
+                    kokoro_fallback_script is not None
+                    and any(
+                        (getattr(b, "speak_mode", "narrator") or "narrator").lower() == "dialogue"
+                        or len(_split_narrator_and_quotes(b.narration or "", "narrator")) > 1
+                        for b in kokoro_fallback_script.beats
+                    )
+                )
+                # Keep pure-narrator Hindi/Hinglish in one continuous request so phrasing & vowel tails stay fluid.
                 use_per_beat = (
                     kokoro_fallback_script is not None
                     and len(kokoro_fallback_script.beats) >= 3
                     and kokoro_fallback_script.topic != "Voice Audition"
+                    and (has_dialogue_switch or lang_norm not in ("hi", "hinglish"))
                 )
                 if use_per_beat:
                     try:
@@ -815,13 +817,13 @@ class ExpressiveVoiceEngine:
                     tail = np.zeros(int(0.20 * sr), dtype=np.float32)
                     final_wave = np.concatenate([trimmed, tail])
                 if kokoro_fallback_script is not None and kokoro_fallback_script.topic != "Voice Audition":
-                    clipped_sr = sr
                     is_horror_edge = str(spec.get("profile", "")) == "horror"
                     final_wave = _compress_internal_silences(
                         final_wave,
-                        clipped_sr,
-                        max_pause_s=0.30 if is_horror_edge else 0.16,
-                        keep_pause_s=0.18 if is_horror_edge else 0.09,
+                        sr,
+                        max_pause_s=0.38 if is_horror_edge else 0.28,
+                        keep_pause_s=0.24 if is_horror_edge else 0.16,
+                        threshold=0.005,
                     )
                 sf.write(str(narration_path), final_wave, sr, subtype="PCM_16")
                 _master_voice_wav(narration_path, ffmpeg_bin, bass_db=bass_db)
