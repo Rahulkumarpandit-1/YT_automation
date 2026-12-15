@@ -161,22 +161,25 @@ class RicksV11Renderer:
             "output": ((res.stdout or "") + "\n" + (res.stderr or ""))[-1000:],
         }
 
-    def run_frame_checks(self, ep_dir: Path) -> dict[str, Any]:
+    def run_frame_checks(self, ep_dir: Path, *, fast: bool = False) -> dict[str, Any]:
         """Run V1.1 `tools/frame_checks/check.mjs` to catch `body_in_mesh`, `face_covered`, `head_cut`, `body_side`."""
         chk_script = self.kit_dir / "tools" / "frame_checks" / "check.mjs"
         film_json = ep_dir / "film.json"
         if not chk_script.exists() or not film_json.exists():
             return {"summary": {"fail": 0, "warn": 0, "pass": 0}, "rows": [], "available": False}
         node = _node_bin()
+        cmd = [
+            node,
+            str(chk_script.resolve()),
+            str(film_json.resolve()),
+            "--no-crops",
+            "--scale",
+            "0.25",
+        ]
+        if fast:
+            cmd.extend(["--body-step", "8", "--rest-min", "15"])
         res = subprocess.run(
-            [
-                node,
-                str(chk_script.resolve()),
-                str(film_json.resolve()),
-                "--no-crops",
-                "--scale",
-                "0.25",
-            ],
+            cmd,
             cwd=str(self.kit_dir),
             env=self._chromium_env(),
             capture_output=True,

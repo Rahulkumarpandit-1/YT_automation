@@ -1558,6 +1558,8 @@ def _sanitize_v11_puppet(raw_puppet: str | None, name: str = "", topic: str = ""
         return "form:standard"
     if short == "skater" and not any(w in ctx_low for w in ("skate", "skateboard", "skatepark", "ollie", "स्केट")):
         return "form:standard"
+    if short == "gamer" and not any(w in ctx_low for w in ("game", "gaming", "video game", "console", "arcade", "esports", "stream", "गेम")):
+        return "form:standard"
     if short == "farmer" and not any(w in ctx_low for w in ("farm", "crop", "wheat", "emu", "fence", "village")):
         return "form:standard"
     if short == "bepari" and not any(w in ctx_low for w in ("driver", "trucker", "commuter", "motorist", "headset", "office", "call")):
@@ -1933,8 +1935,9 @@ MANDATORY TECHNICAL & QUALITY RULES (FOLLOW 100%):
             code = re.sub(r"(return\s*\{\s*\n?\s*anchors)", flock_patch + r"  \1", code, count=1)
             code = re.sub(r"(zoneRes\.update\([^)]*\)\s*;?)", r"\1\n      if (typeof storyFlock !== 'undefined') storyFlock.update(f, t);", code, count=1)
         if light_mode != "studio_dark" and "autoStoryGlbs" not in code:
+            ex_list = "['chair', 'desk', 'sofa', 'laptop', 'lamp_post', 'tree_broadleaf', 'car_sedan', 'truck', 'airplane', 'helicopter', 'rocket', 'boat', 'fountain']" if indoor_flag else "['chair', 'desk', 'sofa', 'laptop', 'lamp_post', 'tree_broadleaf']"
             glb_patch = (
-                "\n  const __glbAuto = (sculpt && typeof sculpt.autoStoryGlbs === 'function') ? sculpt.autoStoryGlbs(scene, anchors, B2T, { exclude: ['chair', 'desk', 'sofa', 'laptop', 'lamp_post', 'tree_broadleaf'] }) : null;\n"
+                f"\n  const __glbAuto = (sculpt && typeof sculpt.autoStoryGlbs === 'function') ? sculpt.autoStoryGlbs(scene, anchors, B2T, {{ exclude: {ex_list} }}) : null;\n"
             )
             code = re.sub(r"(return\s*\{\s*\n?\s*anchors)", glb_patch + r"  \1", code, count=1)
             code = re.sub(r"(update:\s*\(\s*f\s*,\s*t\s*\)\s*=>\s*\{)", r"\1\n      if (__glbAuto && __glbAuto.update) __glbAuto.update(f, t);", code, count=1)

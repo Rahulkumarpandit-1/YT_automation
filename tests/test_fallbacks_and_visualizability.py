@@ -235,6 +235,8 @@ def test_no_false_brain_hud_or_stray_skateboard_puppet() -> None:
     huds = _build_story_hud_events(sc, ab)
     assert not any(h.get("label") == "BRAIN FOCUS & CONTROL" for h in huds)
     assert _sanitize_v11_puppet("skater", "Rohit", "City power grid traffic signal") == "form:standard"
+    assert _sanitize_v11_puppet("gamer", "Engineer", "City power grid traffic signal") == "form:standard"
+    assert _sanitize_v11_puppet("gamer", "Boy", "Playing video game") == "cast:gamer"
 
 
 def test_flagged_critique_always_triggers_fix_and_preserves_aircraft_cabin(tmp_path: Path) -> None:

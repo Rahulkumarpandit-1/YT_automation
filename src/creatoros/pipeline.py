@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 import json
 import re
+import shutil
 import uuid
 from pathlib import Path
 
@@ -475,7 +476,7 @@ class VideoFactoryPipeline:
             return sc_i, f_txt, s_map, dict(vis_crit), script.model_copy(deep=True)
 
         best_score, best_film, best_sets, best_crit, best_script = _snap_ep()
-        for _judge_round in ([] if has_approved_preview else range(6)):
+        for _judge_round in ([] if has_approved_preview else range(3)):
             repairs = _apply_visual_critique_fixes(
                 script,
                 aligned_beats,
@@ -488,7 +489,7 @@ class VideoFactoryPipeline:
             low_score = int(vis_crit.get("overall_visual_score", 88) or 88) < 78 or bool(vis_crit.get("flagged_beats")) or axis_low or not vis_crit.get("passed", True)
             if not repairs and not (low_score and vis_crit.get("vision_used")):
                 break
-            emit("render_3d", 48 + _judge_round, f"AI Engine Tester Repair Loop (round {_judge_round + 1}/6, score={vis_crit.get('overall_visual_score')}): fixing environment/physics/objects...")
+            emit("render_3d", 48 + _judge_round, f"AI Engine Tester Repair Loop (round {_judge_round + 1}/3, score={vis_crit.get('overall_visual_score')}): fixing environment/physics/objects...")
             script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
             repaired_sets = v11.repair_sets_from_critique(script, aligned_beats, vis_crit, job_name=ep_job_name)
             v11.prepare_project(
@@ -502,7 +503,7 @@ class VideoFactoryPipeline:
             v11.apply_critique_fixes_to_film_json(ep_dir, script, aligned_beats, vis_crit)
             v11.run_plan_gates(ep_dir)
             try:
-                fc_round = v11.run_frame_checks(ep_dir)
+                fc_round = v11.run_frame_checks(ep_dir, fast=True)
                 if fc_round.get("summary", {}).get("fail", 0) > 0:
                     v11.heal_collisions_from_frame_checks(ep_dir, fc_round)
             except Exception:

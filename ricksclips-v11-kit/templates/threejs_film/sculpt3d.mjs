@@ -1041,6 +1041,13 @@ export function makeSculpt3d(THREE, scene, ctx) {
       chest: 0.72, chair: 0.92, laptop: 0.38, box_crate: 0.65,
     };
     const skip = new Set((exclude || []).map(x => String(x).toLowerCase()));
+    const curPlace = ctx && ctx.place ? ctx.place : null;
+    const isIndoorPlace = Boolean(
+      curPlace && (curPlace.light === 'interior' || /room|office|cabin|studio|hall|clinic|mall|diner|study|garage|precinct|cutaway/i.test(String(curPlace.sky_kind || '') + ' ' + String(curPlace.set || '')))
+    );
+    if (isIndoorPlace) {
+      for (const ext of ['car_sedan', 'truck', 'airplane', 'helicopter', 'rocket', 'boat', 'fountain']) skip.add(ext);
+    }
     if (anchors.airplane) skip.add('airplane');
     if (anchors.chair_seat) skip.add('chair');
     if (anchors.desk_center || anchors.desk) skip.add('desk');
