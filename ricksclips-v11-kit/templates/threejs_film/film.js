@@ -11,14 +11,18 @@ import { lieOf } from './poses.mjs';
 import { lieLayout, placeLying } from './lie_cam.mjs';
 import { kit3dFlags, makeKit3d } from './look3d.mjs';
 import { makeSculpt3d, partFx } from './sculpt3d.mjs';
+import { createVerbEngine } from './verbs.mjs';
+import { makeZones3d } from './zones3d.mjs';
 
 const B2T = p => new THREE.Vector3(p[0], p[2], -p[1]);          // plan is metres, Z up, Y forward (Blender) -> three is Y up, -Z forward
-const LIGHTS = {                                                 // preview light only; the real look is the Blender pass
-  night:    { top: '#0b1026', hor: '#27345c', sun: '#9fb6ff', si: 1.1, amb: '#3a4a7a', ai: 1.0, dir: [-4, 9, -3], tint: '#cfd8ff' },
-  morning:  { top: '#6fa8dc', hor: '#fbe3c4', sun: '#fff0d6', si: 2.2, amb: '#b8cbe6', ai: 1.3, dir: [-6, 8, 5], tint: '#fff6ea' },
-  day:      { top: '#3e7fd2', hor: '#b8d0ec', sun: '#ffffff', si: 2.6, amb: '#b9c8de', ai: 1.3, dir: [-3, 10, 4], tint: '#ffffff' },
-  golden:   { top: '#8a6f8a', hor: '#ffc47c', sun: '#ffb36b', si: 2.4, amb: '#8f86b8', ai: 1.1, dir: [-9, 4, 2], tint: '#ffe6c8' },
-  interior: { top: '#2a2420', hor: '#5a4a3c', sun: '#ffd9a0', si: 1.8, amb: '#6a5a4c', ai: 1.2, dir: [-3, 8, 4], tint: '#ffeedd' },
+const LIGHTS = {                                                 // bright vibrant directional + fill lighting across indoor & outdoor presets
+  night:    { top: '#131d40', hor: '#32457a', sun: '#c4d6ff', si: 1.55, amb: '#6278b4', ai: 1.35, dir: [-4, 9, -3], tint: '#e4ecff' },
+  morning:  { top: '#5ca3e6', hor: '#fee6be', sun: '#fff5dc', si: 2.50, amb: '#dcecff', ai: 1.50, dir: [3, 7, -6], tint: '#fff9ef' },
+  day:      { top: '#3b84df', hor: '#cbe2fa', sun: '#ffffff', si: 2.75, amb: '#dbe9fc', ai: 1.55, dir: [2, 9, -6], tint: '#ffffff' },
+  golden:   { top: '#6d5898', hor: '#ffc87d', sun: '#ffbe6e', si: 2.60, amb: '#d1c2ea', ai: 1.40, dir: [-5, 5, -7], tint: '#fff2de' },
+  sunrise:  { top: '#4b6ec4', hor: '#ffd6a1', sun: '#ffe89c', si: 2.55, amb: '#f8dfc8', ai: 1.48, dir: [4, 4, -8], tint: '#fff6ea' },
+  interior: { top: '#6b7280', hor: '#dce4ef', sun: '#fff6e3', si: 2.35, amb: '#f1f5f9', ai: 1.75, dir: [-3, 9, 5], tint: '#ffffff' },
+  studio_dark: { top: '#0c162b', hor: '#172a4f', sun: '#ffffff', si: 2.65, amb: '#93c5fd', ai: 1.55, dir: [3, 8, -4], tint: '#ffffff' },
 };
 let R = null;
 
@@ -327,7 +331,37 @@ window.setup = async (cfg) => {
   const cam = new THREE.PerspectiveCamera(60, W / H, .05, 600);
   R = { cfg, dir, film, cam: camB.frames, stationRows: camB.stations || null, perf, words, fps: film.fps || camB.fps || 30, W, H, renderer, over, camera: cam, places: {}, cards: {}, tex: new Map(), place: null, frame: -1 };
   R.end = R.cam.length;
+  R.verbs = createVerbEngine(THREE, { B2T, fr });
   R.h3g = (film.held3d || []).filter(h => h.grip); R.hat = (film.hand_at || []).filter(h => h.hand === 'R' || h.hand === 'L'); if (!R.hat.length) R.hat = null; if (R.h3g.length) await h3gBuild(); else R.h3g = null;   // kit 2026-11-13: generic held 3D props (held3d entries with "grip"), built once
+
+  // Preload curated CC0 .glb assets referenced by film.preload_glbs so sets instantiate synchronously on frame 0
+  const glbBank = {};
+  let glbManifest = null;
+  try {
+    glbManifest = await getJSON('/assets/models/manifest.json').catch(() => null);
+    const wantGlbs = Array.isArray(film.preload_glbs) ? film.preload_glbs : [];
+    if (wantGlbs.length && glbManifest && glbManifest.models) {
+      const { GLTFLoader } = await import('./vendor/GLTFLoader.js');
+      const loader = new GLTFLoader();
+      const aliasMap = {};
+      for (const [mKey, mSpec] of Object.entries(glbManifest.models)) {
+        aliasMap[mKey.toLowerCase()] = { key: mKey, ...mSpec };
+        for (const al of mSpec.aliases || []) aliasMap[String(al).toLowerCase()] = { key: mKey, ...mSpec };
+      }
+      for (const reqName of wantGlbs) {
+        const canon = String(reqName || '').toLowerCase().trim();
+        const entry = aliasMap[canon];
+        if (!entry || !entry.file || glbBank[canon] || glbBank[entry.key]) continue;
+        try {
+          const gltf = await loader.loadAsync('/assets/models/' + entry.file);
+          glbBank[entry.key] = gltf.scene;
+          glbBank[canon] = gltf.scene;
+        } catch (err) {
+          console.warn('film.js: GLB preload failed for ' + entry.file + ': ' + err.message);
+        }
+      }
+    }
+  } catch {}
 
   // one scene per place, built once by its set module (episode sets win over kit sets)
   for (const [name, pl] of Object.entries(film.places || {})) {
@@ -335,8 +369,9 @@ window.setup = async (cfg) => {
     const own = cfg.epSets ? cfg.epSets.includes(set + '.js') : (await fetch(dir + 'sets/' + set + '.js', { method: 'HEAD' })).ok;      // the episode's own sets/ folder wins over the kit's
     const mod = await import((own ? dir : './') + 'sets/' + set + '.js');
     const k3 = makeKit3d(THREE, scene, L, kit3dFlags(film, pl), toonMat);   // kit 2026-11-15 (look3d.mjs, PBR_FEATURES.md): opt-in real metal, relief, sky, trees; film.json "kit3d" switches them on, off = the old toon picture
-    const ctxBase = { THREE, B2T, film, place: pl, light: L, toon: toonMat, pbr: k3.pbr, relief: k3.relief, sky: k3.sky, trees: k3.trees, fx: k3.fx /* FX BOLT HOOK 2026-11-15: ctx.fx.bolt (fx_bolt.mjs) */ };
-    const ctx = { ...ctxBase, sculpt: makeSculpt3d(THREE, scene, ctxBase), partFx };
+    const ctxBase = { THREE, B2T, film, place: pl, light: L, toon: toonMat, pbr: k3.pbr, relief: k3.relief, sky: k3.sky, trees: k3.trees, fx: k3.fx, glbBank, glbManifest /* FX BOLT HOOK 2026-11-15: ctx.fx.bolt (fx_bolt.mjs) */ };
+    const sculpt = makeSculpt3d(THREE, scene, ctxBase);
+    const ctx = { ...ctxBase, sculpt, partFx, zones: makeZones3d(THREE, scene, { ...ctxBase, sculpt }) };
     baseLight(scene, L); const built = (await mod.build(THREE, scene, film, ctx)) || {};
     R.places[name] = { scene, L, set, update: k3.finish(renderer, built.update), anchors: built.anchors || {} };
     // lamps bloom (Rick: every lamp, headlight and lens glows): a soft additive halo on each lit lens or globe, depth-tested so things in front hide it
@@ -437,7 +472,10 @@ window.renderFrame = async (f, opt = {}) => {
     card.blob.rotation.set(-Math.PI / 2, 0, 0); card.blob.scale.set(card.m.headPx * card.k * .42, card.m.headPx * card.k * .2, 1);   // lying may slide / turn them: reset each frame
     card.blob.position.set(pos.x, pos.y + .012, pos.z);   // 2026-11-13 lead fix: these three statements had been swallowed by the comment above, so every foot blob sat at the world origin
     card.mesh.rotation.order = 'YXZ'; card.mesh.rotation.y = Math.atan2(R.camera.position.x - pos.x, R.camera.position.z - pos.z);                       // face the lens
-    { const hm = (card.entry.height || 1.7) * .55, hd = Math.hypot(R.camera.position.x - pos.x, R.camera.position.z - pos.z); card.mesh.rotation.x = -Math.atan2(R.camera.position.y - (pos.y + hm), hd); }
+    const isSitPose = /^sit/.test(st.pose || '');
+    { const hm = (card.entry.height || 1.7) * .55, hd = Math.hypot(R.camera.position.x - pos.x, R.camera.position.z - pos.z);
+      card.mesh.rotation.x = isSitPose ? 0 : -Math.atan2(R.camera.position.y - (pos.y + hm), hd);
+      if (isSitPose && hd > 0.1) { card.mesh.position.x += (R.camera.position.x - pos.x) / hd * 0.06; card.mesh.position.z += (R.camera.position.z - pos.z) / hd * 0.06; } }
     { const lie = lieOf(st), D2 = Math.PI / 180; card.mesh.rotation.z = 0;   // LYING (2026-11-12, poses.mjs lieOf): the whole card turns flat, never squashed
       if (lie === 'flat') { card.mesh.rotation.x = -Math.PI / 2; card.mesh.rotation.z = (st.lie_yaw || 0) * D2; card.mesh.position.y += .015; }   // camera above: on the floor, face up
       else if (lie) {   // PERSPECTIVE (CB 2026-11-12 13:39Z): the body lies along a real line on the floor (act key lie_yaw, degrees; 0 = head toward plan -X); lie_cam.mjs picks side / top / feet / head drawing from the camera and turns the card along that line
@@ -464,6 +502,7 @@ window.renderFrame = async (f, opt = {}) => {
   }
   await held3dUpdate(f, t, pl);   // kit_patch: the 3D held lighter, grip anchor locked on the fist
   if (pl.update) pl.update(f, t, R);
+  if (R.verbs) R.verbs.apply(R, pl, f, t);
   R.placeNow = pl; const lit = applyHighlights(f, pl);
   renderLook(pl, f, t); R.frame = f;
   for (const [mt, col, em] of lit) { mt.color.copy(col); if (em) mt.emissive.copy(em); }
@@ -493,7 +532,7 @@ function hlMeshes(h, pl) {
   for (const nm of names) { const rx = /^\/.*\/$/.test(nm) ? new RegExp(nm.slice(1, -1)) : null;
     if (rx) pl.scene.traverse(o => { if (o.isMesh && !o.isInstancedMesh && rx.test(o.name)) out.push(o); });
     else { const o = pl.scene.getObjectByName(nm); if (o) o.traverse(m => { if (m.isMesh && !m.isInstancedMesh) out.push(m); }); } }
-  for (const m of out) if (!m.userData.ownMat) { m.material = m.material.clone(); m.userData.ownMat = true; }       // sets share one material per colour: a lit thing gets its own
+  for (const m of out) if (!m.userData.ownMat && m.material) { m.material = Array.isArray(m.material) ? m.material.map(x => x && x.clone ? x.clone() : x) : (m.material.clone ? m.material.clone() : m.material); m.userData.ownMat = true; }       // sets share one material per colour: a lit thing gets its own
   return h[key] = out;
 }
 function glowTex() { if (glowTex.t) return glowTex.t; const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
@@ -515,8 +554,9 @@ function applyHighlights(f, pl) {
   if (!pl.hlSprites) { pl.hlSprites = Array.from({ length: 9 }, () => { const sp = glowSprite(); sp.visible = false; pl.scene.add(sp); return sp; }); }
   for (const sp of pl.hlSprites) sp.visible = false; let si = 0;
   for (const h of R.hl || []) { const k = (f - h.f) / h.n; if (k < 0 || k >= 1) continue; const a = hlAmp(h, k), col = hlColor(h.color, k);
-    for (const m of hlMeshes(h, pl)) { const mt = m.material; lit.push([mt, mt.color.clone(), mt.emissive ? mt.emissive.clone() : null]);
-      if (mt.emissive) { mt.emissive.copy(col).multiplyScalar(a * .9); mt.color.lerp(col, a * .7); } else mt.color.lerp(col, a * .85); }
+    for (const m of hlMeshes(h, pl)) { const mats = Array.isArray(m.material) ? m.material : [m.material];
+      for (const mt of mats) { if (!mt || !mt.color) continue; lit.push([mt, mt.color.clone(), mt.emissive ? mt.emissive.clone() : null]);
+        if (mt.emissive) { mt.emissive.copy(col).multiplyScalar(a * .9); mt.color.lerp(col, a * .7); } else mt.color.lerp(col, a * .85); } }
     if (h.glow === false || h.flare) continue;
     for (const p of hlPoints(h, f, pl)) { const sp = pl.hlSprites[si++]; if (!sp) break; sp.visible = true; sp.position.copy(p); sp.scale.setScalar((h.size ?? .6) * (1 + .1 * Math.sin(f * .7))); sp.material.color.copy(col); sp.material.opacity = Math.min(1, a * (h.bloom ?? .8)); } }
   return lit;
@@ -572,7 +612,9 @@ function costumeShadedTexture(id, tex, side, cs, card, base) {   /* fireworks ki
   if (cs.smooth > 0) { const n = Math.max(1, Math.round(cs.smooth * sc)), a = XL.slice(), b = XR.slice(); for (let y = 0; y < H; y++) { if (a[y] < 0) continue; let sl = 0, sr = 0, m = 0; for (let q = Math.max(0, y - n); q <= Math.min(H - 1, y + n); q++) if (a[q] >= 0) { sl += a[q]; sr += b[q]; m++; } XL[y] = sl / m; XR[y] = sr / m; } }
   for (let y = 0; y < H; y++) { const xl = XL[y], xr = XR[y];
     if (xl < 0 || xr - xl < 6) continue; const w = xr - xl;
-    for (let x = (cs.smooth > 0 ? 0 : xl); x <= (cs.smooth > 0 ? W - 1 : xr); x++) { const i = (y * W + x) * 4; if (d[i + 3] < 40 || ink(i) || skin(i)) continue; let u = Math.min(1, Math.max(0, (x - xl) / w)); if (side < 0) u = 1 - u; let t = (u - st0) / (1 - st0); if (t <= 0) continue; t = Math.min(1, t); t = t * t * (3 - 2 * t); const k = 1 - A * t;
+    for (let x = (cs.smooth > 0 ? 0 : xl); x <= (cs.smooth > 0 ? W - 1 : xr); x++) { const i = (y * W + x) * 4; if (d[i + 3] < 40 || ink(i) || skin(i)) continue; let u = Math.min(1, Math.max(0, (x - xl) / w)); if (side < 0) u = 1 - u;
+      if (cs.lit_rim !== false && u < .24) { const rm = (1 - u / .24); const rAmt = rm * rm * (cs.rim ?? .28); d[i] = Math.min(255, Math.round(d[i] + (255 - d[i]) * rAmt)); d[i + 1] = Math.min(255, Math.round(d[i + 1] + (255 - d[i + 1]) * rAmt)); d[i + 2] = Math.min(255, Math.round(d[i + 2] + (255 - d[i + 2]) * rAmt)); }
+      let t = (u - st0) / (1 - st0); if (t <= 0) continue; t = Math.min(1, t); t = t * t * (3 - 2 * t); const k = 1 - A * t;
       d[i] = Math.round(d[i] * k * (1 - cool * t * .5)); d[i + 1] = Math.round(d[i + 1] * k * (1 - cool * t * .25)); d[i + 2] = Math.round(d[i + 2] * Math.min(1, k * (1 + cool * t * .2))); } }
   g.putImageData(im, 0, 0); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; R.tex.set(id, t); if (R.tex.size > 60) { const [old, ot] = R.tex.entries().next().value; ot.dispose(); R.tex.delete(old); } return t;
 }
@@ -673,6 +715,7 @@ function overlay(f, captions) {
   //   "wheel": the picture closes into a spoked wheel that grows out of the thing named in "from", and opens again as a round hole on the thing named in "to".
   //   "steam": drawn steam puffs boil up over the frame and clear again. The middle frame (at) is fully covered: put the hidden jump or the cut there.
   for (const e of R.trans || []) { const n = e.frames || 16, k = (f - (e.f - n / 2)) / n; if (k < 0 || k >= 1) continue; drawTransition(g, e, k, f, W, H); }
+  drawHudOverlays(g, t, W, H);
   if (!captions || !R.words.length) return;
   if (R.film.caption_style === 'old') return oldCaption(g, t, W, H);
   // RICK CAPTIONS (CB 2026-11-11 "make caption font and size like ricks"; measured on 30 of his frames, 720x1280):
@@ -689,6 +732,109 @@ function overlay(f, captions) {
   g.lineWidth = size * .13; g.strokeStyle = '#000'; g.strokeText(txt, W / 2, y); g.restore();
   g.fillStyle = '#fff'; g.fillText(txt, W / 2, y);
 }
+function drawHudOverlays(g, t, W, H) {
+  const evs = (R.film && Array.isArray(R.film.hud_events)) ? R.film.hud_events : [];
+  if (!evs.length) return;
+  const active = evs.filter(e => {
+    const s = +(e.s ?? 0), u = +(e.until ?? e.e ?? (s + 3.0));
+    return t >= s && t <= u;
+  });
+  if (!active.length) return;
+  const rr = (x, y, w, h, r) => {
+    const cr = Math.min(r, w / 2, h / 2);
+    g.beginPath(); g.moveTo(x + cr, y); g.arcTo(x + w, y, x + w, y + h, cr);
+    g.arcTo(x + w, y + h, x, y + h, cr); g.arcTo(x, y + h, x, y, cr); g.arcTo(x, y, x + w, y, cr); g.closePath();
+  };
+  let rowY = Math.round(H * 0.085);
+  for (const h of active.slice(0, 1)) {
+    const s = +(h.s ?? 0), u = Math.max(s + 0.1, +(h.until ?? h.e ?? (s + 3.0)));
+    const p = Math.max(0, Math.min(1, (t - s) / (u - s)));
+    const pop = Math.min(1, (t - s) / 0.18);
+    const kind = String(h.kind || 'badge');
+    g.save();
+    g.globalAlpha = Math.min(1, pop) * (t > u - 0.16 ? Math.max(0.15, (u - t) / 0.16) : 1);
+    if (kind === 'clock_compare') {
+      const boxW = Math.round(W * 0.88), boxH = Math.round(H * 0.088), bx = Math.round((W - boxW) / 2);
+      rr(bx, rowY, boxW, boxH, Math.round(boxH * 0.24));
+      g.fillStyle = 'rgba(11,16,32,0.90)'; g.fill();
+      g.lineWidth = Math.max(3, W * 0.0045); g.strokeStyle = '#ffffff'; g.stroke();
+      rr(bx + 2, rowY + 2, boxW - 4, boxH - 4, Math.round(boxH * 0.22));
+      g.clip();
+      const lLbl = String(h.left_label || 'FUN TIME').slice(0, 12);
+      const rLbl = String(h.right_label || 'WAITING').slice(0, 12);
+      const lSpeed = +(h.left_speed ?? 6.0), rSpeed = +(h.right_speed ?? 0.35);
+      const drawMiniDial = (cx, cy, rad, ang, col, lbl, valTxt) => {
+        g.beginPath(); g.arc(cx, cy, rad, 0, Math.PI * 2);
+        g.fillStyle = '#f8fafc'; g.fill();
+        g.lineWidth = Math.max(2.5, rad * 0.14); g.strokeStyle = col; g.stroke();
+        g.beginPath(); g.moveTo(cx, cy);
+        g.lineTo(cx + Math.cos(ang) * rad * 0.72, cy + Math.sin(ang) * rad * 0.72);
+        g.lineWidth = Math.max(2.5, rad * 0.14); g.strokeStyle = '#0f172a'; g.stroke();
+        g.textAlign = 'left'; g.textBaseline = 'middle';
+        g.font = `800 ${Math.round(boxH * 0.20)}px Arial, sans-serif`; g.fillStyle = '#94a3b8';
+        g.fillText(lbl, cx + rad + 10, cy - boxH * 0.16);
+        g.font = `900 ${Math.round(boxH * 0.23)}px Arial, sans-serif`; g.fillStyle = '#ffffff';
+        g.fillText(valTxt, cx + rad + 10, cy + boxH * 0.16);
+      };
+      const rad = Math.round(boxH * 0.29);
+      const minsFast = Math.min(180, Math.round(5 + p * 175));
+      const secSlow = Math.min(59, Math.round(p * 30));
+      drawMiniDial(bx + rad + 22, rowY + boxH * 0.5, rad, t * lSpeed * 2.2 - 1.57, '#22c55e', lLbl, `${minsFast}m FLASH`);
+      drawMiniDial(bx + Math.round(boxW * 0.50) + rad + 10, rowY + boxH * 0.5, rad, t * rSpeed - 1.57, '#f59e0b', rLbl, `00:${String(secSlow).padStart(2, '0')} SLOW`);
+      rowY += boxH + Math.round(H * 0.014);
+    } else if (kind === 'counter') {
+      const val = Math.round(+(h.from ?? 0) + (+(h.to ?? 100) - +(h.from ?? 0)) * (1 - Math.pow(1 - p, 2)));
+      const label = String(h.label || 'COUNT').toUpperCase().slice(0, 16);
+      const valStr = `${h.prefix || ''}${val.toLocaleString('en-US')}${h.suffix || ''}`;
+      const deltaStr = h.delta ? String(h.delta) : '';
+      const boxW = Math.round(W * 0.62), boxH = Math.round(H * 0.072), bx = Math.round((W - boxW) / 2);
+      rr(bx, rowY, boxW, boxH, Math.round(boxH * 0.28));
+      g.fillStyle = '#090d16'; g.fill();
+      g.lineWidth = Math.max(3, W * 0.0045); g.strokeStyle = '#ffffff'; g.stroke();
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.font = `800 ${Math.round(boxH * 0.24)}px Arial, sans-serif`; g.fillStyle = '#38bdf8';
+      g.fillText(label, bx + boxW * 0.5, rowY + boxH * 0.28);
+      g.font = `900 ${Math.round(boxH * 0.42)}px Arial, sans-serif`; g.fillStyle = '#ffffff';
+      g.fillText(valStr, bx + boxW * 0.5, rowY + boxH * 0.68);
+      if (deltaStr) {
+        const dCol = deltaStr.startsWith('-') ? '#ef4444' : '#22c55e';
+        const dw = Math.round(boxW * 0.28), dh = Math.round(boxH * 0.48);
+        rr(bx + boxW - dw * 0.45, rowY + boxH * 0.55, dw, dh, Math.round(dh * 0.35));
+        g.fillStyle = dCol; g.fill();
+        g.font = `900 ${Math.round(dh * 0.55)}px Arial, sans-serif`; g.fillStyle = '#ffffff';
+        g.fillText(deltaStr, bx + boxW - dw * 0.45 + dw * 0.5, rowY + boxH * 0.55 + dh * 0.52);
+      }
+      rowY += boxH + Math.round(H * 0.014);
+    } else if (kind === 'meter') {
+      const boxW = Math.round(W * 0.68), boxH = Math.round(H * 0.064), bx = Math.round((W - boxW) / 2);
+      const frac = Math.max(0.08, Math.min(1, +(h.from ?? 0.2) + (+(h.to ?? 0.95) - +(h.from ?? 0.2)) * p));
+      rr(bx, rowY, boxW, boxH, Math.round(boxH * 0.3));
+      g.fillStyle = 'rgba(9,13,22,0.88)'; g.fill();
+      g.lineWidth = Math.max(2.5, W * 0.004); g.strokeStyle = '#ffffff'; g.stroke();
+      g.font = `800 ${Math.round(boxH * 0.28)}px Arial, sans-serif`; g.fillStyle = '#f8fafc';
+      g.textAlign = 'left'; g.textBaseline = 'middle';
+      g.fillText(String(h.label || 'FOCUS LEVEL').toUpperCase().slice(0, 22), bx + 18, rowY + boxH * 0.30);
+      const barX = bx + 18, barY = rowY + boxH * 0.56, barW = boxW - 36, barH = Math.max(10, boxH * 0.24);
+      rr(barX, barY, barW, barH, barH / 2); g.fillStyle = '#1e293b'; g.fill();
+      rr(barX, barY, Math.max(barH, barW * frac), barH, barH / 2); g.fillStyle = h.color || '#38bdf8'; g.fill();
+      rowY += boxH + Math.round(H * 0.014);
+    } else {
+      const txt = String(h.label || h.text || '').toUpperCase().slice(0, 28);
+      if (txt) {
+        const boxW = Math.round(W * 0.64), boxH = Math.round(H * 0.056), bx = Math.round((W - boxW) / 2);
+        rr(bx, rowY, boxW, boxH, Math.round(boxH * 0.36));
+        g.fillStyle = 'rgba(11,16,32,0.88)'; g.fill();
+        g.lineWidth = Math.max(2.5, W * 0.004); g.strokeStyle = h.color || '#f59e0b'; g.stroke();
+        g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.font = `900 ${Math.round(boxH * 0.42)}px Arial, sans-serif`; g.fillStyle = '#ffffff';
+        g.fillText(txt, W * 0.5, rowY + boxH * 0.52);
+        rowY += boxH + Math.round(H * 0.014);
+      }
+    }
+    g.restore();
+  }
+}
+
 function oldCaption(g, t, W, H) {
   // the earlier style (one Arial Black word, pop 108 % -> 100 %, centre at 67 %): film.json "caption_style": "old"
   let w = null, i = -1; for (let j = 0; j < R.words.length; j++) if (R.words[j].s - .1 <= t) { w = R.words[j]; i = j; }
@@ -840,7 +986,7 @@ if (q.get('film')) (async () => {
 // film.json "post": false switches it off; "post": { dof, bloom, dust, vignette } (numbers, 0 = off) sets the film's strength;
 // places.<name>.post (same keys, plus dust_color) overrides per place. Camera focus = the camera's aim point (c.focus in m overrides).
 // ============================================================================================================
-const LOOK = { dof: 1, bloom: 1, dust: 1, vignette: 1 };
+const LOOK = { dof: 1, bloom: 1, dust: 1, vignette: 1, ink: 0.78, grade: 1 };
 function lookCfg(pl) { const fp = R.film.post; if (fp === false) return null; const P = { ...LOOK, ...(typeof fp === 'object' ? fp : {}) }; const name = Object.keys(R.places).find(k => R.places[k] === pl); const pp = name && R.film.places[name] && R.film.places[name].post; if (pp === false) return null; return { ...P, ...(pp || {}) }; }
 function initLook() {
   const W = R.W, H = R.H, mk = (w, h, o = {}) => new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, ...o });
@@ -852,9 +998,9 @@ function initLook() {
     fragmentShader: `uniform sampler2D tC; varying vec2 vUv; void main(){ vec3 c = texture2D(tC, vUv).rgb; float l = dot(c, vec3(.2126,.7152,.0722)); gl_FragColor = vec4(c * smoothstep(.95, 2.2, l), 1.); }` });
   L.blurMat = new THREE.ShaderMaterial({ uniforms: { tC: { value: null }, dir: { value: new THREE.Vector2() } }, vertexShader: vs, depthTest: false, depthWrite: false,
     fragmentShader: `uniform sampler2D tC; uniform vec2 dir; varying vec2 vUv; void main(){ vec3 s = vec3(0.); float ws = 0.; for (int i = -12; i <= 12; i++) { float x = float(i), w = exp(-x * x / 50.); s += texture2D(tC, vUv + dir * x).rgb * w; ws += w; } gl_FragColor = vec4(s / ws, 1.); }` });
-  L.finalMat = new THREE.ShaderMaterial({ uniforms: { tC: { value: null }, tD: { value: null }, tM: { value: null }, tB: { value: null }, near: { value: .05 }, far: { value: 600 }, focus: { value: 5 }, res: { value: new THREE.Vector2(W, H) }, dof: { value: 1 }, bloom: { value: 1 }, vig: { value: 1 } },
+  L.finalMat = new THREE.ShaderMaterial({ uniforms: { tC: { value: null }, tD: { value: null }, tM: { value: null }, tB: { value: null }, near: { value: .05 }, far: { value: 600 }, focus: { value: 5 }, res: { value: new THREE.Vector2(W, H) }, dof: { value: 1 }, bloom: { value: 1 }, vig: { value: 1 }, ink: { value: 0.78 }, grade: { value: 1 } },
     vertexShader: vs, depthTest: false, depthWrite: false, toneMapped: false,
-    fragmentShader: `uniform sampler2D tC, tD, tM, tB; uniform float near, far, focus, dof, bloom, vig; uniform vec2 res; varying vec2 vUv;
+    fragmentShader: `uniform sampler2D tC, tD, tM, tB; uniform float near, far, focus, dof, bloom, vig, ink, grade; uniform vec2 res; varying vec2 vUv;
       float dist(vec2 uv){ float z = texture2D(tD, uv).x; return (near * far) / ((far - near) * z - far) * -1.; }
       float fc = 1e9;
       float coc(float d){ return smoothstep(.1, 1., abs(1. - fc / d)) * res.y * .0068 * dof; }       // pixels; the far set and anything close to the lens go soft
@@ -870,8 +1016,23 @@ function initLook() {
             float ds = dist(uv), rs = coc(ds); float w = ds < d0 - .05 ? smoothstep(rr - 1., rr + 1., rs) : 1.;   // a nearer sample only counts if it is itself blurred that wide
             acc += texture2D(tC, uv).rgb * w; wsum += w; } }
         vec3 bg = acc / wsum, col = mix(bg, sharp, smoothstep(.15, .85, m));          // characters: always the sharp picture
+        // Storyboard InkPass (depth edge lines on 3D set geometry before bloom/vignette, excluding NOINK character mask)
+        if (ink > 0.01 && m < 0.15 && d0 < 180.0) {
+          vec2 px = 1.35 / res;
+          float dx = abs(dist(vUv + vec2(px.x, 0.)) - dist(vUv - vec2(px.x, 0.)));
+          float dy = abs(dist(vUv + vec2(0., px.y)) - dist(vUv - vec2(0., px.y)));
+          float edge = smoothstep(0.028, 0.072, max(dx, dy) / max(d0, 0.25));
+          float distFade = 1.0 - smoothstep(12.0, 38.0, d0);
+          col = mix(col, vec3(0.045, 0.028, 0.042), edge * distFade * ink * (1.0 - smoothstep(0.0, 0.15, m)));
+        }
         col += texture2D(tB, vUv).rgb * .65 * bloom * (1. - .6 * m);
         vec3 tm = mix(neutral(col), col, step(.5, m));                                // cards are drawn colour (toneMapped false): keep them, tone-map the set
+        // GradeEffect: prevent crushed blacks on set geometry & warm/violet shadow tint matching cartoon-3d-short Style Bible
+        if (grade > 0.01 && m < 0.5) {
+          float lum = dot(tm, vec3(0.2126, 0.7152, 0.0722));
+          vec3 graded = tm + vec3(0.014, 0.008, 0.026) * (1.0 - smoothstep(0.0, 0.34, lum));
+          tm = mix(tm, graded, 0.85 * grade * (1.0 - m));
+        }
         vec2 q = (vUv - .5) * vec2(res.x / res.y, 1.) * 1.55; tm *= 1. - .3 * vig * smoothstep(.35, 1.05, length(q));
         gl_FragColor = vec4(srgb(tm), 1.); }` });
   L.q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), L.finalMat); L.q.frustumCulled = false; L.quad.add(L.q);
@@ -921,6 +1082,6 @@ function renderLook(pl, f, t) {
   const bw = L.bright.width, bh = L.bright.height; L.q.material = L.blurMat;
   for (const [src, dst, dx, dy] of [[L.bright, L.bright2, 1.5 / bw, 0], [L.bright2, L.bright, 0, 1.5 / bh], [L.bright, L.bright2, 3.5 / bw, 0], [L.bright2, L.bright, 0, 3.5 / bh]]) { L.blurMat.uniforms.tC.value = src.texture; L.blurMat.uniforms.dir.value.set(dx, dy); rd.setRenderTarget(dst); rd.render(L.quad, L.cam); }
   const u = L.finalMat.uniforms; Object.assign(u.tC, { value: L.scene.texture }); u.tD.value = L.scene.depthTexture; u.tM.value = L.mask.texture; u.tB.value = L.bright.texture;
-  u.near.value = cam.near; u.far.value = cam.far; u.focus.value = focus; u.dof.value = c.dof ?? cfg.dof; u.bloom.value = cfg.bloom; u.vig.value = cfg.vignette;
+  u.near.value = cam.near; u.far.value = cam.far; u.focus.value = focus; u.dof.value = c.dof ?? cfg.dof; u.bloom.value = cfg.bloom; u.vig.value = cfg.vignette; u.ink.value = cfg.ink ?? 0.78; u.grade.value = cfg.grade ?? 1;
   L.q.material = L.finalMat; rd.setRenderTarget(null); rd.render(L.quad, L.cam);
 }

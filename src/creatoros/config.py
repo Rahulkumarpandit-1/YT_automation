@@ -108,6 +108,8 @@ class Settings(BaseSettings):
     default_fps: int = 30
     animate_on_twos: bool = True
     render_quality: Literal["fast", "balanced", "rich"] = Field(default="balanced", alias="CREATOROS_RENDER_QUALITY")
+    # Opt in to the kit's GPU renderer (render_gpu.mjs, ~5-8x faster than software WebGL). Falls back to software if no GPU.
+    gpu_render: bool = Field(default=False, alias="CREATOROS_GPU_RENDER")
     whisper_model_size: str = "small"
     hook_max_words_en: int = 10
     hook_max_words_hi: int = 12

@@ -1,0 +1,638 @@
+// Composable Collision-Free 3D Biome & Zone Templates for RicksClips Three.js Sets.
+// Every zone keeps the central actor stage (|x| <= 3.6, y_plan in [-2.4, 2.2]) clear of solid obstacle meshes
+// while surrounding it with rich foreground/midground props, signage, lights, and distant skyline depth.
+
+function hash01(n) {
+  let x = (n | 0) ^ 0x9e3779b9;
+  x = Math.imul(x ^ (x >>> 16), 0x85ebca6b);
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35);
+  return ((x ^ (x >>> 16)) >>> 0) / 4294967295;
+}
+
+export function makeZones3d(THREE, scene, ctx) {
+  const { toon, sculpt, pbr, relief, sky } = ctx;
+
+  function addGround(color, size = [46, 46]) {
+    const mat = relief ? relief('stone', color, { scale: 2.0 }) : toon(color);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(size[0], size[1]), mat);
+    m.rotation.x = -Math.PI / 2;
+    m.receiveShadow = true;
+    m.name = 'zone_ground';
+    scene.add(m);
+    return m;
+  }
+
+  function addRoadStrip({ zCenter = -0.3, width = 4.6, length = 42, color = '#334155', dashed = '#facc15' } = {}) {
+    const g = new THREE.Group();
+    const road = new THREE.Mesh(new THREE.BoxGeometry(length, 0.03, width), toon(color));
+    road.position.set(0, 0.012, zCenter);
+    road.receiveShadow = true;
+    g.add(road);
+    if (dashed) {
+      for (let x = -length * 0.45; x <= length * 0.45; x += 2.2) {
+        const dash = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.01, 0.14), toon(dashed));
+        dash.position.set(x, 0.03, zCenter);
+        g.add(dash);
+      }
+    }
+    scene.add(g);
+    return g;
+  }
+
+  function addEnclosingRoom({ width = 15.0, height = 5.6, depth = 11.5, zBack = -4.6, color = '#475569', trimColor = '#1e293b', ceilColor = '#e2e8f0', signText = '', windowView = true } = {}) {
+    const g = new THREE.Group();
+    const wallMat = relief ? relief('brick', color, { scale: 1.4 }) : toon(color);
+    const sideMat = relief ? relief('plaster', color, { scale: 1.8 }) : toon(color);
+
+    const back = new THREE.Mesh(new THREE.BoxGeometry(width, height, 0.35), wallMat);
+    back.position.set(0, height * 0.5, zBack);
+    back.receiveShadow = true;
+    g.add(back);
+
+    const base = new THREE.Mesh(new THREE.BoxGeometry(width + 0.1, 0.42, 0.40), toon(trimColor));
+    base.position.set(0, 0.21, zBack + 0.02);
+    g.add(base);
+
+    const wallL = new THREE.Mesh(new THREE.BoxGeometry(0.35, height, depth), sideMat);
+    wallL.position.set(-width * 0.5, height * 0.5, zBack + depth * 0.5);
+    const wallR = new THREE.Mesh(new THREE.BoxGeometry(0.35, height, depth), sideMat);
+    wallR.position.set(width * 0.5, height * 0.5, zBack + depth * 0.5);
+    g.add(wallL, wallR);
+
+    const ceil = new THREE.Mesh(new THREE.BoxGeometry(width + 0.4, 0.24, depth + 0.4), toon(ceilColor));
+    ceil.position.set(0, height + 0.10, zBack + depth * 0.5);
+    ceil.userData.noExport = true;
+    g.add(ceil);
+
+    for (const fx of [-2.4, 2.4]) {
+      const fixt = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.08, 0.36), new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }));
+      fixt.position.set(fx, height - 0.05, -2.0);
+      fixt.userData.role = 'lamp';
+      g.add(fixt);
+    }
+    const roomFill = new THREE.PointLight('#fff9eb', 1.4, 18, 1.2);
+    roomFill.position.set(0, height - 0.55, -1.6);
+    g.add(roomFill);
+
+    if (windowView) {
+      const winFrame = new THREE.Mesh(new THREE.BoxGeometry(3.3, 2.0, 0.16), toon(trimColor));
+      winFrame.position.set(-3.1, height * 0.54, zBack + 0.16);
+      const pane = new THREE.Mesh(new THREE.PlaneGeometry(3.0, 1.7), new THREE.MeshBasicMaterial({ color: '#bae6fd', toneMapped: false }));
+      pane.position.set(-3.1, height * 0.54, zBack + 0.25);
+      pane.userData.role = 'lamp';
+      const sunOrb = new THREE.Mesh(new THREE.CircleGeometry(0.24, 18), new THREE.MeshBasicMaterial({ color: '#fef08a', toneMapped: false }));
+      sunOrb.position.set(-3.8, height * 0.54 + 0.36, zBack + 0.26);
+      const cloudPuff = new THREE.Mesh(new THREE.CircleGeometry(0.28, 14), new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }));
+      cloudPuff.position.set(-2.5, height * 0.54 + 0.12, zBack + 0.26);
+      const mullV = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.75, 0.18), toon(trimColor));
+      mullV.position.set(-3.1, height * 0.54, zBack + 0.24);
+      g.add(winFrame, pane, sunOrb, cloudPuff, mullV);
+    }
+
+    if (signText) {
+      const cv = document.createElement('canvas');
+      cv.width = 512; cv.height = 128;
+      const c2 = cv.getContext('2d');
+      c2.fillStyle = trimColor; c2.fillRect(0, 0, 512, 128);
+      c2.strokeStyle = '#facc15'; c2.lineWidth = 6; c2.strokeRect(6, 6, 500, 116);
+      c2.fillStyle = '#f8fafc'; c2.font = 'bold 40px sans-serif'; c2.textAlign = 'center'; c2.textBaseline = 'middle';
+      c2.fillText(String(signText).slice(0, 18), 256, 64);
+      const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+      const bd = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 0.78), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+      bd.position.set(1.6, height * 0.72, zBack + 0.22);
+      g.add(bd);
+    }
+    scene.add(g);
+    return g;
+  }
+
+  function buildWeather(kind) {
+    const k = String(kind || '').toLowerCase();
+    if (!['snow', 'rain', 'dust', 'embers'].includes(k)) return () => {};
+    const count = k === 'snow' ? 110 : k === 'rain' ? 95 : 55;
+    const col = k === 'snow' ? '#ffffff' : k === 'rain' ? '#93c5fd' : k === 'embers' ? '#fb923c' : '#d6c3a5';
+    const grp = new THREE.Group();
+    grp.userData.noExport = true;
+    const mat = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: k === 'snow' ? 0.85 : 0.65, depthWrite: false });
+    const geo = k === 'rain' ? new THREE.BoxGeometry(0.025, 0.34, 0.025) : new THREE.SphereGeometry(k === 'snow' ? 0.055 : 0.045, 6, 6);
+    const parts = [];
+    for (let i = 0; i < count; i++) {
+      const m = new THREE.Mesh(geo, mat);
+      grp.add(m);
+      parts.push({
+        m,
+        x0: (hash01(i * 13 + 1) - 0.5) * 14,
+        y0: hash01(i * 13 + 2) * 8.0,
+        z0: (hash01(i * 13 + 3) - 0.5) * 10 - 1.0,
+        spd: k === 'rain' ? 8.5 + hash01(i + 5) * 3 : k === 'snow' ? 1.15 + hash01(i + 5) * 0.65 : 0.7 + hash01(i + 5) * 0.5,
+        sway: 0.4 + hash01(i + 9) * 0.6,
+        ph: hash01(i + 17) * Math.PI * 2,
+      });
+    }
+    scene.add(grp);
+    return (f, t) => {
+      for (const p of parts) {
+        const span = 8.2;
+        if (k === 'embers') {
+          const yy = (p.y0 + t * p.spd) % span;
+          p.m.position.set(p.x0 + Math.sin(t * 2.1 + p.ph) * 0.35, yy, p.z0);
+        } else {
+          const yy = span - ((t * p.spd + p.y0) % span);
+          p.m.position.set(
+            p.x0 + (k === 'snow' ? Math.sin(t * 1.4 + p.ph) * p.sway : 0),
+            yy,
+            p.z0,
+          );
+        }
+      }
+    };
+  }
+
+  function build({ zone = 'town_street', weather = 'none', label = '', envSpec = null } = {}) {
+    label = String(label || '').replace(/^(?:PLACE|ZONE|ROOM|SCENE)[_\s]+/i, '').trim();
+    const rawZ = String(zone || 'town_street').toLowerCase();
+    const knownTokens = [
+      [/xray_cutaway|xray|cutaway/, 'xray_cutaway'],
+      [/aircraft_cabin|cabin/, 'aircraft_cabin'],
+      [/workshop|garage|repair|weld/, 'workshop_garage'],
+      [/game_world|arcade_world|virtual|cyberspace|into_game|inside_screen/, 'game_world'],
+      [/bus_stop|bus\s*stop|transit_stop|waiting_bus/, 'bus_stop'],
+      [/shopping_mall|mall|shopping_plaza|dept_store|escalator|boutique/, 'shopping_mall'],
+      [/airport|terminal|runway|boarding|airline|flight_gate|check_in/, 'airport_terminal'],
+      [/hospital|clinic|medical|ward|emergency_room|doctor_room/, 'hospital_clinic'],
+      [/gaming|gamer|arcade|bedroom|game_room/, 'gaming_bedroom'],
+      [/living|waiting|lounge|apartment|sofa/, 'living_room'],
+      [/diner|cafe|coffee|restaurant|counter/, 'diner_interior'],
+      [/scholar|library|archive|15\d\d|16\d\d|medieval|histor/, 'scholar_study'],
+      [/office|desk|study|corp|boardroom|laptop|coding/, 'office_interior'],
+      [/police|precinct|jail|court/, 'police_precinct'],
+      [/\b(snow|snowy|ice|icy|winter|arctic|mountain|alpine|cold)\b/, 'snow_mountain'],
+      [/highway|freeway|expressway/, 'highway_road'],
+      [/outback|farm|desert|plains/, 'outback_open'],
+      [/market|bazaar|plaza|grocery|supermarket/, 'market_square'],
+      [/town|city|street|village|road|avenue|outdoor|neighborhood|suburb/, 'town_street'],
+    ];
+    let z = 'auto_environment';
+    for (const [rx, targetZ] of knownTokens) {
+      if (rx.test(rawZ)) { z = targetZ; break; }
+    }
+    const anchors = {
+      hero_spot: [-1.4, 0.0, 0.0],
+      partner_spot: [1.5, 0.0, 0.0],
+      center_prop: [0.0, 0.5, 0.0],
+      back_center: [0.0, -3.4, 0.0],
+      road_left: [-4.2, -0.3, 0.0],
+      road_right: [4.2, -0.3, 0.0],
+    };
+
+    const zoneUpdaters = [];
+    if (z === 'game_world') {
+      addGround('#4338ca');
+      const pathPad = new THREE.Mesh(new THREE.BoxGeometry(10, 0.08, 4.5), toon('#7c3aed'));
+      pathPad.position.set(0, 0.04, -0.8);
+      scene.add(pathPad);
+      const gvfx = sculpt.gameWorldVfx({ count: 16 });
+      scene.add(gvfx.group);
+      zoneUpdaters.push((f, t) => gvfx.update(t));
+      const archRing = new THREE.Mesh(new THREE.TorusGeometry(2.8, 0.16, 12, 32), new THREE.MeshBasicMaterial({ color: '#facc15', toneMapped: false }));
+      archRing.position.set(0, 2.2, -4.4);
+      scene.add(archRing);
+      const portalGlow = new THREE.Mesh(new THREE.CircleGeometry(2.6, 28), new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.38, toneMapped: false }));
+      portalGlow.position.set(0, 2.2, -4.45);
+      scene.add(portalGlow);
+      for (const [bx, bz, col, lbl] of [[-3.4, -3.8, '#ec4899', 'BONUS!'], [3.4, -3.9, '#22c55e', 'COMBO x5']]) {
+        const cr = sculpt.crate({ width: 0.85, height: 0.85, depth: 0.85, label: lbl, color: col });
+        cr.position.set(bx, 0, bz);
+        scene.add(cr);
+      }
+      anchors.game_portal = [0.0, 4.4, 1.5];
+    } else if (z === 'snow_mountain') {
+      addGround('#e2e8f0');
+      addRoadStrip({ zCenter: -0.2, width: 4.2, color: '#475569', dashed: '#f8fafc' });
+      // Distant alpine peaks
+      for (const [mx, mz, rad, h] of [[-9, -18, 6.5, 11], [-1, -22, 8.2, 14.5], [8.5, -19, 6.8, 11.5]]) {
+        const peak = new THREE.Mesh(new THREE.ConeGeometry(rad, h, 8), toon('#64748b'));
+        peak.position.set(mx, h * 0.5 - 0.1, mz);
+        const cap = new THREE.Mesh(new THREE.ConeGeometry(rad * 0.56, h * 0.54, 8), toon('#f8fafc'));
+        cap.position.set(mx, h * 0.72, mz);
+        scene.add(peak, cap);
+      }
+      // Snowed town buildings + pines outside hero corridor (z <= -4.4)
+      for (const [bx, col, roof, txt] of [[-4.8, '#cbd5e1', '#b91c1c', label || 'LODGE'], [4.6, '#e2e8f0', '#0369a1', 'BAKERY']]) {
+        const shop = sculpt.streetShop({ width: 3.4, height: 3.4, depth: 2.6, wallColor: col, roofColor: roof, signText: txt, snowCap: true });
+        shop.position.set(bx, 0, -4.8);
+        scene.add(shop);
+      }
+      for (const [tx, tz, sc] of [[-7.2, -3.8, 1.15], [-0.4, -5.2, 1.25], [7.2, -3.9, 1.1], [2.4, -5.4, 0.95]]) {
+        const tr = sculpt.pineTree({ scale: sc, snowCap: true });
+        tr.position.set(tx, 0, tz);
+        scene.add(tr);
+      }
+      for (const lx of [-3.0, 3.0]) {
+        const lamp = sculpt.streetLamp({ height: 3.8, snowCap: true });
+        lamp.position.set(lx, 0, -3.3);
+        scene.add(lamp);
+      }
+    } else if (z === 'workshop_garage') {
+      addGround('#475569');
+      addEnclosingRoom({ width: 15, height: 5.6, depth: 11.5, zBack: -4.6, color: '#334155', trimColor: '#0f172a', ceilColor: '#cbd5e1', signText: label || 'GARAGE BAY', windowView: true });
+      const bench = sculpt.desk({ width: 2.6, depth: 0.9, height: 0.92, topColor: '#64748b', bodyColor: '#1e293b' });
+      bench.position.set(-2.4, 0, -3.6);
+      const crt = sculpt.crate({ width: 0.75, height: 0.65, depth: 0.75, label: 'PARTS', color: '#b45309' });
+      crt.position.set(3.6, 0, -3.6);
+      const scr = sculpt.kioskScreen({ width: 1.45, height: 0.92, title: label || 'DIAGNOSTICS' });
+      scr.position.set(2.2, 0.72, -3.7);
+      const torch = sculpt.weldingTorch({ bodyColor: '#2563eb' });
+      torch.position.set(-1.5, 0.95, -3.5);
+      const wrench = sculpt.wrenchTool();
+      wrench.position.set(-2.2, 0.95, -3.4);
+      wrench.rotation.x = Math.PI / 2;
+      scene.add(bench, crt, scr, torch, wrench);
+      anchors.workbench = [-2.4, 3.6, 0.95];
+    } else if (z === 'diner_interior') {
+      addGround('#78350f');
+      addEnclosingRoom({ width: 14.5, height: 5.4, depth: 11.0, zBack: -4.5, color: '#b45309', trimColor: '#451a03', ceilColor: '#fef3c7', signText: label || 'DINER CAFE', windowView: true });
+      const counter = sculpt.desk({ width: 3.4, depth: 1.0, height: 0.92, topColor: '#fef3c7', bodyColor: '#78350f' });
+      counter.position.set(0.4, 0, -3.2);
+      const mug = sculpt.coffeeMug({ color: '#f8fafc' });
+      mug.position.set(-0.3, 0.93, -3.0);
+      scene.add(counter, mug);
+      anchors.coffee_mug = [-0.3, 3.0, 0.93];
+      anchors.counter = [0.4, 3.2, 0.92];
+    } else if (z === 'highway_road') {
+      addGround('#a16207');
+      addRoadStrip({ zCenter: -0.2, width: 5.4, length: 56, color: '#1e293b', dashed: '#facc15' });
+      const railF = sculpt.fence({ length: 24, height: 0.72, panels: 6 });
+      railF.position.set(0, 0, -3.7);
+      const hill1 = new THREE.Mesh(new THREE.ConeGeometry(8.5, 5.2, 10), toon('#65a30d'));
+      hill1.position.set(-6, 2.5, -16);
+      const hill2 = new THREE.Mesh(new THREE.ConeGeometry(9.5, 6.2, 10), toon('#4d7c0f'));
+      hill2.position.set(7, 3.0, -18);
+      scene.add(railF, hill1, hill2);
+    } else if (z === 'scholar_study') {
+      addGround('#5c3c22');
+      addEnclosingRoom({ width: 14.5, height: 5.4, depth: 11.0, zBack: -4.4, color: '#9a7b56', trimColor: '#3f2a1d', ceilColor: '#e7dec8', signText: label && !/office/i.test(label) ? label : 'ARCHIVE STUDY', windowView: true });
+      const oakDesk = sculpt.desk({ width: 2.4, depth: 0.95, height: 0.80, topColor: '#8c5a30', bodyColor: '#4a2e18' });
+      oakDesk.position.set(0.2, 0, -3.1);
+      const scrollBoard = sculpt.newsBoard({ headline: label && !/office/i.test(label) ? label : 'CHRONICLE', subhead: 'HISTORICAL RECORD', tag: 'ARCHIVE' });
+      scrollBoard.position.set(-2.6, 0, -3.5);
+      const bookCrate = sculpt.crate({ width: 0.72, height: 0.62, depth: 0.72, label: 'BOOKS', color: '#7c2d12' });
+      bookCrate.position.set(2.8, 0, -3.4);
+      scene.add(oakDesk, scrollBoard, bookCrate);
+      anchors.desk_center = [0.2, 3.1, 0.82];
+      anchors.parchment_chart = [-2.6, 3.5, 0.8];
+    } else if (z === 'gaming_bedroom') {
+      addGround('#5b677a');
+      addEnclosingRoom({ width: 14.5, height: 5.4, depth: 11.0, zBack: -4.4, color: '#e2e8f0', trimColor: '#1e293b', ceilColor: '#f8fafc', signText: label || 'GAME ZONE', windowView: true });
+      const rig = sculpt.gamingRig({ title: label || 'LEVEL 99', accent: '#ec4899' });
+      rig.group.position.set(0.95, 0, -1.62);
+      rig.group.rotation.y = -0.35;
+      const gmChair = sculpt.chair({ seatColor: '#ef4444' });
+      gmChair.group.position.set(0.08, 0, -0.92);
+      gmChair.group.rotation.y = 0.25;
+      const clk = sculpt.wallClock({ radius: 0.44, hour: 4.0, label: 'CLOCK' });
+      clk.group.position.set(-0.35, 2.45, -4.16);
+      scene.add(rig.group, gmChair.group, clk.group);
+      anchors.gaming_rig = [0.95, 1.62, 0.80];
+      anchors.desk_center = [0.95, 1.62, 0.80];
+      anchors.chair_seat = [0.08, 0.92, 0.46];
+      anchors.wall_clock = [-0.35, 4.16, 2.45];
+      zoneUpdaters.push((f, t) => {
+        clk.setClockHours(4.0 + Math.min(3.0, t * 0.25));
+        if (Math.floor(t * 2) % 2 === 0 || f < 5) rig.redraw(t > 4.0 ? 2 : 1, Math.floor(t * 2));
+      });
+    } else if (z === 'living_room') {
+      addGround('#b48a64');
+      addEnclosingRoom({ width: 14.5, height: 5.4, depth: 11.0, zBack: -4.4, color: '#f5efe6', trimColor: '#334155', ceilColor: '#ffffff', signText: label || 'WAITING ROOM', windowView: true });
+      const sf = sculpt.sofa({ width: 1.95, color: '#3b82f6' });
+      sf.group.position.set(0.25, 0, -1.05);
+      const tbl = sculpt.desk({ width: 1.15, depth: 0.65, height: 0.48, color: '#a16207' });
+      tbl.group.position.set(-1.35, 0, -1.65);
+      const clk = sculpt.wallClock({ radius: 0.44, hour: 4.0, label: 'CLOCK' });
+      clk.group.position.set(-0.35, 2.45, -4.16);
+      scene.add(sf.group, tbl.group, clk.group);
+      anchors.sofa_seat = [0.25, 1.05, 0.44];
+      anchors.wall_clock = [-0.35, 4.16, 2.45];
+      zoneUpdaters.push((f, t) => clk.setClockHours(4.0 + t * 0.01));
+    } else if (z === 'bus_stop') {
+      addGround('#64748b');
+      addRoadStrip({ zCenter: 0.45, width: 4.2, length: 48, color: '#334155', dashed: '#facc15' });
+      const sw = new THREE.Mesh(new THREE.BoxGeometry(42, 0.06, 4.6), toon('#cbd5e1'));
+      sw.position.set(0, 0.03, -2.9);
+      sw.receiveShadow = true;
+      scene.add(sw);
+      // Sleek bus stop bench placed BEHIND the seated hip line so seated card never clips backrest
+      const benchGrp = new THREE.Group();
+      const seatTop = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.09, 0.46), toon('#d97706'));
+      seatTop.position.set(0, 0.44, 0);
+      const seatBack = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.44, 0.08), toon('#92400e'));
+      seatBack.position.set(0, 0.72, -0.22);
+      const legL = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.44, 0.42), toon('#334155'));
+      legL.position.set(-0.75, 0.22, 0);
+      const legR = legL.clone(); legR.position.x = 0.75;
+      benchGrp.add(seatTop, seatBack, legL, legR);
+      benchGrp.position.set(-0.15, 0.06, -1.12);
+      scene.add(benchGrp);
+      // Glass-canopy bus shelter + route clock behind bench (z = -2.25)
+      const shelter = new THREE.Group();
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.14, 1.5), toon('#1d4ed8'));
+      roof.position.set(0, 2.55, -2.35);
+      const glassBack = new THREE.Mesh(
+        new THREE.BoxGeometry(3.1, 2.1, 0.08),
+        new THREE.MeshBasicMaterial({ color: '#93c5fd', transparent: true, opacity: 0.34 })
+      );
+      glassBack.position.set(0, 1.4, -2.85);
+      const postL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.55, 0.12), toon('#1e293b'));
+      postL.position.set(-1.55, 1.28, -2.82);
+      const postR = postL.clone(); postR.position.x = 1.55;
+      const signPole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.8, 10), toon('#475569'));
+      signPole.position.set(2.05, 1.4, -1.85);
+      const busSign = sculpt.kioskScreen({ width: 0.95, height: 0.62, title: label || 'BUS STOP 30s' });
+      busSign.position.set(2.05, 2.35, -1.80);
+      shelter.add(roof, glassBack, postL, postR, signPole, busSign);
+      scene.add(shelter);
+      const bClk = sculpt.wallClock({ radius: 0.36, hour: 5.0, label: 'WAIT' });
+      bClk.group.position.set(-1.05, 2.10, -2.72);
+      scene.add(bClk.group);
+      for (const [bx, col, rf, txt] of [[-5.6, '#f1f5f9', '#b45309', 'BAKERY'], [5.4, '#fef3c7', '#0284c7', 'CAFE']]) {
+        const b = sculpt.streetShop({ width: 3.4, height: 3.6, depth: 2.4, wallColor: col, roofColor: rf, signText: txt });
+        b.position.set(bx, 0.06, -5.2);
+        scene.add(b);
+      }
+      const lamp = sculpt.streetLamp({ height: 4.0 });
+      lamp.position.set(2.6, 0.06, -2.6);
+      scene.add(lamp);
+      anchors.bench_seat = [-0.15, 1.12, 0.50];
+      anchors.chair_seat = [-0.15, 1.12, 0.50];
+      anchors.bus_sign = [2.05, 1.80, 2.35];
+      zoneUpdaters.push((f, t) => bClk.setClockHours(5.0 + t * 0.008));
+    } else if (z === 'office_interior') {
+      addGround('#8c6239');
+      addEnclosingRoom({ width: 14.5, height: 5.4, depth: 11.0, zBack: -4.4, color: '#e2e8f0', trimColor: '#1e293b', ceilColor: '#ffffff', signText: label || 'WORK STUDIO', windowView: true });
+      const offDesk = sculpt.desk({ width: 2.0, depth: 0.88, height: 0.78, topColor: '#b45309', bodyColor: '#334155' });
+      offDesk.position.set(0.95, 0, -1.62);
+      offDesk.rotation.y = -0.32;
+      const lpt = sculpt.laptop({ title: label || 'CODE.PY', mode: 'code' });
+      lpt.group.position.set(0.88, 0.78, -1.52);
+      lpt.group.rotation.y = -0.32;
+      const ch = sculpt.chair({ seatColor: '#2563eb' });
+      ch.group.position.set(0.08, 0, -0.92);
+      ch.group.rotation.y = 0.25;
+      const mug = sculpt.coffeeMug();
+      mug.position.set(1.38, 0.79, -1.45);
+      scene.add(offDesk, lpt.group, ch.group, mug);
+      anchors.desk_center = [0.95, 1.62, 0.80];
+      anchors.laptop = [0.88, 1.52, 0.86];
+      anchors.chair_seat = [0.08, 0.92, 0.46];
+    } else if (z === 'police_precinct') {
+      addGround('#334155');
+      addEnclosingRoom({ width: 15.0, height: 5.4, depth: 11.5, zBack: -4.6, color: '#1e3a8a', trimColor: '#0f172a', ceilColor: '#e2e8f0', signText: label || 'PRECINCT', windowView: false });
+      const pDesk = sculpt.desk({ width: 2.4, depth: 0.9, height: 0.82, topColor: '#64748b', bodyColor: '#1e293b' });
+      pDesk.position.set(0, 0, -3.4);
+      const mon = sculpt.kioskScreen({ width: 1.65, height: 1.02, title: 'CCTV FEED' });
+      mon.position.set(0, 0.84, -3.45);
+      scene.add(mon, pDesk);
+    } else if (z === 'outback_open') {
+      addGround('#c2410c');
+      const fnc = sculpt.fence({ length: 18, height: 1.0, panels: 6 });
+      fnc.position.set(0, 0, -4.2);
+      const tr1 = sculpt.pineTree({ scale: 1.1 });
+      tr1.position.set(-6.5, 0, -5.0);
+      const tr2 = sculpt.pineTree({ scale: 0.95 });
+      tr2.position.set(6.8, 0, -5.4);
+      scene.add(fnc, tr1, tr2);
+    } else if (z === 'shopping_mall') {
+      addGround('#e2e8f0');
+      addEnclosingRoom({ width: 17.5, height: 6.4, depth: 12.5, zBack: -5.2, color: '#f8fafc', trimColor: '#1e293b', ceilColor: '#ffffff', signText: label || 'MALL PLAZA', windowView: false });
+      const balc = new THREE.Mesh(new THREE.BoxGeometry(17.2, 0.25, 1.2), toon('#cbd5e1'));
+      balc.position.set(0, 3.1, -4.6);
+      const railGlass = new THREE.Mesh(new THREE.BoxGeometry(17.2, 0.85, 0.08), new THREE.MeshBasicMaterial({ color: '#bae6fd', transparent: true, opacity: 0.42 }));
+      railGlass.position.set(0, 3.62, -4.05);
+      scene.add(balc, railGlass);
+      const storeL = sculpt.streetShop({ width: 3.8, height: 2.8, depth: 1.6, wallColor: '#fce7f3', roofColor: '#db2777', signText: 'FASHION' });
+      storeL.position.set(-4.6, 0, -4.6);
+      const storeC = sculpt.streetShop({ width: 3.8, height: 2.8, depth: 1.6, wallColor: '#e0f2fe', roofColor: '#0284c7', signText: 'TECH ZONE' });
+      storeC.position.set(-0.2, 0, -4.7);
+      const esc = sculpt.escalator ? sculpt.escalator({ height: 2.8, length: 3.6 }) : sculpt.crate({ label: 'ESCALATOR' });
+      esc.position.set(4.5, 0, -4.2);
+      const shw = sculpt.mallShowcase ? sculpt.mallShowcase({ title: '50% SALE', accent: '#ec4899' }) : sculpt.crate({ label: 'SALE' });
+      shw.position.set(-2.3, 0, -2.5);
+      const shelf = sculpt.shelfAisle ? sculpt.shelfAisle({ width: 2.1, title: 'OFFERS' }) : sculpt.crate({ label: 'DEALS' });
+      shelf.position.set(2.3, 0, -2.8);
+      const cart = sculpt.shoppingCart ? sculpt.shoppingCart({ filled: true }) : sculpt.crate({ label: 'CART' });
+      cart.position.set(1.5, 0, -1.7);
+      scene.add(storeL, storeC, esc, shw, shelf, cart);
+      anchors.shopping_cart = [1.5, 1.7, 0.5];
+      anchors.mall_showcase = [-2.3, 2.5, 1.0];
+      zoneUpdaters.push((f, t) => {
+        if (esc.animate) esc.animate(t);
+        if (shw.animate) shw.animate(t);
+      });
+    } else if (z === 'airport_terminal') {
+      addGround('#cbd5e1');
+      // Place enclosing back wall behind the tarmac diorama (zBack = -12.5) with panoramic steel window mullions at z = -5.2 so the parked jet & sky show RIGHT through the glass!
+      addEnclosingRoom({ width: 18.0, height: 6.4, depth: 19.5, zBack: -12.5, color: '#7dd3fc', trimColor: '#0f172a', ceilColor: '#f8fafc', signText: label || 'AIRPORT TERMINAL', windowView: false });
+      const winLowerWall = new THREE.Mesh(new THREE.BoxGeometry(17.8, 0.95, 0.32), toon('#cbd5e1'));
+      winLowerWall.position.set(0, 0.48, -5.2);
+      const winHeaderWall = new THREE.Mesh(new THREE.BoxGeometry(17.8, 1.35, 0.32), toon('#e2e8f0'));
+      winHeaderWall.position.set(0, 5.15, -5.2);
+      for (const mx of [-6.0, -2.0, 2.0, 6.0]) {
+        const mul = new THREE.Mesh(new THREE.BoxGeometry(0.16, 4.4, 0.18), toon('#1e293b'));
+        mul.position.set(mx, 2.8, -5.18);
+        scene.add(mul);
+      }
+      const winGlass = new THREE.Mesh(
+        new THREE.BoxGeometry(17.6, 3.6, 0.06),
+        new THREE.MeshBasicMaterial({ color: '#bae6fd', transparent: true, opacity: 0.22 })
+      );
+      winGlass.position.set(0, 2.75, -5.18);
+      const tarmac = new THREE.Mesh(new THREE.PlaneGeometry(24, 9), toon('#475569'));
+      tarmac.rotation.x = -Math.PI / 2; tarmac.position.set(0, 0.02, -8.8);
+      const plane = sculpt.airplane ? sculpt.airplane({ bodyColor: '#ffffff', stripeColor: '#2563eb', scale: 1.15 }) : sculpt.crate({ label: 'JET' });
+      plane.position.set(0.15, 0.03, -7.8);
+      const chk = sculpt.checkInCounter ? sculpt.checkInCounter({ title: 'DEPARTURES', accent: '#0ea5e9' }) : sculpt.desk({ width: 2.5 });
+      chk.position.set(-2.6, 0, -3.2);
+      const cart = sculpt.luggageCart ? sculpt.luggageCart({ scale: 1.0 }) : sculpt.crate({ label: 'BAGS' });
+      cart.position.set(2.2, 0, -2.1);
+      scene.add(winLowerWall, winHeaderWall, winGlass, tarmac, plane, chk, cart);
+      anchors.check_in = [-2.6, 3.2, 0.95];
+      anchors.luggage_cart = [2.2, 2.1, 0.6];
+      anchors.airplane = [0.15, 7.8, 1.3];
+      zoneUpdaters.push((f, t) => {
+        plane.position.x = 0.15 + Math.sin(t * 0.35) * 0.45;
+      });
+    } else if (z === 'hospital_clinic') {
+      addGround('#e2e8f0');
+      addEnclosingRoom({ width: 15.0, height: 5.5, depth: 11.2, zBack: -4.5, color: '#f8fafc', trimColor: '#0284c7', ceilColor: '#ffffff', signText: label || 'CARE CLINIC', windowView: true });
+      const bed = sculpt.hospitalBed ? sculpt.hospitalBed({ blanketColor: '#38bdf8' }) : sculpt.desk({ width: 1.8 });
+      bed.position.set(-1.9, 0, -2.6);
+      const dsk = sculpt.desk({ width: 1.8, depth: 0.85, height: 0.78, topColor: '#ffffff', bodyColor: '#0284c7' });
+      dsk.position.set(2.0, 0, -2.8);
+      scene.add(bed, dsk);
+      anchors.hospital_bed = [-1.9, 2.6, 0.65];
+    } else if (z === 'aircraft_cabin') {
+      // Curved pressurized passenger cabin interior + oval sky windows + passenger seats
+      addGround('#1e3a5f');
+      const hullMat = toon('#f1f5f9');
+      const trimMat = toon('#334155');
+      // Cabin side wall & curved ceiling rib arches
+      const cabinBack = new THREE.Mesh(new THREE.BoxGeometry(11.5, 4.4, 0.35), hullMat);
+      cabinBack.position.set(0, 2.2, -3.6);
+      const ceilArch = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 4.6, 12.0, 24, 1, true, 0, Math.PI), toon('#e2e8f0'));
+      ceilArch.rotation.z = Math.PI / 2;
+      ceilArch.rotation.y = Math.PI / 2;
+      ceilArch.position.set(0, 2.4, -1.6);
+      const aisleStrip = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.03, 10.5), toon('#2563eb'));
+      aisleStrip.position.set(0, 0.015, -1.5);
+      scene.add(cabinBack, ceilArch, aisleStrip);
+      // 3 glowing oval airplane windows on rear cabin bulkhead looking out at blue sky & clouds
+      for (const wx of [-2.4, 0.0, 2.4]) {
+        const bez = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.14, 24), trimMat);
+        bez.rotation.x = Math.PI / 2;
+        bez.scale.set(0.86, 1.0, 1.25);
+        bez.position.set(wx, 1.95, -3.40);
+        const skyPane = new THREE.Mesh(new THREE.CircleGeometry(0.39, 24), new THREE.MeshBasicMaterial({ color: '#7dd3fc', toneMapped: false }));
+        skyPane.scale.set(0.84, 1.22, 1);
+        skyPane.position.set(wx, 1.95, -3.31);
+        const cloudDot = new THREE.Mesh(new THREE.CircleGeometry(0.13, 12), new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }));
+        cloudDot.position.set(wx + 0.08, 1.88, -3.29);
+        const pinRing = new THREE.Mesh(new THREE.RingGeometry(0.018, 0.032, 16), new THREE.MeshBasicMaterial({ color: '#fbbf24', toneMapped: false }));
+        pinRing.position.set(wx, 1.66, -3.28);
+        scene.add(bez, skyPane, cloudDot, pinRing);
+      }
+      // Two neat side cabin seats clear of central actor stage
+      for (const sx of [-1.45, 1.45]) {
+        const seat = sculpt.chair({ seatColor: '#1d4ed8' });
+        seat.group.position.set(sx, 0, -2.1);
+        scene.add(seat.group);
+      }
+      anchors.airplane_window = [0.0, 3.35, 1.85];
+      anchors.cabin_seat_left = [-1.45, 2.1, 0.46];
+      anchors.cabin_seat_right = [1.45, 2.1, 0.46];
+    } else if (z === 'xray_cutaway') {
+      // Isolated slate-navy mechanism explainer studio (no trees, bricks, or unrelated rooms!)
+      const dome = new THREE.Mesh(
+        new THREE.CylinderGeometry(11.0, 11.0, 9.0, 32, 1, true),
+        new THREE.MeshBasicMaterial({ color: '#0f1d38', side: THREE.BackSide })
+      );
+      dome.position.set(0, 3.5, 0);
+      const studioFloor = new THREE.Mesh(new THREE.CircleGeometry(11.0, 36).rotateX(-Math.PI / 2), toon('#16284a'));
+      studioFloor.receiveShadow = true;
+      const stageDisc = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.9, 0.08, 36), toon('#264273'));
+      stageDisc.position.set(0, 0.04, -1.8);
+      const rimRing = new THREE.Mesh(new THREE.RingGeometry(1.76, 1.88, 36).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#38bdf8', toneMapped: false }));
+      rimRing.position.set(0, 0.085, -1.8);
+      scene.add(dome, studioFloor, stageDisc, rimRing);
+      anchors.cutaway_stage = [0.0, 1.8, 0.08];
+    } else if (z === 'auto_environment') {
+      const es = envSpec && typeof envSpec === 'object' ? envSpec : {};
+      const isIndoor = es.indoor != null ? Boolean(es.indoor) : /(museum|gym|bank|bakery|cinema|theater|hotel|restaurant|salon|classroom|school|library|temple|lab|hall|studio|room|interior|inside|store|shop|subway|metro|station)/i.test(rawZ);
+      const cleanLbl = label || rawZ.replace(/_/g, ' ').toUpperCase().slice(0, 16) || 'STORY SET';
+      if (isIndoor) {
+        addGround(es.floorColor || '#cbd5e1');
+        addEnclosingRoom({ width: 16.0, height: 5.8, depth: 11.5, zBack: -4.6, color: es.wallColor || '#f1f5f9', trimColor: es.trimColor || '#1e293b', ceilColor: '#ffffff', signText: cleanLbl, windowView: true });
+        if (sculpt.mallShowcase) {
+          const disp = sculpt.mallShowcase({ title: cleanLbl.slice(0, 12), accent: es.accentColor || '#38bdf8' });
+          disp.position.set(-2.4, 0, -2.9); scene.add(disp);
+          zoneUpdaters.push((f, t) => disp.animate && disp.animate(t));
+        }
+        if (sculpt.kioskScreen) {
+          const info = sculpt.kioskScreen({ width: 1.4, height: 0.9, title: cleanLbl, lines: ['LIVE SCENE', 'ACTIVE'], accent: es.accentColor || '#0ea5e9' });
+          info.position.set(2.4, 1.35, -3.5); scene.add(info);
+        }
+      } else {
+        addGround(es.floorColor || '#64748b');
+        const mainSign = sculpt.signBoard ? sculpt.signBoard({ title: cleanLbl, lines: ['LOCATION'], accent: es.accentColor || '#0ea5e9', standHeight: 1.8 }) : sculpt.crate({ label: cleanLbl });
+        mainSign.position.set(-3.2, 0, -3.8);
+        const structL = sculpt.streetShop({ width: 3.4, height: 3.6, depth: 2.5, wallColor: '#f1f5f9', roofColor: '#2563eb', signText: cleanLbl.slice(0, 12) });
+        structL.position.set(0.0, 0, -5.4);
+        const trR = sculpt.pineTree ? sculpt.pineTree({ scale: 1.05 }) : sculpt.crate({ label: 'TREE' });
+        trR.position.set(3.8, 0, -4.4);
+        scene.add(mainSign, structL, trR);
+      }
+      if (Array.isArray(es.customParts) && es.customParts.length && sculpt.fromParts) {
+        const autoProp = sculpt.fromParts(es.customParts, { name: 'auto_env_prop' });
+        autoProp.group.position.set(1.8, 0, -2.5);
+        scene.add(autoProp.group);
+        zoneUpdaters.push((f, t) => autoProp.animate && autoProp.animate(t));
+      }
+    } else if (z === 'market_square') {
+      addGround('#94a3b8');
+      for (const [bx, col, roof, txt] of [[-4.2, '#fef3c7', '#ea580c', label || 'MARKET'], [0.0, '#e0f2fe', '#0284c7', 'STALL'], [4.2, '#fce7f3', '#db2777', 'SWEETS']]) {
+        const stall = sculpt.streetShop({ width: 3.1, height: 3.3, depth: 2.4, wallColor: col, roofColor: roof, signText: txt });
+        stall.position.set(bx, 0, -4.8);
+        scene.add(stall);
+      }
+      const crateA = sculpt.crate({ width: 0.65, height: 0.55, depth: 0.65, label: 'FRESH' });
+      crateA.position.set(-3.8, 0, -2.9);
+      scene.add(crateA);
+    } else {
+      // town_street default: multi-house residential/village street cluster so town shots never look sparse
+      const cleanLabel = /^(STREET DAY|VILLAGE DAY|TOWN DAY|PLACE A|PLACE B|SCENE)$/i.test(String(label || '').trim())
+        ? ''
+        : String(label || '').trim();
+      const isHistVillage = /1[3-8]\d\d|village|plague|strasbo|medieval|historic|ancient|town hall|archive/i.test(String(rawZ + ' ' + label));
+      addGround(isHistVillage ? '#78716c' : '#64748b');
+      if (isHistVillage) {
+        addRoadStrip({ zCenter: -0.2, width: 4.4, color: '#6b655e', dashed: null });
+      } else {
+        addRoadStrip({ zCenter: -0.2, width: 4.4, color: '#334155', dashed: '#facc15' });
+      }
+      const sw = new THREE.Mesh(new THREE.BoxGeometry(42, 0.08, 4.4), toon('#cbd5e1'));
+      sw.position.set(0, 0.04, -4.5);
+      sw.receiveShadow = true;
+      scene.add(sw);
+      const rowBack = [
+        [-8.8, '#efe7d6', '#b45309', 'BAKERY'],
+        [-4.5, '#e2e8f0', '#2563eb', cleanLabel || 'TOWN HALL'],
+        [0.0, '#fef3c7', '#dc2626', 'MARKET'],
+        [4.5, '#fce7f3', '#16a34a', 'INN'],
+        [8.8, '#dbeafe', '#9333ea', 'TAILOR'],
+      ];
+      for (const [bx, col, roof, txt] of rowBack) {
+        const bldg = isHistVillage && sculpt.cottage
+          ? sculpt.cottage({ width: 3.4, height: 3.1, depth: 2.6, wallColor: col, roofColor: roof, signText: txt })
+          : sculpt.streetShop({ width: 3.4, height: 3.8, depth: 2.5, wallColor: col, roofColor: roof, signText: txt });
+        bldg.position.set(bx, 0.08, -5.2);
+        scene.add(bldg);
+      }
+      // Second background depth row of houses for rich town skyline
+      for (const [hx, col, roof] of [[-6.8, '#f5efe6', '#9a3412'], [-2.2, '#e2e8f0', '#1d4ed8'], [2.4, '#fef3c7', '#15803d'], [7.0, '#f1f5f9', '#b91c1c']]) {
+        const bgHouse = sculpt.cottage
+          ? sculpt.cottage({ width: 3.2, height: 3.4, depth: 2.5, wallColor: col, roofColor: roof })
+          : sculpt.streetShop({ width: 3.2, height: 3.6, depth: 2.4, wallColor: col, roofColor: roof, signText: 'HOUSE' });
+        bgHouse.position.set(hx, 0.08, -9.2);
+        scene.add(bgHouse);
+      }
+      for (const lx of [-4.0, 0.0, 4.0]) {
+        const lamp = sculpt.streetLamp({ height: 3.9 });
+        lamp.position.set(lx, 0.08, -3.2);
+        scene.add(lamp);
+      }
+    }
+
+    const isOutdoorZone = z === 'auto_environment'
+      ? !(envSpec && envSpec.indoor != null ? Boolean(envSpec.indoor) : /(museum|gym|bank|bakery|cinema|theater|hotel|restaurant|salon|classroom|school|library|temple|lab|hall|studio|room|interior|inside|store|shop|subway|metro|station|cabin|cutaway|xray)/i.test(rawZ))
+      : !['workshop_garage', 'diner_interior', 'scholar_study', 'office_interior', 'police_precinct', 'gaming_bedroom', 'living_room', 'shopping_mall', 'airport_terminal', 'hospital_clinic', 'aircraft_cabin', 'xray_cutaway'].includes(z);
+    if (isOutdoorZone && sky && sky.on && !scene.getObjectByName('kit_clouds')) {
+      const sk = (ctx.place && ctx.place.sky_kind) || 'clear-day';
+      sky.clouds({ kind: sk, sunDir: [0.22, 0.28, -0.92], seed: 7 });
+    }
+
+    const effectiveWeather = (weather && weather !== 'auto' && weather !== 'none')
+      ? weather
+      : (z === 'snow_mountain' ? 'snow' : 'none');
+    const updateWeather = buildWeather(effectiveWeather);
+
+    return {
+      zone: z,
+      anchors,
+      update: (f, t) => {
+        updateWeather(f, t);
+        for (const fn of zoneUpdaters) fn(f, t);
+      },
+    };
+  }
+
+  return { build };
+}

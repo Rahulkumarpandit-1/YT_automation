@@ -1207,9 +1207,72 @@ def test_shorts_fast_tts_cadence() -> None:
             StoryboardBeat(beat_id="b3", narration="That pinhole balances pressure so glass never shatters!", scene_type=SceneType.OUTRO_LOOP),
         ],
     )
-    prof = resolve_story_voice(script, story_mode="true_story", language="hi")
-    rate_val = int(str(prof["edge_rate"]).replace("%", "").replace("+", ""))
-    assert rate_val >= 14
+    prof_hi = resolve_story_voice(script, story_mode="true_story", language="hi")
+    hi_rate = int(str(prof_hi["edge_rate"]).replace("%", "").replace("+", ""))
+    assert 4 <= hi_rate <= 10
+    prof_en = resolve_story_voice(script, story_mode="true_story", language="en")
+    en_rate = int(str(prof_en["edge_rate"]).replace("%", "").replace("+", ""))
+    assert en_rate >= 14
+
+
+def test_hindi_tts_natural_pace_and_no_hud_overlap() -> None:
+    from creatoros.models import AlignedBeat, SceneType, StoryboardBeat, VideoScript
+    from creatoros.ricks_v11_architect import _build_story_hud_events, classify_v11_place
+    from creatoros.tts import _beat_edge_prosody, resolve_story_voice
+
+    script = VideoScript(
+        topic="Gaming time illusion",
+        title_candidates=["Gaming Mein Time"],
+        description="desc",
+        hook_summary="hook",
+        beats=[
+            StoryboardBeat(
+                beat_id="beat_1",
+                narration="3 घंटे गेमिंग में गायब? टाइम मशीन नहीं, ये दिमाग का ग्लिच है!",
+                caption="3 Ghante Gayab?",
+                mood="excited",
+                action="sit",
+                scene_type=SceneType.HOOK_CARD,
+            ),
+            StoryboardBeat(
+                beat_id="beat_2",
+                narration="गेमिंग में मज़ा एक तरफ... और लाइन में वेट करना दूसरी तरफ!",
+                caption="Fun vs Wait",
+                mood="bored",
+                action="wait",
+                scene_type=SceneType.TIMELINE_CARD,
+            ),
+            StoryboardBeat(
+                beat_id="beat_3",
+                narration="तो टाइम नहीं बदलता, बस तुम्हारा फोकस बदलता है!",
+                caption="Focus Shift",
+                mood="smug",
+                action="point",
+                scene_type=SceneType.OUTRO_LOOP,
+            ),
+        ],
+    )
+    prof_hi = resolve_story_voice(script, story_mode="comedy_skit", language="hi")
+    r_val = int(str(prof_hi["edge_rate"]).replace("%", "").replace("+", ""))
+    p_val = int(str(prof_hi["edge_pitch"]).replace("Hz", "").replace("+", ""))
+    assert 3 <= r_val <= 8
+    assert -4 <= p_val <= 2
+
+    br0, bp0, pause0 = _beat_edge_prosody(script.beats[0], 0, 2, "+6%", "+0Hz", language="hi")
+    assert int(br0.rstrip("%")) <= 11
+    assert pause0 >= 0.14
+
+    place = classify_v11_place(script.beats[0], script.topic)
+    assert place["biome"] == "gaming_bedroom"
+
+    aligned = [
+        AlignedBeat(beat_id="beat_1", start_sec=0.0, end_sec=4.5, duration_sec=4.5, audio_path="a.wav"),
+        AlignedBeat(beat_id="beat_2", start_sec=4.5, end_sec=9.0, duration_sec=4.5, audio_path="a.wav"),
+    ]
+    huds = _build_story_hud_events(script, aligned)
+    for i in range(len(huds)):
+        for j in range(i + 1, len(huds)):
+            assert not (huds[i]["s"] < huds[j]["until"] - 0.05 and huds[i]["until"] > huds[j]["s"] + 0.05)
 
 
 

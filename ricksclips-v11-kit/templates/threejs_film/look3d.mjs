@@ -153,7 +153,9 @@ export function makeKit3d(THREE, scene, L, F, toon) {
   const SKY = {
     'dusk-storm':    { top: '#1a1233', mid: '#7a5a9a', hor: '#ffb27a', sun: '#ffb27a', glow: .9, lit: '#eaa58e', shade: '#2c2246', rim: '#ffd2a8', n: [5, 6, 7], cov: 1.2, tall: .5, dark: .55, canopy: 1, puffs: [16, 10], ero: .3, pw: .22, vari: .4, wid: [.2, .16],
       storm: { core: '#1c1030', body: '#4e2f78', slit: '#ffa682', srim: '#ffd8b0', under: '#f06a3c', scud: '#2a1838', rain: '#6a4a7c', flash: '#f4ecff', wallTop: .62, foot: .04, deck: .65, scudCov: .32, rainAmt: .75, underAmt: .85, rimAmt: 1, contrast: .9 } },
-    'clear-day':     { top: '#2d6cc6', mid: '#5f9ae0', hor: '#cfe3f4', sun: '#fff3da', glow: .7, lit: '#ffffff', shade: '#a9bad6', rim: '#ffffff', n: [3, 4, 4], cov: .8, tall: .68, dark: .3, puffs: [20, 12], ero: .4, pw: .18, vari: .12, det: .32, wid: [.15, .1], over: { n: 4, el: [22, 46], d: 260, size: 1.15 }, cirrus: { n: 4, el: [28, 62], d: 430 } },
+    'clear-day':     { top: '#2b6fd8', mid: '#63a4ee', hor: '#dceeff', sun: '#fff6d6', glow: .92, lit: '#ffffff', shade: '#b4c6e2', rim: '#ffffff', n: [3, 4, 4], cov: .85, tall: .68, dark: .24, puffs: [20, 12], ero: .4, pw: .18, vari: .12, det: .32, wid: [.15, .1], over: { n: 4, el: [18, 42], d: 250, size: 1.15 }, cirrus: { n: 4, el: [24, 58], d: 420 } },
+    'sunrise':       { top: '#3c5fa8', mid: '#e08982', hor: '#ffe0a8', sun: '#fff1b8', glow: 1.05, lit: '#fff1db', shade: '#9b7da8', rim: '#ffe2a6', n: [4, 4, 4], cov: .88, tall: .56, dark: .28, puffs: [18, 10], ero: .36, pw: .2, vari: .18, det: .28, wid: [.17, .12], over: { n: 4, el: [14, 36], d: 250, size: 1.2 }, cirrus: { n: 4, el: [22, 52], d: 410 } },
+    'golden-sunset': { top: '#4a4388', mid: '#d9786b', hor: '#ffcb85', sun: '#ffe399', glow: 1.10, lit: '#ffe9cc', shade: '#7c5d87', rim: '#ffd999', n: [4, 5, 4], cov: .92, tall: .54, dark: .30, puffs: [18, 10], ero: .35, pw: .2, vari: .2, det: .26, wid: [.18, .12], over: { n: 4, el: [14, 34], d: 260, size: 1.2 }, cirrus: { n: 4, el: [22, 50], d: 410 } },
     'rain-overcast': { top: '#4c545f', mid: '#79828f', hor: '#a7aeb6', sun: '#dfe3e8', glow: .25, lit: '#c8ced6', shade: '#5f6774', rim: '#dde2e8', n: [6, 7, 8], cov: 1.5, tall: .28, dark: .28, canopy: 1.4, puffs: [14, 8], ero: .2, pw: .15, vari: .25, wid: [.24, .18],
       storm: { core: '#2e343d', body: '#58606b', slit: '#a9b1bb', srim: '#cdd3db', under: '#80858c', scud: '#3c424b', rain: '#6d7581', flash: '#eef2ff', wallTop: .95, foot: .03, deck: .8, scudCov: .45, rainAmt: 1, underAmt: .2, rimAmt: .45, contrast: .7 } },
     'night-storm':   { top: '#04060e', mid: '#1c2648', hor: '#3a4672', sun: '#a8bcff', glow: .35, lit: '#8b9fd4', shade: '#151b36', rim: '#c4d2ff', n: [5, 6, 6], cov: 1.2, tall: .45, dark: .55, canopy: 1, puffs: [16, 10], ero: .25, pw: .18, vari: .5, wid: [.22, .18],
@@ -240,7 +242,7 @@ export function makeKit3d(THREE, scene, L, F, toon) {
     d.normalize(); v.set(d.x, d.y, d.z, Math.max(0, strength)); flashU.spread[slot] = o.spread ?? .3; return slot; }
   function clouds(opts = {}) {
     const g = new THREE.Group(); g.name = 'kit_clouds'; g.userData.noExport = true; if (!F.sky) return g;
-    const K = { ...(SKY[opts.kind] || SKY['dusk-storm']), ...(opts.colors || {}) }, R = rng(opts.seed ?? 11), cov = opts.coverage ?? K.cov, sd = opts.sunDir ? new THREE.Vector3(...opts.sunDir).normalize() : sunDir;
+    const K = { ...(SKY[opts.kind] || SKY['dusk-storm']), ...(opts.colors || {}) }, R = rng(opts.seed ?? 11), cov = opts.coverage ?? K.cov, sd = opts.sunDir ? new THREE.Vector3(...opts.sunDir).normalize() : sunDir.clone().setY(Math.max(0.24, sunDir.y)).normalize();
     const S = K.storm && { ...K.storm, ...Object.fromEntries(Object.entries(opts.colors || {}).filter(([k]) => k in K.storm)), ...(opts.storm || {}) };
     const painted = S && opts.dome !== false && !opts.layers;
     if (painted) stormDome(K, S, sd, g);
@@ -249,8 +251,10 @@ export function makeKit3d(THREE, scene, L, F, toon) {
       vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
       fragmentShader: `uniform vec3 top, mid, hor, sunC, sunD; uniform float glow; varying vec3 vP;
         void main(){ vec3 d = vP / max(length(vP), 1e-4); float y = d.y, t = clamp(y * 1.5, 0., 1.);
-          vec3 c = mix(hor, mid, smoothstep(0., .32, t)); c = mix(c, top, smoothstep(.28, 1., t)); c = mix(c, hor * .55, clamp(-y * 5., 0., 1.));
-          float s = clamp(dot(d, sunD), 0., 1.); c += sunC * glow * (.28 * s * s * s * s + .9 * pow(max(s, 1e-4), 48.)) * (1. - clamp(-y * 6., 0., 1.));
+          vec3 c = mix(hor, mid, smoothstep(0., .32, t)); c = mix(c, top, smoothstep(.28, 1., t)); c = mix(c, hor * .68, clamp(-y * 5., 0., 1.));
+          float s = clamp(dot(d, sunD), 0., 1.), disc = smoothstep(.9968, .9988, s);
+          c += sunC * glow * (.32 * s * s * s * s + 1.05 * pow(max(s, 1e-4), 32.)) * (1. - clamp(-y * 6., 0., 1.));
+          c = mix(c, sunC * 1.35, disc * (1. - clamp(-y * 8., 0., 1.)));
           gl_FragColor = vec4(c, 1.); }` }); dome.material.userData.k3 = true; } }
     if (!painted || opts.puffs) {
     const tex = puffTex(), hor = new THREE.Color(K.hor);

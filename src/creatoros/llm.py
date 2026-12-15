@@ -62,10 +62,10 @@ class LLMRouter:
             dict.fromkeys(
                 [
                     self.settings.gemini_model,
-                    "gemini-3.5-flash-lite",
-                    "gemini-flash-lite-latest",
-                    "gemini-3.1-flash-lite-preview",
+                    "gemini-3.1-flash-lite",
                     "gemini-3-flash-preview",
+                    "gemini-3.5-flash",
+                    "gemini-flash-lite-latest",
                     "gemini-flash-latest",
                 ]
             )
@@ -82,9 +82,9 @@ class LLMRouter:
                             "system_instruction": {"parts": [{"text": system}]},
                             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
                             "generationConfig": (
-                                {"temperature": 0.65, "responseMimeType": "application/json"}
+                                {"temperature": 0.65, "maxOutputTokens": 8192, "responseMimeType": "application/json"}
                                 if json_mode
-                                else {"temperature": 0.4}
+                                else {"temperature": 0.4, "maxOutputTokens": 8192}
                             ),
                         },
                         timeout=75.0,
@@ -131,6 +131,7 @@ class LLMRouter:
         payload: dict[str, Any] = {
             "model": model,
             "temperature": 0.4,
+            "max_tokens": 8192,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": prompt},
@@ -304,102 +305,44 @@ def _build_creative_fallback_script(
     aspect_ratio: AspectRatio = AspectRatio.SHORTS,
     language: str = "en",
 ) -> VideoScript:
-    """Fallback creative animated storyboard with varied scenes/actions (supports English, Hindi, Hinglish)."""
+    """Minimal premise-derived storyboard used ONLY in offline unit tests with zero LLM keys."""
     topic_clean = (dossier.canonical_title or dossier.topic or "Unexpected Twist").strip()
-    low = topic_clean.lower()
     lang = (language or "en").strip().lower()
-    is_office = any(k in low for k in ("boss", "office", "dev", "work", "meeting", "lie detector", "coffee", "बॉस", "ऑफिस", "कॉफ़ी", "मीटिंग"))
-    is_candy = any(k in low for k in ("candy", "mint", "memory", "store", "shop", "sweet", "chef", "टॉफ़ी", "कैंडी", "मिठाई", "याद"))
-    is_horror = any(k in low for k in ("3 am", "3:14", "horror", "ghost", "fridge", "mirror", "closet", "locked door", "भूत", "डराव", "फ्रिज", "आईना", "कमरे"))
-
-    if is_office:
-        settings_cycle = ["office_desk", "grand_hall", "office_desk", "cafe_street", "office_desk"]
-        cast_a = CharacterSpec(name="Alex" if lang == "en" else "राहुल", hat="none", hair_style="curly", skin_tone="warm", outfit_color="#2563eb", shirt_style="hoodie")
-        cast_b = CharacterSpec(name="Boss" if lang == "en" else "बॉस", hat="none", hair_style="parted", skin_tone="fair", outfit_color="#334155", shirt_style="suit")
-        objs = ["lie_detector", "laptop", "coffee_machine"]
-        en_caps = [
-            "Wait—everyone just froze mid-meeting!",
-            "He whispered, 'Don't look at the red light!'",
-            "My boss pointed straight at the dashboard!",
-            "Then the security monitor zoomed in on ME!",
-            "And nobody could leave the room after that...",
+    cast_a = CharacterSpec(name="Hero" if lang == "en" else "हीरो", hat="none", hair_style="short", skin_tone="warm", outfit_color="#2563eb", shirt_style="casual")
+    cast_b = CharacterSpec(name="Partner" if lang == "en" else "साथी", hat="none", hair_style="curly", skin_tone="tan", outfit_color="#dc2626", shirt_style="casual")
+    settings_cycle = ["office_desk" if any(w in topic_clean.lower() for w in ("office", "boss", "meeting")) else "city_avenue"] * 5
+    topic_l = topic_clean.lower()
+    objs = [
+        o_nm
+        for kws, o_nm in (
+            (("lie detector",), "lie_detector"),
+            (("laptop", "computer"), "laptop"),
+            (("coffee", "espresso", "tea", "chai"), "coffee_mug"),
+            (("truck",), "truck"),
+            (("tire", "tyre", "wheel"), "car_wheel"),
+            (("mirror",), "mirror"),
+            (("fridge",), "fridge"),
+        )
+        if any(k in topic_l for k in kws)
+    ][:3] or ["phone"]
+    en_caps = [
+        _trim_words(topic_clean, 11),
+        "Everyone around ignored the warning sign right in front of them.",
+        "Then he pointed straight at the object and shouted, 'Wait right there!'",
+        "Within seconds, the exact moment caught on screen flipped everything.",
+        "And nobody expected how fast that single detail changed the outcome.",
+    ]
+    if lang in ("hi", "hinglish"):
+        b_lines = [
+            "सामने जो दिख रहा था, असल में पूरी कहानी उससे बिल्कुल उल्टी थी!",
+            "आस-पास खड़े किसी ने भी उस छोटे से इशारे पर ध्यान नहीं दिया।",
+            "उसने सामने देखते हुए ज़ोर से कहा, 'एक सेकंड रुको, यह अभी चेक करो!'",
+            "अगले ही पल सामने आई असली वजह ने पूरे सीन को बदल दिया!",
+            "आख़िर में उसी एक छोटी सी हरकत ने पूरा राज़ खोल दिया।",
         ]
-        if lang in ("hi", "hinglish"):
-            b_lines = [
-                "मीटिंग में बस एक गलत बटन दबा—और पूरी स्क्रीन लाल हो गई!",
-                "मैंने धीरे से फुसफुसाया, 'प्लीज़ किसी को मत बताना!'",
-                "लेकिन बॉस ने मीटिंग हॉल में सबके सामने लैपटॉप घुमा दिया!",
-                "बॉस ने कहा, 'जिसने ये किया, वो अभी कमरे के बाहर आए!'",
-                "तभी कैफ़े से लौटकर पता चला असली ग़लती बॉस के ही कोड की थी!",
-            ]
-        else:
-            b_lines = en_caps
-    elif is_candy:
-        settings_cycle = ["cafe_street", "cafe_street", "city_avenue", "cafe_street", "cafe_street"]
-        cast_a = CharacterSpec(name="Leo" if lang == "en" else "आरव", hat="beret", hair_style="short", skin_tone="tan", outfit_color="#2563eb", shirt_style="casual")
-        cast_b = CharacterSpec(name="Mia" if lang == "en" else "मीरा", hat="none", hair_style="bun", skin_tone="warm", outfit_color="#e11d48", shirt_style="casual")
-        objs = ["candy_jar", "candy", "desk"]
-        en_caps = [
-            "Nobody noticed the glowing jar behind the counter!",
-            "One taste brought back a day everyone forgot!",
-            "She asked, 'Wait—do you remember this wrapper?!'",
-            "We ran outside and the whole street had changed!",
-            "Turns out only the two of us still remembered.",
-        ]
-        if lang in ("hi", "hinglish"):
-            b_lines = [
-                "काउंटर के पीछे रखे इस चमकते जार को किसी ने नहीं देखा!",
-                "बस एक टॉफ़ी चखते ही मुझे वो खोया हुआ दिन याद आ गया!",
-                "तभी मीरा बोली, 'रुको—क्या तुम्हें भी ये सुनहरा रैपर याद है?!'",
-                "हम बाहर भागे... और पूरी गली का नक्शा ही बदला हुआ था!",
-                "पता चला उस गायब हुई कहानी की याद सिर्फ़ हम दोनों को बची थी!",
-            ]
-        else:
-            b_lines = en_caps
-    elif is_horror:
-        settings_cycle = ["apartment_room", "apartment_room", "vault_bank", "apartment_room", "apartment_room"]
-        cast_a = CharacterSpec(name="Rohan" if lang != "en" else "Sam", hat="none", hair_style="short", skin_tone="warm", outfit_color="#1e293b", shirt_style="hoodie")
-        cast_b = CharacterSpec(name="Shadow" if lang == "en" else "साया", hat="none", hair_style="bald", skin_tone="fair", outfit_color="#0f172a", shirt_style="casual")
-        objs = ["mirror", "fridge", "door"]
-        en_caps = [
-            "At 3:14 AM, something knocked from inside the mirror!",
-            "I shined my flashlight—the heavy lock opened alone!",
-            "Inside hung photos taken from my own window!",
-            "A voice whispered, 'Turn around slowly...'",
-            "And my reflection smiled before I even moved.",
-        ]
-        if lang in ("hi", "hinglish"):
-            b_lines = [
-                "रात के तीन बजकर चौदह मिनट पर आईने के अंदर से खटखट हुई!",
-                "मैंने टॉर्च जलाई—और भारी ताला अपने आप खुल गया!",
-                "अंदर दीवार पर पांच मिनट पहले की मेरी ही फोटो लगी थी!",
-                "तभी पीछे से आवाज़ आई, 'धीरे से पीछे मुड़कर देखो...'",
-                "और आईने में मेरा अक्स मेरे हिलने से पहले मुस्कुरा रहा था!",
-            ]
-        else:
-            b_lines = en_caps
     else:
-        settings_cycle = ["city_avenue", "cafe_street", "city_avenue", "office_desk", "city_avenue"]
-        cast_a = CharacterSpec(name="Sam" if lang == "en" else "अमन", hat="none", hair_style="curly", skin_tone="warm", outfit_color="#2563eb", shirt_style="hoodie")
-        cast_b = CharacterSpec(name="Jordan" if lang == "en" else "कबीर", hat="none", hair_style="spiky", skin_tone="tan", outfit_color="#0f766e", shirt_style="casual")
-        objs = ["clock", "phone"]
-        en_caps = [
-            "At first everyone laughed—until the sky froze!",
-            "Ten minutes later, every stranger stared at me!",
-            "My friend shouted, 'Check your phone right now!'",
-            "The alert screen was flashing my name in red!",
-            "Turns out breaking that one rule cost everything.",
-        ]
-        if lang in ("hi", "hinglish"):
-            b_lines = [
-                "शुरू में सब हँस रहे थे—जब तक टाइम एकदम रुक नहीं गया!",
-                "दस मिनट बाद सड़क पर हर अजनबी सिर्फ़ मुझे घूर रहा था!",
-                "कबीर चिल्लाया, 'अबे अपना फ़ोन अभी चेक कर!'",
-                "स्क्रीन पर लाल अक्षरों में सिर्फ़ मेरा नाम चमक रहा था!",
-                "अब समझ आया... वो नियम तोड़ने की असली कीमत क्या थी!",
-            ]
-        else:
-            b_lines = en_caps
+        b_lines = en_caps
+    is_horror = any(k in topic_clean.lower() for k in ("horror", "ghost", "haunt", "भूत", "डराव"))
 
     cams = ["hook_zoom", "two_shot", "close_up", "over_shoulder", "dramatic_zoom"]
     acts = ["think", "point", "talk", "recoil", "nod"]
@@ -771,6 +714,35 @@ def _attach_beat0_visual_element(beat0: dict[str, Any], *, visual_element: str, 
     ):
         objs.insert(0, ve_slug)
         beat0["story_objects"] = objs
+
+    # Keep Beat 0 setting/action/props synchronized with the winning opener so Beat 1
+    # never speaks about standing in a line while staging a seated gaming rig (or vice versa).
+    op_low = (opener or "").lower()
+    is_queue_opener = any(
+        kw in op_low for kw in ("queue", "line mein", "line me", "standing in line", "bus stop", "waiting in", "लाइन", "खड़े", "कतार", "इंतज़ार")
+    ) and not any(gk in op_low for gk in ("game", "gaming", "controller", "गेम", "लैपटॉप"))
+    is_gaming_opener = any(gk in op_low for gk in ("game", "gaming", "गेम", "कंप्यूटर", "controller"))
+    if is_queue_opener:
+        if any(k in op_low for k in ("bank", "बैंक")):
+            beat0["setting"] = "office_interior"
+            vq_default = "Person standing in a slow bank queue glancing impatiently at wristwatch and wall clock"
+        else:
+            beat0["setting"] = "bus_stop"
+            vq_default = "Person standing outdoors waiting in line glancing impatiently at wristwatch and clock"
+        beat0["action"] = "stand"
+        beat0["action_target"] = "wristwatch"
+        beat0["prop"] = "watch"
+        beat0["visual_query"] = vq_default
+        cleaned_objs = [o for o in objs if not any(bad in str(o).lower() for bad in ("game_controller", "glowing_tv", "gaming_"))]
+        for need in ("wristwatch", "wall_clock"):
+            if need not in cleaned_objs and len(cleaned_objs) < 4:
+                cleaned_objs.append(need)
+        beat0["story_objects"] = cleaned_objs
+    elif is_gaming_opener and str(beat0.get("setting") or "").lower() in ("gaming_bedroom", "bedroom", ""):
+        beat0["setting"] = "gaming_bedroom"
+        beat0["action"] = "sit"
+        if not str(beat0.get("action_target") or "").strip():
+            beat0["action_target"] = "game_controller"
 
 
 def _tighten_overlong_hooks(
@@ -1194,6 +1166,7 @@ def regenerate_opening_hook_beat0(
         from creatoros.asset_library import resolve_and_cache_missing_assets
 
         resolve_and_cache_missing_assets(raw, settings, router=router)
+        _ensure_min_storyboard_beats(raw)
         return VideoScript.model_validate(raw)
     finally:
         router.close()
@@ -1422,7 +1395,7 @@ def build_custom_script_storyboard(
                 "Valid `action`: talk, walk, run, raise_weapon, thrust, block, sweat, lean_in, peek, drop, nod, sneak, film, water_plant, type, recoil, whisper, shush, point, celebrate, panic, facepalm, stamp.\n"
                 "Valid `prop`: none, spear, shield, sword, candle, crown, phone, coffee, microphone, money_bag, cash_stack, blueprint, document, trophy, wrench, magnifying_glass, megaphone, briefcase.\n"
                 "Include 1-3 `cues` per beat (`{\"trigger_phrase\": \"...\", \"actor\": 0, \"action\": \"...\", \"mood\": \"...\", \"camera\": \"...\", \"prop\": \"...\", \"prop_fx\": \"sparkle|flash|shake|web|nest|sweat|glow\", \"sfx\": \"none|whoosh|pop|riser|impact|ding|cash\"}`) anchored to exact spoken words!\n"
-                "Give cast distinct `hair_style` (short|spiky|parted|curly|bun|hoodie|bald) and `skin_tone` (warm|tan|fair|deep).\n"
+                "Give cast distinct `hair_style` (short|spiky|parted|curly|bun|hoodie|bald) and `skin_tone` (warm|tan|fair|deep). Vary `cast` per beat by scene role (solo in private bedrooms; add commuters/friends in bus stops, streets, cafes, offices; change `shirt_style`/outfits when moving between home/work/street).\n"
                 "Never repeat the same (setting, camera) on consecutive beats!\n"
                 "Return JSON matching schema: title_candidates (list of 3), description, hashtags, hook_summary, loop_bridge, beats (matching exact beat count)."
             )
@@ -1439,6 +1412,7 @@ def build_custom_script_storyboard(
                 data["llm_provider_used"] = provider
                 _sanitize_storyboard_payload(data, valid_facts=set(), valid_media=[], visual_style="cartoon", is_creative=True)
                 resolve_and_cache_missing_assets(data, settings, router=router)
+                _ensure_min_storyboard_beats(data)
                 return VideoScript.model_validate(data)
         except Exception:
             pass
@@ -1918,6 +1892,58 @@ def _sanitize_storyboard_payload(
             beat["speak_mode"] = "dialogue"
         if beat.get("weather") not in valid_weather:
             beat["weather"] = "auto"
+        valid_verbs = {
+            "", "hold_tool", "emit_at_tip", "launch_and_hit", "move_along_path",
+            "point_or_inspect", "react", "intercept_and_land",
+        }
+        raw_verb = str(beat.get("action_verb") or "").strip().lower()
+        if raw_verb not in valid_verbs:
+            if any(k in raw_verb for k in ("emit", "spark", "weld", "smoke", "steam", "spray", "pour")):
+                raw_verb = "emit_at_tip"
+            elif any(k in raw_verb for k in ("launch", "hit", "throw", "tire", "tyre", "strike", "collide")):
+                raw_verb = "launch_and_hit"
+            elif any(k in raw_verb for k in ("catch", "intercept", "rescue", "land")):
+                raw_verb = "intercept_and_land"
+            elif any(k in raw_verb for k in ("move", "drive", "walk", "fly", "travel", "roll", "stop")):
+                raw_verb = "move_along_path"
+            elif any(k in raw_verb for k in ("hold", "carry", "grip", "coffee", "mug", "wrench")):
+                raw_verb = "hold_tool"
+            elif any(k in raw_verb for k in ("point", "inspect", "check", "read", "look")):
+                raw_verb = "point_or_inspect"
+            elif any(k in raw_verb for k in ("react", "shock", "flinch", "panic", "dodge")):
+                raw_verb = "react"
+            else:
+                raw_verb = ""
+        beat["action_verb"] = raw_verb
+        beat["action_target"] = str(beat.get("action_target") or "")[:40]
+        raw_biome = str(beat.get("biome") or "").strip().lower()
+        valid_biomes = {
+            "", "town_street", "snow_mountain", "highway_road", "workshop_garage",
+            "office_interior", "police_precinct", "outback_open", "market_square",
+        }
+        if raw_biome not in valid_biomes:
+            if any(k in raw_biome for k in ("snow", "ice", "winter", "arctic", "mountain", "cold")):
+                raw_biome = "snow_mountain"
+            elif any(k in raw_biome for k in ("workshop", "garage", "weld", "repair", "lab")):
+                raw_biome = "workshop_garage"
+            elif any(k in raw_biome for k in ("highway", "road", "freeway", "expressway", "bridge")):
+                raw_biome = "highway_road"
+            elif any(k in raw_biome for k in ("police", "precinct", "jail", "station", "court")):
+                raw_biome = "police_precinct"
+            elif any(k in raw_biome for k in ("office", "desk", "corp", "vault", "room")):
+                raw_biome = "office_interior"
+            elif any(k in raw_biome for k in ("outback", "farm", "desert", "field", "plains")):
+                raw_biome = "outback_open"
+            elif any(k in raw_biome for k in ("market", "bazaar", "plaza", "grocery", "cafe")):
+                raw_biome = "market_square"
+            elif any(k in raw_biome for k in ("town", "city", "street", "village", "neighborhood")):
+                raw_biome = "town_street"
+            else:
+                raw_biome = ""
+        beat["biome"] = raw_biome
+        raw_wfx = str(beat.get("weather_fx") or "").strip().lower()
+        valid_wfx = {"", "none", "snow", "rain", "dust", "sparks", "steam", "embers"}
+        beat["weather_fx"] = raw_wfx if raw_wfx in valid_wfx else ""
         clean_objs = []
         for x in (beat.get("story_objects") or []):
             obj_s = str(x).strip()[:32]
@@ -2198,7 +2224,7 @@ def _sanitize_storyboard_payload(
             (("mirror", "reflection", "आईना", "शीशा"), "mirror", ""),
             (("elevator", "lift", "लिफ्ट"), "skyscraper_floors", ""),
             (("phone", "text", "call", "फ़ोन", "मोबाइल"), "", "phone"),
-            (("laptop", "server", "code", "database", "screen", "लैपटॉप", "सर्वर"), "coding_desk", "laptop"),
+            (("laptop", "server", "code", "database", "लैपटॉप", "सर्वर"), "coding_desk", "laptop"),
             (("money", "cash", "billion", "dollar", "पैस", "रुपये", "करोड़"), "", "cash_stack"),
         ]
         for kws, so_name, p_name in obj_hints:
@@ -2333,6 +2359,20 @@ def _sanitize_storyboard_payload(
                     cur_cam = str(b.get("camera") or "two_shot")
                     next_cam = str(raw_beats[bi + 1].get("camera") or "") if bi + 1 < len(raw_beats) else ""
                     b2["camera"] = next((c for c in alt_cams if c not in (cur_cam, next_cam)), "over_shoulder")
+                    cur_act = str(b.get("action") or "talk").strip().lower()
+                    follow_act_map = {
+                        "recoil": "point",
+                        "sneak": "inspect",
+                        "walk": "point",
+                        "run": "recoil",
+                        "talk": "inspect",
+                        "point": "lean_in",
+                        "hold_card": "point",
+                    }
+                    b2["action"] = follow_act_map.get(cur_act, "inspect" if cur_act != "inspect" else "point")
+                    objs_orig = list(b.get("story_objects") or [])
+                    if len(objs_orig) >= 2:
+                        b2["story_objects"] = objs_orig[1:]
                     b2["transition"] = "whip_left" if bi % 2 == 0 else "cut"
                     b2["cues"] = []
                     split_beats.extend([b1, b2])
@@ -2465,6 +2505,39 @@ def enrich_locations_and_secondary_cast(payload: dict[str, Any], *, visual_style
                     }
                 if sname in sec_styles:
                     sec.update(sec_styles[sname])
+
+
+def _ensure_min_storyboard_beats(payload: dict[str, Any]) -> None:
+    """Split multi-clause narrations deterministically if LLM returned fewer than 3 beats."""
+    beats_final = payload.get("beats")
+    if not isinstance(beats_final, list) or not beats_final:
+        return
+    while 1 <= len(beats_final) < 3:
+        longest_idx = max(range(len(beats_final)), key=lambda idx_b: len(str(beats_final[idx_b].get("narration") or "")))
+        src_b = beats_final[longest_idx]
+        nar_s = str(src_b.get("narration") or "Watch what happens next.").strip()
+        clauses = [c.strip() for c in re.split(r"(?<=[.!?।,])\s+|\s+[—-]\s+", nar_s) if c.strip()]
+        if len(clauses) >= 2:
+            mid_c = max(1, len(clauses) // 2)
+            part_a = " ".join(clauses[:mid_c]).strip()
+            part_b = " ".join(clauses[mid_c:]).strip()
+        else:
+            words_s = nar_s.split()
+            if len(words_s) >= 6:
+                half_w = len(words_s) // 2
+                part_a = " ".join(words_s[:half_w]).strip()
+                part_b = " ".join(words_s[half_w:]).strip()
+            else:
+                part_a = nar_s
+                part_b = "And wait for what happened right after."
+        clone_b = dict(src_b)
+        src_b["narration"] = part_a
+        clone_b["narration"] = part_b
+        clone_b["beat_id"] = f"beat_{len(beats_final) + 1}"
+        clone_b["camera"] = "close_up" if src_b.get("camera") != "close_up" else "dramatic_zoom"
+        beats_final.insert(longest_idx + 1, clone_b)
+    for idx_renum, b_renum in enumerate(beats_final):
+        b_renum["beat_id"] = f"beat_{idx_renum + 1}"
 
 
 _PLACEHOLDER_PROP_LABELS = {
@@ -2601,6 +2674,170 @@ def evaluate_script_visualizability(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_BANNED_NONSENSE_TOPIC_RE = re.compile(
+    r"\b(?:alien\s+fridge|talking\s+toast|memory[-\s]*eating\s+mint|fridge\s+ordering|"
+    r"talking\s+pizza|toaster\s+superpower|traffic\s+lights.*heart\s+rate)\b",
+    re.IGNORECASE,
+)
+
+
+def is_coherent_topic_premise(topic: str, *, story_mode: str = "auto") -> tuple[bool, str]:
+    """Reject illogical surreal gibberish or empty titles before script generation."""
+    t = re.sub(r"\s+", " ", (topic or "").strip())
+    if len(t) < 8:
+        return False, "topic too short"
+    if story_mode != "true_story" and len(t.split()) < 4:
+        return False, "premise too vague (< 4 words)"
+    if _BANNED_NONSENSE_TOPIC_RE.search(t):
+        return False, "matches surreal nonsense pattern"
+    return True, "ok"
+
+
+def evaluate_script_logic(payload: dict[str, Any], *, language: str = "en") -> dict[str, Any]:
+    """Audit storyboard beats for cause-and-effect coherence, 3s stop-scroll hook, payoff alignment, and cliche freedom."""
+    beats = [b for b in (payload.get("beats") or []) if isinstance(b, dict)]
+    if len(beats) < 3:
+        return {
+            "score": 0,
+            "passed": False,
+            "hook_issues": ["Too few beats (< 3) for a complete cause-and-effect story arc."],
+            "cliche_hits": [],
+            "continuity_issues": ["Missing middle escalation or climax payoff."],
+            "weak_beat_ids": [str(b.get("beat_id") or f"beat_{i+1}") for i, b in enumerate(beats)],
+        }
+
+    score = 100
+    hook_issues: list[str] = []
+    cliche_hits: list[str] = []
+    continuity_issues: list[str] = []
+    weak_beat_ids: list[str] = []
+
+    b0 = beats[0]
+    b0_nar = str(b0.get("narration") or "").strip()
+    b0_words = [w for w in b0_nar.split() if w]
+    if not b0_nar or len(b0_words) > 15:
+        hook_issues.append(f"Beat 1 opener should be 4-14 words (got {len(b0_words)}).")
+        score -= 15
+        weak_beat_ids.append(str(b0.get("beat_id") or "beat_1"))
+    if re.search(
+        r"^(?:welcome back|hey guys|once upon a time|today we|in this video|aaj hum|ek din ek|बहुत समय पहले|नमस्ते दोस्तों)",
+        b0_nar.lower(),
+    ):
+        hook_issues.append("Beat 1 uses slow filler intro instead of immediate contradiction/paradox hook.")
+        score -= 18
+        weak_beat_ids.append(str(b0.get("beat_id") or "beat_1"))
+
+    cliche_re = re.compile(
+        r"\b(?:you\s+see|turns\s+out|let\s+us\s+find\s+out|like\s+and\s+subscribe|comment\s+below|thanks\s+for\s+watching)\b",
+        re.IGNORECASE,
+    )
+    nar_blobs: list[str] = []
+    full_story_text = f"{payload.get('topic', '')} " + " ".join(str(b.get("narration") or "") for b in beats)
+    has_police_story = bool(re.search(r"\b(?:police|cop|detective|arrest|jail|crime|theft|precinct|thana|court)\b", full_story_text, re.IGNORECASE))
+
+    for idx, b in enumerate(beats):
+        bid = str(b.get("beat_id") or f"beat_{idx + 1}")
+        nar = str(b.get("narration") or "").strip()
+        nar_blobs.append(nar)
+        if cliche_re.search(nar):
+            cliche_hits.append(f"{bid}: banned filler/CTA cliche")
+            score -= 8
+            weak_beat_ids.append(bid)
+        if 0 < idx < len(beats) - 1 and len(nar.split()) < 4:
+            continuity_issues.append(f"{bid}: abruptly short line (< 4 words) breaks narrative flow.")
+            score -= 10
+            weak_beat_ids.append(bid)
+        if idx > 0 and nar and nar == nar_blobs[idx - 1]:
+            continuity_issues.append(f"{bid}: exact duplicate narration repeated from previous beat.")
+            score -= 15
+            weak_beat_ids.append(bid)
+        set_l = str(b.get("setting") or b.get("biome") or "").lower()
+        if "police" in set_l and not has_police_story:
+            continuity_issues.append(f"{bid}: illogical 'police_precinct' setting inside non-police story.")
+            score -= 14
+            weak_beat_ids.append(bid)
+
+    # Hook-to-Payoff coherence check (topic/Beat 1 concepts must connect to payoff beats)
+    stop_w = {"the", "and", "for", "with", "that", "this", "what", "when", "your", "from", "into", "about", "why", "how", "have", "you", "ek", "aur", "mein", "par", "hai", "kya"}
+    def _kw(txt: str) -> set[str]:
+        return {w for w in re.findall(r"[a-zA-Z0-9\u0900-\u097f]{3,}", txt.lower()) if w not in stop_w}
+
+    core_kw = _kw(f"{payload.get('topic', '')} {b0_nar}")
+    payoff_kw = _kw(" ".join(str(b.get("narration") or "") for b in beats[-2:]))
+    if core_kw and payoff_kw and not (core_kw & payoff_kw) and len(beats) >= 4:
+        # Semantic fallback: accept when final beats explain brain/time/reason/truth words
+        bridge_ok = bool(re.search(r"\b(?:because|reason|secret|physics|brain|mind|control|trick|never|actually)\b|क्योंकि|दिमाग|वजह|सच", " ".join(str(b.get("narration") or "") for b in beats[-2:]).lower()))
+        if not bridge_ok:
+            continuity_issues.append("Payoff fails to answer or connect back to the opening hook/topic.")
+            score -= 14
+            weak_beat_ids.append(str(beats[-1].get("beat_id") or f"beat_{len(beats)}"))
+
+    clamped = max(0, min(100, int(score)))
+    uniq_weak = list(dict.fromkeys(weak_beat_ids))
+    return {
+        "score": clamped,
+        "passed": clamped >= 80 and not hook_issues and not continuity_issues,
+        "hook_issues": hook_issues,
+        "cliche_hits": cliche_hits,
+        "continuity_issues": continuity_issues,
+        "weak_beat_ids": uniq_weak,
+    }
+
+
+def audit_script_logic_with_llm(
+    payload: dict[str, Any],
+    settings: Settings,
+    router: LLMRouter | None = None,
+    *,
+    language: str = "en",
+    genre: str = "auto",
+) -> tuple[dict[str, Any], dict[str, Any], bool]:
+    """Validate story logic, cause-and-effect continuity, and 3-second scroll-stop hook; rewrite weak beats cleanly."""
+    pre_report = evaluate_script_logic(payload, language=language)
+    has_llm = bool(getattr(settings, "gemini_api_key", "") or getattr(settings, "groq_api_key", "") or getattr(settings, "openrouter_api_key", ""))
+    needs_upgrade = pre_report["score"] < 88 or bool(pre_report["hook_issues"] or pre_report["continuity_issues"] or pre_report["cliche_hits"])
+    if not has_llm or (not needs_upgrade and len(payload.get("beats") or []) >= 5):
+        return payload, pre_report, False
+
+    own_router = router is None
+    active_router = router or LLMRouter(settings)
+    lang_note = (
+        "Keep spoken `narration` in crisp everyday Hindi (Devanagari script) and `caption`/`title_candidates` in natural Roman Hinglish."
+        if str(language).lower() in ("hi", "hinglish")
+        else "Keep `narration`, `caption`, and `title_candidates` in sharp natural English."
+    )
+    sys_p = (
+        "You are a ruthlessly logical YouTube Shorts Story Doctor & Retention Editor (RicksClips x Sambucha level).\n"
+        f"Genre: {genre}. {lang_note}\n"
+        "Audit the draft storyboard JSON and FIX EVERY ILLOGICAL PLOT HOLE, NON-SEQUITUR, OR WEAK HOOK:\n"
+        "1. **CAUSE -> EFFECT COHERENCE**: Every beat MUST happen FOR A CLEAR REASON caused by the previous beat. Never let events teleport randomly (e.g., if Beat 1 shows a ₹5,000 phone charge, Beat 2 MUST show why/how that trap worked — never jump randomly to unrelated markets or a police precinct!).\n"
+        "2. **3-SECOND STOP-SCROLL HOOK (Beat 1 <= 14 words)**: Open directly on a physical paradox, numerical anomaly, or relatable question using the Zeigarnik Open Loop. ZERO 'Once upon a time / Welcome / Ek din'.\n"
+        "3. **PAYOFF & SEAMLESS LOOP**: The final beats MUST logically explain the mystery/mechanism promised in Beat 1 and land a tight closing punchline or loop question (NO 'Like and subscribe' or 'You see').\n"
+        "4. **PRESERVE VISUAL GROUNDING**: Keep `setting`, `biome`, `story_objects`, `custom_props`, and `cues` accurately aligned to the fixed story (never keep stale wrong settings like `police_precinct` inside a shopping/psychology story!).\n"
+        "Return strict JSON matching the EXACT input schema."
+    )
+    usr_p = (
+        f"LOGIC AUDIT REPORT:\n{json.dumps(pre_report, ensure_ascii=False)}\n\n"
+        f"STORYBOARD JSON TO REPAIR & SHARPEN:\n{json.dumps(payload, ensure_ascii=False)}"
+    )
+    try:
+        upgraded, up_prov = active_router.complete_json(sys_p, usr_p)
+        if isinstance(upgraded, dict) and isinstance(upgraded.get("beats"), list) and len(upgraded["beats"]) >= 3:
+            upgraded.setdefault("llm_provider_used", payload.get("llm_provider_used") or up_prov)
+            post_report = evaluate_script_logic(upgraded, language=language)
+            if post_report["score"] >= pre_report["score"]:
+                notes_list = [str(n).strip() for n in (upgraded.get("fact_check_notes") or payload.get("fact_check_notes") or []) if str(n).strip()]
+                notes_list.append(f"Logic & Hook Doctor verified coherence (score={post_report['score']}/100).")
+                upgraded["fact_check_notes"] = notes_list
+                return upgraded, post_report, True
+    except Exception:
+        pass
+    finally:
+        if own_router:
+            active_router.close()
+    return payload, pre_report, False
+
+
 def audit_script_with_groq(
     payload: dict[str, Any],
     settings: Settings,
@@ -2649,7 +2886,8 @@ def audit_script_with_groq(
     try:
         raw = active_router._call_groq(sys_prompt, user_prompt)
         upgraded = _extract_json_block(raw)
-        if isinstance(upgraded, dict) and isinstance(upgraded.get("beats"), list) and upgraded["beats"]:
+        min_beats_keep = max(3, len(payload.get("beats") or []) - 1)
+        if isinstance(upgraded, dict) and isinstance(upgraded.get("beats"), list) and len(upgraded["beats"]) >= min_beats_keep:
             notes_list = [str(n).strip() for n in (upgraded.get("fact_check_notes") or payload.get("fact_check_notes") or []) if str(n).strip()]
             notes_list.append(f"Groq visualizability critic upgraded script (pre-score={report['score']}).")
             upgraded["fact_check_notes"] = notes_list
@@ -2720,6 +2958,101 @@ def _ensure_roman_hinglish_captions(payload: dict[str, Any], router: LLMRouter) 
                 b["caption"] = _phonetic_romanize(str(b["caption"]))
             if _DEVA_RE.search(str(b.get("headline") or "")):
                 b["headline"] = _phonetic_romanize(str(b["headline"]))[:70]
+
+
+_ROMAN_HINDI_TOKENS_RE = re.compile(
+    r"\b(?:mein|hai|hain|tha|thi|the|kuch|dino|log|logon|shamil|zyada|nachne|naach|achanak|"
+    r"bimari|rahasya|kehne|lage|jaadu|par|toh|aur|bhi|nahi|kya|kyun|lekin|phir|sab|usne|"
+    r"uske|uska|iski|iske|woh|yeh|ye|raha|rahe|rahi|gaya|gayi|gaye|laga|zaharile|khane|"
+    r"asar|wajah|hafte|ghatna|yaad|karte|dekhte|baaki|jaisa|ise|baad|pehle|samajh|bolte|"
+    r"dekh|karna|karne|kiya|karke|hogaya|hogayi|wali|wala|wale|ghar|shehar|raat)\b",
+    re.IGNORECASE,
+)
+
+
+def _needs_devanagari_narration(text: str) -> bool:
+    """Return True when a Hindi/Hinglish narration line contains Romanized Hindi words or lacks Devanagari."""
+    txt = str(text or "").strip()
+    if not txt:
+        return False
+    if len(_ROMAN_HINDI_TOKENS_RE.findall(txt)) >= 1:
+        return True
+    ascii_words = re.findall(r"[A-Za-z]{2,}", txt)
+    deva_chars = len(_DEVA_RE.findall(txt))
+    return len(ascii_words) >= 4 and deva_chars < 4
+
+
+def ensure_devanagari_hindi_narration(
+    payload: dict[str, Any],
+    router_or_settings: Any,
+) -> bool:
+    """Convert any Romanized Hindi words inside `beats[*].narration` to clean Devanagari Hindi for accurate TTS.
+
+    Returns True when any beat narration was updated. Preserves Roman Hinglish captions/titles untouched.
+    """
+    if not isinstance(payload, dict):
+        return False
+    beats = payload.get("beats") or []
+    changed = False
+    _eng_prefix_map = [
+        (re.compile(r"^\s*turns out[,:]?\s+", re.IGNORECASE), "दरअसल, "),
+        (re.compile(r"^\s*actually[,:]?\s+", re.IGNORECASE), "असल में, "),
+        (re.compile(r"^\s*then[,:]?\s+", re.IGNORECASE), "तभी "),
+        (re.compile(r"^\s*so[,:]?\s+", re.IGNORECASE), "तो "),
+        (re.compile(r"^\s*meanwhile[,:]?\s+", re.IGNORECASE), "उधर "),
+        (re.compile(r"^\s*basically[,:]?\s+", re.IGNORECASE), "मतलब "),
+    ]
+    dirty: dict[str, str] = {}
+    for idx, b in enumerate(beats):
+        if not isinstance(b, dict):
+            continue
+        nar = str(b.get("narration") or "").strip()
+        if re.search(r"[\u0900-\u097F]", nar):
+            for pat, repl in _eng_prefix_map:
+                if pat.search(nar):
+                    nar = pat.sub(repl, nar, count=1)
+                    b["narration"] = nar
+                    changed = True
+        if _needs_devanagari_narration(nar):
+            dirty[str(b.get("beat_id") or idx)] = nar
+    if not dirty:
+        return changed
+
+    own_router = not hasattr(router_or_settings, "complete_json")
+    active_router = LLMRouter(router_or_settings) if own_router else router_or_settings
+    try:
+        if not active_router.available_providers():
+            return False
+        sys_m = (
+            "Convert every spoken Indian Hindi / Hinglish line below into crystal-clear everyday Devanagari Hindi script (हिंदी) "
+            "so an Indian Hindi voice actor (hi-IN Neural / Gemini TTS) pronounces every word naturally.\n"
+            "- Rewrite ALL Romanized Hindi words cleanly in Devanagari (e.g. 'Kuch hi dino mein' -> 'कुछ ही दिनों में', "
+            "'Log kehne lage' -> 'लोग कहने लगे', 'zaharile khane' -> 'ज़हरीले खाने').\n"
+            "- Also write common English loanwords naturally in Devanagari phonetics when spoken inside a Hindi sentence "
+            "(e.g. 'husband' -> 'हस्बैंड', 'stress' -> 'स्ट्रेस', 'truck' -> 'ट्रक', 'coffee' -> 'कॉफ़ी') so the Hindi TTS voice stays fluent.\n"
+            "- Preserve exact meaning, numbers, quotes, punctuation, and conversational flow. Do NOT leave Romanized Hindi!\n"
+            "Return STRICT JSON mapping beat_id -> converted Devanagari string under `narrations`."
+        )
+        res, _ = active_router.complete_json(
+            sys_m,
+            json.dumps({"narrations": dirty}, ensure_ascii=False),
+        )
+        conv = res.get("narrations") if isinstance(res, dict) and isinstance(res.get("narrations"), dict) else res
+        if isinstance(conv, dict):
+            for idx, b in enumerate(beats):
+                if not isinstance(b, dict):
+                    continue
+                bid = str(b.get("beat_id") or idx)
+                new_val = str(conv.get(bid) or "").strip()
+                if new_val and _DEVA_RE.search(new_val) and new_val != str(b.get("narration") or "").strip():
+                    b["narration"] = new_val
+                    changed = True
+    except Exception:
+        pass
+    finally:
+        if own_router:
+            active_router.close()
+    return changed
 
 
 def generate_grounded_script(
@@ -2838,6 +3171,7 @@ def generate_grounded_script(
             f"{example_block}"
             "STORY CONTINUITY & COHERENCE RULES (CRITICAL — VIEWERS MUST UNDERSTAND EVERY BEAT!):\n"
             "- Write ONE continuous, connected story from Beat 1 to the final beat: every beat must pick up directly from the beat before it using natural story bridges.\n"
+            "- TITLE FIDELITY & LOGICAL CONTINUITY (CRITICAL): `title_candidates[0]` MUST match the ACTUAL twist/events in your beats (never promise money theft or events that never happen!). Never contradict physics across beats (e.g. if a door wouldn't open, don't throw something through that closed door on the next beat without opening/stepping inside!).\n"
             "- Keep character names consistent across beats! NEVER rename characters mid-story; make secondary cast (`cast[1]`) visually distinct from `cast[0]` with contrasting `outfit_color`, `shirt_style` (`overalls|vest|hoodie|suit`), `hat` (`cap|bowler|beret`), or `accessory` (`glasses|mustache`).\n"
             "- Move smoothly across **3 to 4 distinct visual locations/settings** per story (e.g., `apartment_room` -> `city_avenue` -> `cafe_street` -> `office_desk`) as scenes progress or flash back — NEVER trap every beat inside one static empty room! Create visual variety with 3-layer depth (foreground -> characters -> scenic background/roads/trees/buildings) plus switching `camera`, `action`, `mood`, `speak_mode`, and `cues`.\n"
             "NARRATOR vs CHARACTER SPEAKING RULE (CRITICAL — DO NOT LIP-FLAP DURING COMMENTARY!):\n"
@@ -2852,7 +3186,12 @@ def generate_grounded_script(
             "- NEVER use boring abstract text cards — use `shot_type: 'character_scene'` showing LIVE physical interaction + custom props, OR use `cutaway_document` / `cutaway_tag` ONLY when reading a handwritten note/recipe!\n"
             "- Populate BOTH `story_objects` (e.g. `television`, `doorbell_camera`, `lottery_ticket`, `projector`, `delivery_bag`, `smartphone`, `fountain`, `desk`, `sofa`, `newspaper`, `vault_door`, `car`, `server_rack`) AND rich labeled `custom_props` (`shape`: box|cylinder|sphere|cone|torus|arch|screen|plant|tree|vehicle|sign_board|story_card|shelf_rack|liquid_pour|paint_roller_wall|stopwatch_dial|swatch_card|floor_crack|bucket_bowl|table_counter|cell_bars|sun_disc|light_beam|glow_halo|nebula_cloud|foliage_cluster|water_ripples|planet_ringed, `label`: crisp readable label like '[money] $100 BILLS', '[bird] 20K EMUS', 'P-618', or 'PAINT SHOP', `color` hex, `x/y/z`, `sx/sy/sz`, `motion`: static|spin|bob|pour|drip|glide|sway|pulse|paint_stroke|tick|grow|travel_x|orbit|flicker_fade|trail) so every beat shows story-grounded visuals instead of empty rooms or placeholders!\n"
             "- NEVER leave held `document`, `blueprint`, `book`, `newspaper`, or `clipboard` props unlabelled: whenever a beat sets `prop` to one of those, ALWAYS populate `prop_text` with a crisp 1-3 word title grounded in the scene (e.g. 'CLASSIFIED', 'RETREAT ORDER', 'CASE #1932', 'BLUEPRINT')!\n"
-            "- Match `prop` (`none|paint_roller|stopwatch|swatch_card|paint_can|spear|shield|sword|candle|crown|camera|laptop|phone|flashlight|key|book|knife|plate|box|bottle|flower|coffee|microphone|money_bag|cash_stack|blueprint|document|trophy|wrench|magnifying_glass|megaphone|briefcase`) whenever a character holds something!\n"
+            "- Match `prop` (`none|paint_roller|stopwatch|swatch_card|paint_can|welding_torch|coffee_mug|wrench|spear|shield|sword|candle|crown|camera|laptop|phone|flashlight|key|book|knife|plate|box|bottle|flower|coffee|microphone|money_bag|cash_stack|blueprint|document|trophy|magnifying_glass|megaphone|briefcase`) whenever a character holds something!\n"
+            "- VISUAL SHOT-TABLE FIELDS (REQUIRED ON EVERY BEAT FOR CONCRETE 3D STAGING):\n"
+            "  * `action_verb`: Pick ONE universal physics verb (`hold_tool|emit_at_tip|launch_and_hit|move_along_path|point_or_inspect|react|intercept_and_land`) matching the physical verb in `narration` (e.g. welding sparks -> `emit_at_tip`, truck stopping -> `move_along_path`, wheel hitting a person -> `launch_and_hit`, catching falling people -> `intercept_and_land`, drinking coffee/holding wrench -> `hold_tool`, checking car tire -> `point_or_inspect`).\n"
+            "  * `action_target`: Exact tangible prop or actor name in `narration` (e.g. `truck`, `car_wheel`, `welding_torch`, `coffee_mug`, `snow_roof`, `falling_person`).\n"
+            "  * `biome`: Composable 3D zone (`town_street|snow_mountain|highway_road|workshop_garage|office_interior|police_precinct|outback_open|market_square`) matching THIS beat's setting.\n"
+            "  * `weather_fx`: `none|snow|rain|dust|sparks|steam|embers` matching climate or tool action.\n"
             "- Give characters distinct silhouettes & costumes (`body_build`: slim|average|heavy|muscular, `hat`: none|cap|top_hat|bowler|beret|hard_hat|captain|detective|crown, `shirt_style`: hoodie|casual|suit|vest|lab_coat|overalls|uniform|tank_top|apron, `hair_style`: short|spiky|parted|curly|bun|hoodie|bald, `skin_tone`: warm|tan|fair|deep). Optionally for alternate/fantasy worlds set `scale` (0.2-2.2, default 1.0), `power_aura` (''|fire|electric|psychic|shadow|ice|gold|shield), `float_y` (0.0-2.5), and `badge_text` (overhead tag <=16 chars).\n"
             "- Use expressive choreographed physical `action` (`chop|dig|operate|inspect|read|phone|recoil|walk|run|sit|drive|open_door|throw|pour|hold_card|drag|talk|dance|sweat|lean_in|peek|drop|nod|shiver|sneak|film|water_plant|type|whisper|shush|point|celebrate|panic|facepalm`) & `camera` (`top_down|prop_zoom|establishing_crane|crane_pullback|desk_closeup|impact_shake|over_shoulder|two_shot|close_up|dramatic_zoom|reaction_cut|dutch_tilt|orbit_pan|tracking_shot|handheld_shake|low_angle|wide_shot`)! Never keep characters statically talking — make every beat show a physical task or reaction!\n"
             "- ACTION FIDELITY RULE (CRITICAL): Match `action` strictly to what happens in that beat's `narration`—use calm grounded poses (`talk|nod|lean_in|point|hold_card|type|film|whisper`) unless the line literally says someone is dancing (`dance`), cheering (`celebrate`), screaming (`panic`), running (`run`), or shivering (`shiver`)!\n"
@@ -2910,6 +3249,10 @@ def generate_grounded_script(
             '      "camera": "establishing_crane",\n'
             '      "mood": "worried",\n'
             '      "action": "film",\n'
+            '      "action_verb": "point_or_inspect",\n'
+            '      "action_target": "balcony_plant",\n'
+            '      "biome": "town_street",\n'
+            '      "weather_fx": "none",\n'
             '      "prop": "phone",\n'
             '      "active_speaker": 0,\n'
             '      "cast": [\n'
@@ -2948,6 +3291,7 @@ def generate_grounded_script(
             "- NEVER use `cutaway_tag` or `cutaway_sign` flat posters! Use `shot_type: 'character_scene'` with live characters (`cast`) + 3D `story_objects` on every story beat (reserve `cutaway_newspaper` or `cutaway_document` strictly for at most 1 beat when reading an actual newspaper/order), and NEVER repeat the same `camera` on two consecutive beats.\n"
             "- On `character_scene` beats, keep `cast` names & outfits consistent across beats with 2 or 3 distinct characters wearing era-appropriate `hat` (none|top_hat|bowler|beret|hard_hat|captain|detective|crown), `outfit_color` (distinct vibrant hex), `shirt_style` (casual|suit|vest|stripes|lab_coat|overalls|apron|hoodie), and `accessory` (none|mustache|glasses|monocle|beard).\n"
             "- Set `speak_mode`: `'narrator'` for narrator storytelling lines and `'dialogue'` (+ `active_speaker` index) ONLY when a character speaks a quoted line out loud!\n"
+            "- VISUAL SHOT-TABLE FIELDS (REQUIRED ON EVERY BEAT): set `action_verb` (`hold_tool|emit_at_tip|launch_and_hit|move_along_path|point_or_inspect|react|intercept_and_land`), `action_target` (concrete object/actor), `biome` (`town_street|snow_mountain|highway_road|workshop_garage|office_interior|police_precinct|outback_open|market_square`), and `weather_fx` (`none|snow|rain|dust|sparks|steam|embers`) strictly matching what happens in `narration`!\n"
             "- Add 1-2 word-synced `cues` per beat (`{\"trigger_phrase\": \"...\", \"actor\": 0, \"action\": \"...\", \"mood\": \"...\", \"camera\": \"...\", \"sfx\": \"pop\"}`).\n"
             "- ACTION FIDELITY: Match `action` (`talk|walk|run|dance|whisper|shush|point|celebrate|panic|facepalm|stamp|recoil|sweat|lean_in|nod|film|type`) strictly to what happens in that beat's narration (use `dance` whenever characters dance!). Vary `scene_palette`, `camera`, `transition`, and `bg_crowd` (0 to 6) to match the story crowd.\n"
             "`prop` (none|phone|coffee|microphone|money_bag|cash_stack|blueprint|document|trophy|wrench|magnifying_glass|megaphone|crown|briefcase).\n"
@@ -2989,6 +3333,10 @@ def generate_grounded_script(
             '      "camera": "dramatic_zoom",\n'
             '      "mood": "smug",\n'
             '      "action": "point",\n'
+            '      "action_verb": "move_along_path",\n'
+            '      "action_target": "army_truck",\n'
+            '      "biome": "outback_open",\n'
+            '      "weather_fx": "dust",\n'
             '      "prop": "megaphone",\n'
             '      "active_speaker": 0,\n'
             '      "cast": [\n'
@@ -3092,11 +3440,13 @@ def generate_grounded_script(
                 if isinstance(b, dict) and (b.get("story_objects") or b.get("custom_props") or b.get("world_spec"))
             )
             has_good_visuals = visual_obj_beats >= max(3, int(len(draft_beats) * 0.65))
+            draft_logic_ok = evaluate_script_logic(draft_json, language=language)["passed"]
             if (
                 len(unique_narrs) >= len(draft_beats)
                 and len(unique_cams) >= 4
                 and len(unique_acts) >= 4
                 and hook_valid
+                and draft_logic_ok
                 and len(hook_candidates_scored) >= 5
                 and has_good_visuals
                 and not repeats_premise_flatly
@@ -3145,7 +3495,7 @@ def generate_grounded_script(
                 )
             try:
                 checked_json, provider = router.complete_json(critic_system, critic_prompt)
-                if isinstance(checked_json, dict) and len(checked_json.get("beats") or []) >= max(len(draft_beats or []), 6 if visual_style in ("cartoon", "remotion_kit") and aspect_ratio == AspectRatio.SHORTS else 3):
+                if isinstance(checked_json, dict) and len(checked_json.get("beats") or []) >= max(len(draft_beats or []), 6 if visual_style in ("cartoon", "remotion_kit", "ricks_v11") and aspect_ratio == AspectRatio.SHORTS else 3):
                     payload = checked_json
                 else:
                     payload = draft_json if len(draft_beats or []) > len((checked_json or {}).get("beats") or []) else checked_json
@@ -3168,7 +3518,9 @@ def generate_grounded_script(
                 exp_sys = (
                     "You are a RicksClips Shorts Pacing Editor. Expand this short script into 8 to 10 fast actable visual beats "
                     "(40-58s total, ~145-195 words total, Beat 1 <= 14 words hook, cause-and-effect middle with short bystander dialogue, "
-                    "clear visual mechanism reveal, sharp physical payoff ending on the last word with NO 'You see' cliché and NO CTA!). Strictly respect any corrections in `fact_check_notes` (NO false claims!). Return exact same JSON schema."
+                    "clear visual mechanism reveal, sharp physical payoff ending on the last word with NO 'You see' cliché and NO CTA!). "
+                    "Strictly respect any corrections in `fact_check_notes` (NO false claims!). Return exact same JSON schema.\n"
+                    f"{lang_block}"
                 )
                 exp_json, _ = router.complete_json(exp_sys, f"VERIFIED FACTS:\n{context}\n\nEXPAND TO 7-8 BEATS:\n{json.dumps(payload, ensure_ascii=False)}")
                 if isinstance(exp_json, dict) and len(exp_json.get("beats") or []) >= 6:
@@ -3262,6 +3614,34 @@ def generate_grounded_script(
             is_creative=is_creative,
             fallback_facts=fallback_facts,
         )
+        # Logical coherence & 3-second scroll-stop hook gate before visual/TTS synthesis
+        is_fake_test_key_logic = bool(settings.gemini_api_key) and len(settings.gemini_api_key) < 25
+        if aspect_ratio == AspectRatio.SHORTS:
+            logic_rep = evaluate_script_logic(payload, language=language)
+            if not is_fake_test_key_logic and not logic_rep["passed"]:
+                payload, logic_rep, logic_upgraded = audit_script_logic_with_llm(
+                    payload,
+                    settings,
+                    router=router,
+                    language=language,
+                    genre=resolved_genre,
+                )
+            else:
+                logic_upgraded = False
+            if logic_upgraded:
+                payload.setdefault("llm_provider_used", provider)
+                _sanitize_storyboard_payload(
+                    payload,
+                    valid_facts=valid_facts,
+                    valid_media=valid_media,
+                    visual_style=visual_style,
+                    is_creative=is_creative,
+                    fallback_facts=fallback_facts,
+                )
+            else:
+                notes_list = list(payload.get("fact_check_notes") or [])
+                notes_list.append(f"Logic gate: score={logic_rep['score']}/100, issues={len(logic_rep['continuity_issues']) + len(logic_rep['hook_issues'])}")
+                payload["fact_check_notes"] = notes_list
         if visual_style in ("cartoon", "remotion_kit", "ricks_v11"):
             payload, vis_report, upgraded_by_groq = audit_script_with_groq(
                 payload,
@@ -3286,13 +3666,18 @@ def generate_grounded_script(
         from creatoros.asset_library import resolve_and_cache_missing_assets
 
         resolve_and_cache_missing_assets(payload, settings, router=router)
-        if str(language or "").strip().lower() == "hinglish":
+        lang_low = str(language or "").strip().lower()
+        if lang_low in ("hi", "hinglish"):
+            ensure_devanagari_hindi_narration(payload, router)
+        if lang_low == "hinglish":
             _ensure_roman_hinglish_captions(payload, router)
 
+        _ensure_min_storyboard_beats(payload)
         script_out = VideoScript.model_validate(payload)
         return apply_style_profile_to_script(script_out, active_profile)
     except Exception:
-        if allow_template_fallback:
+        has_cloud_key = bool(settings.gemini_api_key or settings.groq_api_key or settings.openrouter_api_key)
+        if allow_template_fallback and not has_cloud_key:
             fb_script = build_grounded_template_script(dossier, aspect_ratio=aspect_ratio, language=language)
             return apply_style_profile_to_script(fb_script, active_profile, apply_visual_defaults=True)
         raise
@@ -3438,11 +3823,16 @@ def suggest_original_topics(
                 "a fresh DIVERSE MIX across 'In This World' Alternate Realities (tiny humans, superpowers, weird laws), Funny Comedy Skits, Horror Stories, Movie/Series Breakdowns, Plot Twists, Mysteries, and 'What If' scenarios (never repeat similar themes!)",
             )
             sys_msg = (
-                f"You are an elite RicksClips-style viral Shorts showrunner. Invent high-curiosity, LOGICAL story premises: {mode_desc}. "
+                f"You are an elite YouTube Shorts / Reels viral strategist (RicksClips x Sambucha level). Invent scroll-stopping, 100% LOGICAL story premises: {mode_desc}.\n"
+                "PROVEN STOP-SCROLL ARCHETYPES (65% swipe away in 3s unless frame 1 creates an immediate curiosity gap!):\n"
+                "1. EVERYDAY PARADOX: Why common things work counter-intuitively (airplane window pinholes, supermarket cart bait, decoy popcorn pricing).\n"
+                "2. WEIRD TRUE HISTORY / ENGINEERING: Real documented mysteries with bizarre physics (1518 dancing plague, 1919 molasses tsunami, Spite Houses).\n"
+                "3. PSYCHOLOGY MIRROR TEST: Relatable brain glitches everyone experiences (why walking into a room erases memory, why time flies while gaming vs crawls waiting).\n"
+                "4. CAUSE-AND-EFFECT 'WHAT IF': Grounded step-by-step physical chain reactions (World stops for 10s, Earth halts spin for 1s).\n"
                 "CRITICAL RULES FOR TOPICS (ZERO RANDOM NONSENSE!):\n"
-                "- Every premise MUST spark immediate 'WAIT WHY DID THAT HAPPEN?!' curiosity built on a real contradiction, clever human psychology, weird historical truth, or physical engineering mystery.\n"
-                "- Strictly BAN silly surreal slop (NO 'fridge ordering online from aliens', NO 'memory-eating mints', NO 'toaster superpowers').\n"
-                "- Keep every premise crisp (8 to 18 simple words) anchored in concrete visual actions/objects.\n"
+                "- Every premise MUST be 100% logically sound with a clear cause-and-effect twist — viewers must think 'Wait WHY?! I need to know!'\n"
+                "- Strictly BAN surreal nonsense slop (NO sentient appliances, NO magic mints, NO random gibberish, NO vague boring statements).\n"
+                "- Keep every premise crisp (8 to 16 concrete words) with strong visualizable nouns/locations.\n"
                 f"{lang_note}"
             )
             usr_msg = (
@@ -3454,11 +3844,22 @@ def suggest_original_topics(
             )
         data, _ = router.complete_json(sys_msg, usr_msg)
         picks = [str(t).strip() for t in data.get("topics", []) if str(t).strip()]
-        fresh = [t for t in picks if t.lower() not in blocked]
+        fresh = [t for t in picks if t.lower() not in blocked and is_coherent_topic_premise(t, story_mode=story_mode)[0]]
         if fresh:
             return fresh[:count]
     except Exception:
-        pass
+        if settings.gemini_api_key or settings.groq_api_key or settings.openrouter_api_key:
+            try:
+                data2, _ = router.complete_json(sys_msg, usr_msg)
+                picks2 = [
+                    str(t).strip()
+                    for t in data2.get("topics", [])
+                    if str(t).strip() and str(t).strip().lower() not in blocked and is_coherent_topic_premise(str(t), story_mode=story_mode)[0]
+                ]
+                if picks2:
+                    return picks2[:count]
+            except Exception:
+                pass
     finally:
         router.close()
 

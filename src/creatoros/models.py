@@ -249,6 +249,10 @@ class StoryboardBeat(BaseModel):
     staging: str = "dialogue_pair"
     speak_mode: Literal["narrator", "dialogue"] = "narrator"
     visual_focus: str = ""
+    action_verb: str = ""
+    action_target: str = ""
+    biome: str = ""
+    weather_fx: str = ""
     split_view: SplitViewSpec | None = None
     world_spec: WorldSpec | None = None
     story_objects: list[str] = Field(default_factory=list)

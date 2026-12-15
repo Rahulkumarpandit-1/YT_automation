@@ -40,7 +40,7 @@ export const POSES = {
   kneel_hammer_hit: { hands: [[0.65, -0.62], [0.66, 1.04]], drop: 0.50, spread: 0.08, rot: 10, rotSide: 1, head: 16, kneel: 1, kneelOne: 1, toolHand: 'R', grip: { obj: 'hammer', angle: 85, on: 'R' } },   // the hammer comes down on the work (the strike frame of kneel_hammer)
   sit:        { both: [0.24, 0.60], drop: 0.93, spread: 0.30, head: 2 },
   cheer:      { both: [0.92, -1.08], elbow: [0.74, -0.32], bow: 1, over: 1, head: 0 },   // both fists up and out, elbows bent (Rick cashier win)
-  sit_chair:  { both: [0.30, 0.52], drop: 0.50, spread: 0.12, head: 2, chair: 1 },   // CB 2026-11-11 (Rick seated cashier): on a chair/bench, thighs level forward in outfit colour, shins straight down                                // sitting on the floor, legs out
+  sit_chair:  { both: [0.30, 0.52], drop: 0.54, spread: 0.14, head: 2, chair: 1 },   // CB 2026-11-11 (Rick seated cashier): on a chair/bench, thighs level forward in outfit colour, shins straight down                                // sitting on the floor, legs out
   shrug:      { both: [0.78, -0.04], bow: 1.3, head: 9 },
   cool:       { both: [0.16, 0.60], bow: 1.0, rot: -3, legs: [[-10, 0, 0], [22, 0, 10]], head: -6 },           // weight on one leg, head cocked
   dust:       { both: 'centre', dy: 6, head: 5 },
@@ -146,7 +146,7 @@ export function applyPose(S, state, env) {
     else if (p.main === 'mouth') tgt[sMain] = [cx + sMain * 26 * env.headK, env.hy + 44 * env.headK];
     else if (p.main === 'besideHead') tgt[sMain] = [cx + sMain * (100 * env.headK + handR + 10), env.hy - 30];
     else if (Array.isArray(p.main)) tgt[sMain] = at(sMain, p.main);
-    if (p.chair && state.view !== 'side') p = { ...p, drop: 0.30 };   // CB 2026-11-11 23:49: seen from the front the shins come toward the lens, so the legs read LONGER (body sits higher, feet lower in the frame)
+    if (p.chair && state.view !== 'side') p = { ...p, drop: 0.44 };   // lowered onto seat cushion in 3/4 and front views so torso & knees sit visibly on chair seat
     if (p.drop) { const LL = (S.ground ?? 900) - (S.bodyBot ?? 640) + 13, d = p.drop * LL, sp = (p.spread || 0.1) * LL * 2; p = { ...p, dy: d, legs: p.kneel ? [[-sp * .5, d, 0], [sp * .5, d, 0]] : [[-sp, d, -sp * 1.5], [sp, d, sp * 1.5]] }; }
     if (p.drop && !p.kneel && state.view === 'side') {   /* CB 2026-11-12 00:10 lock: chair knees go forward only in the SIDE view; front/3-4 legs spread toward the lens (Rick cashier) */ const d = p.dy, sp = p.legs[1][0], dd = state.dir || 1; p = { ...p, legs: dd === -1 ? [[sp * 1.3, d, -sp * 1.5], [sp * .8, d, -sp * 1.1]] : [[sp * .8, d, sp * 1.1], [sp * 1.3, d, sp * 1.5]] }; }   // seated or crouched in profile: both knees point forward
     const legs = p.legs ? (state.dir === -1 ? [[-p.legs[1][0], p.legs[1][1], -p.legs[1][2]], [-p.legs[0][0], p.legs[0][1], -p.legs[0][2]]] : p.legs) : [[0, 0, 0], [0, 0, 0]];

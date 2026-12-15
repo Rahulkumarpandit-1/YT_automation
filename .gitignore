@@ -31,3 +31,8 @@ ricksclips-v11-kit/episodes/
 ricksclips-v11-kit/templates/vector2d_characters/views_golden/
 ricksclips-v11-kit/templates/vector2d_characters/sheets_png/
 ricksclips-v11-kit/templates/vector2d_characters/faces_png/
+
+# WinkLore cartoon-shorts-kit build & downloaded asset caches
+cartoon-shorts-kit/node_modules/
+cartoon-shorts-kit/public/
+cartoon-shorts-kit/out/

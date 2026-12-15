@@ -53,10 +53,27 @@ def load_youtube_credentials(settings: Settings, *, interactive: bool = False):
         return creds
 
     if creds and creds.expired and creds.refresh_token:
-        creds.refresh(Request())
-        token_path.parent.mkdir(parents=True, exist_ok=True)
-        token_path.write_text(creds.to_json(), encoding="utf-8")
-        return creds
+        try:
+            creds.refresh(Request())
+            token_path.parent.mkdir(parents=True, exist_ok=True)
+            token_path.write_text(creds.to_json(), encoding="utf-8")
+            return creds
+        except Exception as exc:
+            err_l = str(exc).lower()
+            if any(k in err_l for k in ("invalid_grant", "expired", "revoked", "token")):
+                # Clear dead cached refresh token so Studio does not stay falsely "Connected"
+                try:
+                    token_path.unlink(missing_ok=True)
+                except Exception:
+                    pass
+                creds = None
+                if not interactive:
+                    raise RuntimeError(
+                        "YouTube OAuth session expired or was revoked (invalid_grant). "
+                        "Open 'Publish & Automation' and click 'Connect YouTube Channel' to sign in again."
+                    ) from exc
+            else:
+                raise
 
     if not interactive:
         if _find_valid_secrets_file(settings) is not None:
@@ -357,6 +374,79 @@ def build_rich_youtube_description(
     return "\n\n".join(s for s in sections if s.strip())[:5000]
 
 
+YOUTUBE_CATEGORIES: list[dict[str, str]] = [
+    {"id": "1", "label": "Film & Animation"},
+    {"id": "23", "label": "Comedy"},
+    {"id": "24", "label": "Entertainment"},
+    {"id": "27", "label": "Education"},
+    {"id": "28", "label": "Science & Technology"},
+    {"id": "22", "label": "People & Blogs"},
+    {"id": "20", "label": "Gaming"},
+]
+
+
+def build_youtube_metadata_payload(
+    script: VideoScript | None,
+    job: Any,
+    settings: Settings,
+    *,
+    meta: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Compute complete YouTube Studio metadata dict honoring saved user overrides in `job_meta.json`."""
+    meta = dict(meta or {})
+    saved = dict(meta.get("youtube_metadata") or {})
+    is_shorts = job.aspect_ratio == AspectRatio.SHORTS
+
+    if script is not None:
+        default_title = (script.title_candidates[0] if script.title_candidates else job.topic).strip()[:100]
+        default_tags = [h.lstrip("#") for h in (script.hashtags or []) if h.strip()]
+        default_desc = build_rich_youtube_description(script, job, meta=meta)
+    else:
+        default_title = str(job.topic or "Untitled Short").strip()[:100]
+        default_tags = ["animation", "storytime", "shorts"]
+        default_desc = str(job.topic or "")
+
+    title = str(saved.get("title") or default_title).strip()[:100] or default_title
+    desc = str(saved.get("description") or default_desc).strip()[:5000] or default_desc
+    raw_tags = saved.get("tags")
+    if isinstance(raw_tags, list) and raw_tags:
+        tags = [str(t).strip().lstrip("#") for t in raw_tags if str(t).strip()][:20]
+    else:
+        tags = default_tags[:20]
+
+    if is_shorts:
+        if not any(t.lower() == "shorts" for t in tags):
+            tags.insert(0, "shorts")
+        if "#shorts" not in desc.lower():
+            desc = f"{desc} #shorts".strip()[:5000]
+
+    vis_style = str(meta.get("visual_style") or "").lower()
+    story_m = str(meta.get("story_mode") or "").lower()
+    lang_m = str(meta.get("language") or "en").lower()
+    default_lang = str(saved.get("default_audio_language") or ("hi" if lang_m in ("hi", "hinglish") else "en")).strip() or "en"
+
+    cat_id = str(saved.get("category_id") or "").strip()
+    if not cat_id:
+        cat_id = settings.youtube_category_id
+        if cat_id == "28":
+            if story_m == "comedy_skit":
+                cat_id = "23"
+            elif vis_style == "cartoon" or is_shorts:
+                cat_id = "1"
+
+    made_for_kids = bool(saved.get("made_for_kids", False))
+    return {
+        "title": title[:100],
+        "description": desc[:5000],
+        "tags": tags[:15],
+        "category_id": cat_id,
+        "made_for_kids": made_for_kids,
+        "default_audio_language": default_lang,
+        "title_candidates": list(script.title_candidates) if script is not None else [title],
+        "category_options": YOUTUBE_CATEGORIES,
+    }
+
+
 class YouTubePublisher:
     """Uploads QA-passed videos via YouTube Data API v3 and applies thumbnails safely."""
 
@@ -384,6 +474,12 @@ class YouTubePublisher:
         allow_unpassed_qa: bool = False,
         poll_interval_sec: float = 4.0,
         max_poll_attempts: int = 12,
+        title_override: str | None = None,
+        description_override: str | None = None,
+        tags_override: list[str] | None = None,
+        category_id_override: str | None = None,
+        made_for_kids: bool | None = None,
+        default_audio_language: str | None = None,
     ) -> PublishedVideoRecord:
         """Upload `final_video.mp4` for `job_id`, wait for processing, and set thumbnail."""
         job = self.job_store.get_job(job_id)
@@ -407,37 +503,24 @@ class YouTubePublisher:
             except Exception:
                 meta = {}
 
-        if script_path.exists():
-            script = VideoScript.model_validate_json(script_path.read_text(encoding="utf-8"))
-            title = script.title_candidates[0][:100]
-            tags = [h.lstrip("#") for h in script.hashtags]
-            desc = build_rich_youtube_description(script, job, meta=meta)
-        else:
-            title = job.topic[:100]
-            tags = ["animation", "storytime", "shorts"]
-            desc = job.topic
-
+        script = VideoScript.model_validate_json(script_path.read_text(encoding="utf-8")) if script_path.exists() else None
+        yt_payload = build_youtube_metadata_payload(script, job, self.settings, meta=meta)
+        title = (title_override.strip()[:100] if title_override and title_override.strip() else yt_payload["title"])
+        desc = (description_override.strip()[:5000] if description_override and description_override.strip() else yt_payload["description"])
+        tags = [str(t).strip().lstrip("#") for t in tags_override if str(t).strip()][:15] if tags_override is not None else yt_payload["tags"]
         is_shorts = job.aspect_ratio == AspectRatio.SHORTS
         if is_shorts:
             if not any(t.lower() == "shorts" for t in tags):
                 tags.insert(0, "shorts")
             if "#shorts" not in desc.lower():
                 desc = f"{desc} #shorts".strip()[:5000]
-
-        vis_style = str(meta.get("visual_style") or "").lower()
-        story_m = str(meta.get("story_mode") or "").lower()
-        lang_m = str(meta.get("language") or "en").lower()
-        audio_lang = "hi" if lang_m in ("hi", "hinglish") else "en"
-        cat_id = self.settings.youtube_category_id
-        if cat_id == "28":
-            if story_m == "comedy_skit":
-                cat_id = "23"
-            elif vis_style == "cartoon" or is_shorts:
-                cat_id = "1"
+        cat_id = (category_id_override.strip() if category_id_override and category_id_override.strip() else yt_payload["category_id"])
+        audio_lang = (default_audio_language.strip() if default_audio_language and default_audio_language.strip() else yt_payload["default_audio_language"])
+        kids_flag = bool(made_for_kids) if made_for_kids is not None else bool(yt_payload["made_for_kids"])
 
         status_body: dict[str, Any] = {
             "privacyStatus": privacy_status.value,
-            "selfDeclaredMadeForKids": False,
+            "selfDeclaredMadeForKids": kids_flag,
         }
         if scheduled_publish_at and privacy_status == PublishStatus.PRIVATE:
             status_body["publishAt"] = scheduled_publish_at
