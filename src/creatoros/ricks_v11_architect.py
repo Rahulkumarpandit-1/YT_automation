@@ -5,9 +5,60 @@ import json
 import logging
 import math
 import re
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+_ASSETS_MANIFEST_PATH = Path(__file__).resolve().parents[2] / "assets" / "models" / "manifest.json"
+
+
+def _load_glb_manifest_models() -> dict[str, dict[str, Any]]:
+    """Return `models` dict from `assets/models/manifest.json` (key -> entry)."""
+    try:
+        data = json.loads(_ASSETS_MANIFEST_PATH.read_text(encoding="utf-8"))
+        models = data.get("models")
+        if isinstance(models, dict):
+            return models
+    except Exception:
+        pass
+    return {}
+
+
+def _preload_glbs_for_story(
+    script: VideoScript,
+    places: dict[str, Any] | None = None,
+    place_specs: dict[str, Any] | None = None,
+) -> list[str]:
+    """Select CC0 `.glb` keys from `assets/models/manifest.json` needed by this story for synchronous film.js preload."""
+    models = _load_glb_manifest_models()
+    if not models:
+        return []
+    parts: list[str] = [str(script.topic or "")]
+    for b in script.beats or []:
+        parts.append(str(getattr(b, "narration", "") or ""))
+        parts.append(str(getattr(b, "setting", "") or ""))
+        parts.extend(str(o) for o in (getattr(b, "story_objects", None) or []))
+    for pk, pv in (place_specs or {}).items():
+        if isinstance(pv, dict):
+            parts.append(f"{pk} {pv.get('biome', '')} {pv.get('set_brief', '')}")
+            for pr in (pv.get("props") or []):
+                if isinstance(pr, dict):
+                    parts.append(f"{pr.get('name', '')} {pr.get('desc', '')}")
+    for pk in (places or {}):
+        parts.append(str(pk))
+    hay = " ".join(parts).lower()
+    matched: list[str] = []
+    for key, entry in models.items():
+        if not isinstance(entry, dict) or not entry.get("file"):
+            continue
+        aliases = [key.replace("_", " ")] + [str(a).lower() for a in (entry.get("aliases") or [])]
+        if any(re.search(rf"\b{re.escape(al)}s?\b", hay) for al in aliases if len(al) >= 3):
+            if key not in matched:
+                matched.append(key)
+    if any(k in hay for k in ("airplane", "airliner", "flight", "aircraft", "aircraft_cabin", "window seat", "हवाई जहाज", "विमान")) and "airplane" in models and "airplane" not in matched:
+        matched.insert(0, "airplane")
+    return matched[:8]
 
 from creatoros.config import Settings
 from creatoros.fallbacks import record_fallback
@@ -383,6 +434,13 @@ def classify_v11_place(sb: StoryboardBeat | None, topic: str) -> dict[str, str]:
 
     # Prioritize explicit scene / object signals BEFORE sb.biome so stale LLM biome tags never force rooms onto streets!
     biome = (getattr(sb, "biome", "") or "").strip().lower() if sb else ""
+    if biome == "xray_cutaway" or setting == "xray_cutaway" or any(k in beat_txt for k in ("xray_cutaway", "cutaway", "x-ray", "xray", "cross section", "cross-section", "three panes", "3 panes", "three layers", "3 layers", "acrylic pane", "bleed hole", "inner pane", "outer pane", "middle pane", "breather hole", "equalizes cabin pressure", "pressure equal", "तीन लेयर", "केबिन प्रेशर")):
+        return {"kind": "xray_cutaway", "light": "studio_dark", "sky_kind": "night-storm", "biome": "xray_cutaway"}
+    if biome == "aircraft_cabin" or setting == "aircraft_cabin" or (
+        any(k in beat_txt for k in ("airplane window", "plane window", "aircraft window", "cabin", "passenger seat", "inflight", "in-flight", "mid-air", "mid air", "35,000 feet", "cruising altitude", "aisle seat", "window seat", "हवाई जहाज", "विमान"))
+        and not any(t in beat_txt for t in ("terminal", "check-in", "check_in", "boarding gate", "baggage", "airport lobby"))
+    ):
+        return {"kind": "aircraft_cabin", "light": "interior", "sky_kind": "clear-day", "biome": "aircraft_cabin"}
     if any(k in beat_txt for k in ("pulled into the screen", "inside the game", "game world", "video_game_screen", "gold_coin", "shiny_trophy", "explosions", "rewards", "arcade", "गेम की दुनिया")):
         return {"kind": "game_world", "light": "day", "sky_kind": "sunrise", "biome": "game_world"}
     if any(k in beat_txt for k in ("shopping mall", "shopping_mall", "mall plaza", "escalator", "department store", "boutique", "food court", "mall ", "मॉल", "शॉपिंग")):
@@ -402,6 +460,10 @@ def classify_v11_place(sb: StoryboardBeat | None, topic: str) -> dict[str, str]:
             return {"kind": "gaming_bedroom", "light": "interior", "sky_kind": "clear-day", "biome": "gaming_bedroom"}
         return {"kind": "office", "light": "interior", "sky_kind": "clear-day", "biome": "office_interior"}
 
+    if biome == "xray_cutaway":
+        return {"kind": "xray_cutaway", "light": "studio_dark", "sky_kind": "night-storm", "biome": "xray_cutaway"}
+    if biome == "aircraft_cabin":
+        return {"kind": "aircraft_cabin", "light": "interior", "sky_kind": "clear-day", "biome": "aircraft_cabin"}
     if biome == "shopping_mall":
         return {"kind": "shopping_mall", "light": "interior", "sky_kind": "clear-day", "biome": "shopping_mall"}
     if biome == "airport_terminal":
@@ -662,7 +724,11 @@ def build_deterministic_set_js(
     hint_biome = str(place_spec.get("biome") or next((getattr(b, "biome", "") for b in beat_hints if getattr(b, "biome", "")), "") or "").lower()
     hint_wfx = str(place_spec.get("weather_fx") or next((getattr(b, "weather_fx", "") for b in beat_hints if getattr(b, "weather_fx", "")), "") or "none").lower()
     if not hint_biome:
-        if any(w in blob for w in ("snow", "ice", "winter", "mountain", "frost", "arctic", "बर्फ")):
+        if any(w in f"{place_key} {blob}".lower() for w in ("xray_cutaway", "cutaway", "x-ray", "cross section", "three panes", "3 panes", "bleed hole", "equalizes cabin pressure")):
+            hint_biome = "xray_cutaway"
+        elif any(w in f"{place_key} {blob}".lower() for w in ("aircraft_cabin", "airplane window", "plane window", "cabin", "mid-air", "window seat")):
+            hint_biome = "aircraft_cabin"
+        elif any(w in blob for w in ("snow", "ice", "winter", "mountain", "frost", "arctic", "बर्फ")):
             hint_biome = "snow_mountain"
         elif any(w in blob for w in ("shopping mall", "mall", "escalator", "boutique", "department store")):
             hint_biome = "shopping_mall"
@@ -689,20 +755,22 @@ def build_deterministic_set_js(
         elif any(w in blob for w in ("town", "street", "city", "neighborhood", "painter", "roof")):
             hint_biome = "town_street"
     place_blob = " ".join([b.narration for b in beat_hints] + [" ".join(b.story_objects or []) for b in beat_hints]).lower()
-    is_explicit_outdoor = any(
+    is_cutaway_stage = hint_biome == "xray_cutaway" or str(place_spec.get("light") or "").lower() == "studio_dark"
+    is_explicit_outdoor = (not is_cutaway_stage) and any(
         k in f"{place_key} {kind}".lower()
         for k in ("street", "avenue", "road", "highway", "town", "village", "square", "market", "park", "mountain", "snow", "outback", "exterior", "game_world")
     )
     beat_indoor_hint = any(
-        str(getattr(b, "setting", "") or "").lower() in ("library_hall", "office_desk", "office_interior", "apartment_room", "workshop_lab", "blacksmith_shop", "courtroom", "vault_bank", "study", "gaming_bedroom", "living_room")
-        or str(getattr(b, "biome", "") or "").lower() in ("scholar_study", "office_interior", "diner_interior", "workshop_garage", "police_precinct", "gaming_bedroom", "living_room")
+        str(getattr(b, "setting", "") or "").lower() in ("library_hall", "office_desk", "office_interior", "apartment_room", "workshop_lab", "blacksmith_shop", "courtroom", "vault_bank", "study", "gaming_bedroom", "living_room", "aircraft_cabin")
+        or str(getattr(b, "biome", "") or "").lower() in ("scholar_study", "office_interior", "diner_interior", "workshop_garage", "police_precinct", "gaming_bedroom", "living_room", "aircraft_cabin")
         for b in beat_hints
     )
     is_indoor_place = (not is_explicit_outdoor) and (
-        hint_biome in ("workshop_garage", "diner_interior", "office_interior", "police_precinct", "scholar_study", "gaming_bedroom", "living_room", "shopping_mall", "airport_terminal", "hospital_clinic")
+        is_cutaway_stage
+        or hint_biome in ("workshop_garage", "diner_interior", "office_interior", "police_precinct", "scholar_study", "gaming_bedroom", "living_room", "shopping_mall", "airport_terminal", "hospital_clinic", "aircraft_cabin")
         or str(place_spec.get("light") or "").lower() == "interior"
         or beat_indoor_hint
-        or any(k in place_key.lower() for k in ("office", "garage", "diner", "cafe", "interior", "police", "room", "study", "archive", "library", "hall", "apartment", "gaming", "living", "waiting", "mall", "airport", "terminal", "hospital", "clinic", "museum", "gym", "bakery", "bank", "hotel", "cinema", "school"))
+        or any(k in place_key.lower() for k in ("office", "garage", "diner", "cafe", "interior", "police", "room", "study", "archive", "library", "hall", "apartment", "gaming", "living", "waiting", "mall", "airport", "terminal", "hospital", "clinic", "museum", "gym", "bakery", "bank", "hotel", "cinema", "school", "cabin", "cutaway"))
     )
     if any(k in place_blob for k in ("pulled into", "inside the game", "explosions", "rewards", "colourful", "colorful")) and hint_biome != "gaming_bedroom":
         hint_biome = "game_world"
@@ -858,7 +926,30 @@ def build_deterministic_set_js(
     anchors.shopping_cart = [1.55, 1.85, 0.5];
   }""")
         env_spec_js = json.dumps({"indoor": is_indoor_place, "biome": hint_biome}, ensure_ascii=False)
-        if custom_parts_payload:
+        if is_cutaway_stage:
+            extra_blocks.append("""  if (typeof sculpt.layeredWindowCutaway === 'function') {
+    const cutWin = sculpt.layeredWindowCutaway({ accent: '#38bdf8', layers: 3 });
+    cutWin.group.name = 'layered_window';
+    cutWin.group.position.copy(B2T([0.0, 1.80, 0.0]));
+    scene.add(cutWin.group);
+    anchors.layered_window = [0.0, 1.80, 1.15];
+    anchors.bleed_hole = [0.0, 1.80, 0.72];
+    anchors.cabin_pressure = [0.0, 1.80, 1.15];
+    const airflow = typeof sculpt.flowParticles === 'function' ? sculpt.flowParticles({ from: [0, 1.12, -1.25], to: [0, 0.72, -2.28], color: '#38bdf8', count: 20 }) : null;
+    if (airflow) scene.add(airflow.group);
+    const pressureArr = typeof sculpt.forceArrows === 'function' ? sculpt.forceArrows({ count: 5, color: '#ef4444', yBase: 1.25, zStart: -0.95, zEnd: -1.42, flipDir: true }) : null;
+    if (pressureArr) scene.add(pressureArr.group);
+    customAnimated.push({
+      update: (f, t) => {
+        const uExplode = 0.85 + 0.45 * Math.sin(t * 0.9);
+        cutWin.setExplode(uExplode);
+        cutWin.setStress(true, t);
+        if (airflow) airflow.update(f, t);
+        if (pressureArr) pressureArr.update(f, t);
+      }
+    });
+  }""")
+        elif custom_parts_payload:
             extra_blocks.append(f"""  const customParts = {json.dumps(custom_parts_payload, ensure_ascii=False)};
   if (customParts.length && typeof sculpt.fromParts === 'function') {{
     const dynObj = sculpt.fromParts(customParts, {{ name: 'story_custom_prop', scale: 0.9 }});
@@ -1521,12 +1612,13 @@ def generate_v11_set_js(
     sky_kind = str(place_spec.get("sky_kind") or (blueprint_place or {}).get("sky_kind") or "clear-day")
     biome_hint = str((blueprint_place or {}).get("biome") or place_spec.get("biome") or "town_street")
     weather_hint = str((blueprint_place or {}).get("weather_fx") or place_spec.get("weather_fx") or "none")
-    indoor_flag = light_mode == "interior" or any(
+    indoor_flag = light_mode in ("interior", "studio_dark") or any(
         w in f"{place_key} {biome_hint}".lower()
         for w in (
             "room", "office", "police", "desk", "interior", "notebook", "shop", "lab", "court",
             "diner", "cafe", "kitchen", "house", "garage", "workshop", "cabin", "clinic", "store", "hall",
             "mall", "airport", "terminal", "hospital", "museum", "gym", "bakery", "bank", "hotel", "cinema", "school",
+            "aircraft_cabin", "xray_cutaway", "cutaway",
         )
     )
     _out_only = ("asphalt", "highway", "median", "storefront", "axle", "truck", "sedan", "street", "road", "fence", "market_stall")
@@ -1592,9 +1684,9 @@ MANDATORY TECHNICAL & QUALITY RULES (FOLLOW 100%):
 2. **OPEN ACTOR STAGE CORRIDOR (CRITICAL COLLISION RULE):** NEVER place vehicles, tables, desks, raised curbs, or solid obstacles inside the actor standing corridor `x in [-1.25, 0.35], y in [-1.2, 1.15]` or camera corridors (`y < 0`)! ALL ground/sidewalk slabs in front (`y < 2.2`) MUST have their TOP surface strictly at **`z = 0.0`** (`BoxGeometry(w, 0.2, d)` placed at `B2T([x, y, -0.1])`, NEVER `z > 0`!) so character feet and tires sit cleanly ON TOP of the floor, never clipped by a raised curb! Place large vehicles/desks cleanly to the RIGHT-BACK (`x >= 2.0, y >= 2.05` sideways along X!) or behind actors at `y >= 2.25`! Put room walls behind characters at `y >= 4.2` and flanking walls at `x = +/-5.0`, with smooth matte `toon('#f2efe8')` ceiling at `z = 5.8` if indoors.
 3. Exact `look3d.mjs` + `sculpt3d.mjs` signatures (MUST follow EXACT argument types!):
    - `const {{ B2T, toon, pbr, relief, sky, trees, fx, sculpt, partFx, zones }} = ctx;`
-- **COMPOSABLE BIOME & WEATHER FOUNDATION (RECOMMENDED):** Start with `const zoneRes = zones.build({{ zone: {json.dumps(biome_hint)}, weather: {json.dumps(weather_hint)}, label: {json.dumps(re.sub(r'^(?:place|scene|room|zone)_+', '', str(place_key).strip(), flags=re.IGNORECASE).replace('_', ' ').upper()[:14] or 'SCENE')}, envSpec: {{ indoor: {str(indoor_flag).lower()} }} }});` (`zone` in `'town_street'|'bus_stop'|'snow_mountain'|'highway_road'|'workshop_garage'|'diner_interior'|'office_interior'|'gaming_bedroom'|'living_room'|'game_world'|'shopping_mall'|'airport_terminal'|'hospital_clinic'|'police_precinct'|'outback_open'|'market_square'|'<any_custom_venue_slug>'`), keep the central actor corridor clear, and ALWAYS call `zoneRes.update(f, t);` inside `update(f, t)` so snow/rain/dust/clocks/escalators animate! Merge `...zoneRes.anchors` into your returned `anchors`.
-   - **NO DUPLICATE INTERIORS / NO FLOATING DESKS / SAFE APIs:** For enclosed interior zones (`gaming_bedroom`, `office_interior`, `living_room`, `diner_interior`, `scholar_study`, `workshop_garage`, `shopping_mall`, `airport_terminal`, `hospital_clinic`, `police_precinct`, and `auto_environment`), `zones.build()` ALREADY builds the complete furnished room, sky window, floor, chair, desk/counters/escalator/airplane/bed, and lighting without clipping! NEVER build duplicate custom floors, walls, ceilings, or extra desks (`sculpt.desk`, `BoxGeometry` tabletops) over `zones.build()`. Place tabletop items (`laptop`, `coffeeMug`, `controller`) at desk surface `z = 0.78` (`anchors.desk_center`), NEVER at `z = 0.0` (floor) and NEVER floating above `z = 1.0`. NEVER call `partFx.sparkBurst` (it does not exist); always guard `if (typeof obj.animate === 'function') obj.animate(t);`.
-   - **NEW SCULPTED BUILDERS AVAILABLE (`sculpt.*`):** `sculpt.airplane(...)`, `sculpt.mallShowcase(...)`, `sculpt.escalator(...)`, `sculpt.checkInCounter(...)`, `sculpt.luggageCart(...)`, `sculpt.shelfAisle(...)`, `sculpt.hospitalBed(...)`, `sculpt.brainHolo(...)`, `sculpt.shoppingCart(...)`, `sculpt.dualClocks(...)`, plus `sculpt.fromParts([...], {{ name }})` for ANY unseen story object!
+- **COMPOSABLE BIOME & WEATHER FOUNDATION (RECOMMENDED):** Start with `const zoneRes = zones.build({{ zone: {json.dumps(biome_hint)}, weather: {json.dumps(weather_hint)}, label: {json.dumps(re.sub(r'^(?:place|scene|room|zone)_+', '', str(place_key).strip(), flags=re.IGNORECASE).replace('_', ' ').upper()[:14] or 'SCENE')}, envSpec: {{ indoor: {str(indoor_flag).lower()} }} }});` (`zone` in `'town_street'|'bus_stop'|'snow_mountain'|'highway_road'|'workshop_garage'|'diner_interior'|'office_interior'|'gaming_bedroom'|'living_room'|'game_world'|'shopping_mall'|'airport_terminal'|'aircraft_cabin'|'xray_cutaway'|'hospital_clinic'|'police_precinct'|'outback_open'|'market_square'|'<any_custom_venue_slug>'`), keep the central actor corridor clear, and ALWAYS call `zoneRes.update(f, t);` inside `update(f, t)` so snow/rain/dust/clocks/escalators animate! Merge `...zoneRes.anchors` into your returned `anchors`.
+   - **NO DUPLICATE INTERIORS / NO FLOATING DESKS / SAFE APIs:** For enclosed interior zones (`gaming_bedroom`, `office_interior`, `living_room`, `diner_interior`, `scholar_study`, `workshop_garage`, `shopping_mall`, `airport_terminal`, `aircraft_cabin`, `xray_cutaway`, `hospital_clinic`, `police_precinct`, and `auto_environment`), `zones.build()` ALREADY builds the complete furnished room, sky window, floor, chair, desk/counters/escalator/airplane/bed/cutaway-pedestal, and lighting without clipping! NEVER build duplicate custom floors, walls, ceilings, or extra desks (`sculpt.desk`, `BoxGeometry` tabletops) over `zones.build()`. Place tabletop items (`laptop`, `coffeeMug`, `controller`) at desk surface `z = 0.78` (`anchors.desk_center`), NEVER at `z = 0.0` (floor) and NEVER floating above `z = 1.0`. NEVER call `partFx.sparkBurst` (it does not exist); always guard `if (typeof obj.animate === 'function') obj.animate(t);`.
+   - **NEW SCULPTED, GLB & CUTAWAY BUILDERS AVAILABLE (`sculpt.*`):** `sculpt.glbModel('airplane'|'car_sedan'|'truck'|'laptop'|'chair'|'desk'|'sofa'|'tv_screen'|'vault_safe'|'robot_drone'|'camera_rig', {{ targetHeight, toonify: true }})`, `sculpt.layeredWindowCutaway({{ accent: '#38bdf8', layers: 3 }})`, `sculpt.flowParticles({{ from, to, color, count }})`, `sculpt.forceArrows({{ count, color, yBase }})`, `sculpt.airplane(...)`, `sculpt.mallShowcase(...)`, `sculpt.escalator(...)`, `sculpt.checkInCounter(...)`, `sculpt.luggageCart(...)`, `sculpt.shelfAisle(...)`, `sculpt.hospitalBed(...)`, `sculpt.brainHolo(...)`, `sculpt.shoppingCart(...)`, `sculpt.dualClocks(...)`, plus `sculpt.fromParts([...], {{ name }})` for ANY unseen story object!
    - **BRIGHT LIGHTING, SITTING SEATS, LAPTOPS, GAMING & CLOCKS:** Keep indoor rooms well-lit (`#f5efe6`, `#e2e8f0`, `#ffffff`). Outdoor scenes automatically get sunlit sky + clouds (`sunrise`, `golden-sunset`, `clear-day`). Whenever adding seats/clocks not already in `zoneRes.anchors`, place `sculpt.chair` at `[0.08, 0.92, 0]`, `sculpt.desk` at `[0.95, 1.62, 0]`, ALWAYS use **`sculpt.wallClock({{ radius: 0.44, hour: 4.0, label: 'CLOCK' }})`** at `[-0.35, 4.16, 2.45]` (NEVER build blank white square `PlaneGeometry` clocks!), and `sculpt.gameWorldVfx(...)`!
    - **GROUNDED `z = 0.0` & TRANSPARENT WINDOWS & BRIGHT PALETTE:** ALL `sculpt.desk`, `sculpt.crate`, `sculpt.fence`, `sculpt.tire`, `sculpt.truck`, `sculpt.sedan`, `sculpt.streetShop` ALREADY sit on `y=0` — place every booth, desk, table, truck, and tire on the floor at `B2T([x, y, 0.0])` (NEVER `z=0.8`!). NEVER build a window out of opaque dark `toon('#1e293b')` boxes (use transparent blue pane `transparent: true, opacity: 0.35`, or rely on `zones.build`). Keep rooms brightly lit (`#f5efe6`, `#fef3c7`).{indoor_rule}
    - **`relief(kind, hex, opts)`**: 1st arg MUST be a preset string `'stone'|'cobble'|'brick'|'wood'|'mud'|'bark'|'grass'|'tile'|'plaster'`, 2nd arg hex `'#888888'`, 3rd optional `{{ scale: 1.4 }}`.
@@ -1890,8 +1982,9 @@ AVAILABLE KINETIC MOVES (`m:<id>`) & IK POSES (PREFER `m:pieces/*` FOR OBJECT CO
 SPATIAL & CAMERA RULES:
 - Plan coordinates: metres, Z up (`z=0` is ground), +Y deeper away from camera, X left(-)/right(+). Standing characters have `z=0` (`~1.75m` tall, `y` around `0.25..1.05`).
 - **OPEN ACTOR STAGE CORRIDOR:** Keep standing actors inside `x in [-1.05, 0.35], y in [0.25, 1.05]`. Place large vehicles, counters, or desks cleanly to the RIGHT-BACK (`x >= 1.75, y >= 1.85`) or behind actors (`y >= 2.20`) so actors NEVER stand inside a hull, shop wall, or fountain! Place buildings & `streetShop` back at `y >= 4.6`, and fountains/monuments at `y >= 3.6` or `|x| >= 2.4` so foreground dancers (`y = 0.5..1.8`) are 100% unclipped! Keep interactive prop points (the hero prop the character touches, a screen, a notebook) on the actor-facing edge around `x in [0.25, 0.85], y in [1.20, 1.65]`.
-- Places (`places`): Design **2 to 5** visually distinct story locations/lighting changes matching the script progression. Whenever a story shifts between indoor (`gaming_bedroom`/`living_room`/`diner_interior`/`office_interior`/`workshop_garage` with `light: "interior"`, `sky_kind: "clear-day"`) and outdoor (`town_street`/`highway_road`/`game_world` with bright daylight/sunrise/sunset `light: "day"|"sunrise"|"golden"`, `sky_kind: "clear-day"|"sunrise"|"golden-sunset"`), ALWAYS create SEPARATE `places` entries — NEVER put an indoor diner booth/desk and an outdoor highway road in the same place! Keep visuals bright & vivid (avoid dark night/dusk unless script demands night).
-- **NO SUDDEN DISAPPEARING CHARACTERS & TRUE SITTING POSES:** Keep `actor_0` (the protagonist) CONTINUOUSLY visible across shots inside the same place — NEVER blink characters `visible: false` then `visible: true` mid-scene! Only hide secondary characters cleanly on a place cut. Whenever narration describes **sitting**, **gaming**, **typing on a laptop**, or **coding at a desk**, ALWAYS pose the character seated (`sit_chair` / `m:sit/A` / `m:desk/B`) in front of `chair_seat` + `desk` / `laptop` / `gaming_rig` rather than standing!
+- Places (`places`): Design **2 to 5** visually distinct story locations/lighting changes matching the script progression. Whenever a story shifts between indoor (`aircraft_cabin`/`gaming_bedroom`/`living_room`/`diner_interior`/`office_interior`/`workshop_garage` with `light: "interior"`, `sky_kind: "clear-day"`), outdoor (`town_street`/`highway_road`/`game_world` with bright daylight/sunrise/sunset `light: "day"|"sunrise"|"golden"`), or a **characterless internal cutaway/mechanism explainer stage** (`xray_cutaway` with `light: "studio_dark"`, `sky_kind: "night-storm"` when explaining inner layers, pinholes, pressure, physics, or how an object works internally), ALWAYS create SEPARATE `places` entries — NEVER put an indoor cabin/desk and an outdoor road in the same place! Keep regular visuals bright & vivid (use `studio_dark` ONLY for `xray_cutaway` hero mechanism shots).
+- **CHARACTERLESS CUTAWAY / MECHANISM EXPLAINER SHOTS (`"no_actors": true`):** Whenever a beat explains how an internal mechanism, layered window, valve, pinhole, pressure, microchip, or physics effect works (and not a character speaking/reacting), set `"no_actors": true` on that shot and place it in `"xray_cutaway"` (`light: "studio_dark"`) aiming at the exploded hero assembly! Characters NEVER stand in front of an X-ray cutaway diagram.
+- **NO SUDDEN DISAPPEARING CHARACTERS & TRUE SITTING POSES:** Keep `actor_0` (the protagonist) CONTINUOUSLY visible across non-cutaway shots inside the same place — NEVER blink characters `visible: false` then `visible: true` mid-scene! Only hide secondary characters cleanly on a place cut or on `"no_actors": true` cutaway shots. Whenever narration describes **sitting**, **gaming**, **typing on a laptop**, or **coding at a desk**, ALWAYS pose the character seated (`sit_chair` / `m:sit/A` / `m:desk/B`) in front of `chair_seat` + `desk` / `laptop` / `gaming_rig` rather than standing!
 - Props (`places[k].props`): Define EVERY physical object needed to ACT OUT the words (`emu`, `truck`, `news_board`, `fence`, `car`, `tire`, `sign`, `notebook`, `door`, `clock`, `bucket`, `monitor`, `evidence`, etc.) with exact `[x, y, z]` coordinates grounded at `z=0.0` (ground surface) and within actor reach (`0.6–1.4m` beside actors, `y=1.3..4.2`!) + `canvas_text` for any readable newspaper/sign/monitor/clock!
 - Animated Story Staging (`places[k].animated_events` + `shots`): Make characters WALK between beats (`pos` changes by `0.5–1.1m` with `walk: true` on `acts`), interact with each beat's prop (`hand_at_prop`), and swap/animate props by beat timestamp (`show` / `build` / `walk` / `redraw`)!
 - **SMART SCENE-BY-SCENE CHARACTER CASTING & OUTFITS (CRITICAL):**
@@ -1917,7 +2010,7 @@ Return STRICT COMPACT JSON (omit null optional keys) covering `[0.0 .. {total_en
   ],
   "places": {{
     "place_a": {{
-      "biome": "<town_street|highway_road|diner_interior|scholar_study|office_interior|workshop_garage|snow_mountain|market_square|police_precinct>",
+      "biome": "<town_street|highway_road|diner_interior|scholar_study|office_interior|workshop_garage|snow_mountain|market_square|police_precinct|aircraft_cabin|xray_cutaway>",
       "weather_fx": "none",
       "light": "day",
       "sky_kind": "clear-day",
@@ -2384,10 +2477,24 @@ def _compile_blueprint_to_film_package(
     extra_whos: list[str] = []
     is_solo_story = bool(re.search(r"\b(?:alone|solo|by himself|by herself|empty diner)\b", full_story_low))
     has_public_place = (not is_solo_story) and any(
-        any(k in f"{pk} {pv.get('biome', '')} {pv.get('set_brief', '')}".lower() for k in ("bus_stop", "bus stop", "bus", "street", "town", "market", "bazaar", "park", "plaza", "station", "square", "bank", "queue"))
+        any(k in f"{pk} {pv.get('biome', '')} {pv.get('set_brief', '')}".lower() for k in ("bus_stop", "bus stop", "bus", "street", "town", "market", "bazaar", "park", "plaza", "station", "square", "bank", "queue", "aircraft_cabin", "cabin", "airport", "mall"))
         for pk, pv in (bp.get("places") or {}).items()
         if isinstance(pv, dict)
     )
+    has_cabin_or_flight = any(
+        any(k in f"{pk} {pv.get('biome', '')} {pv.get('set_brief', '')}".lower() for k in ("aircraft_cabin", "airplane", "flight", "cabin"))
+        for pk, pv in (bp.get("places") or {}).items()
+        if isinstance(pv, dict)
+    )
+    if (not is_solo_story) and has_cabin_or_flight and len(cast) < 3:
+        for role_pup, role_h in (("form:lady", 1.68), ("cast:khoddeder2", 1.76), ("cast:aviator", 1.78)):
+            if role_pup not in used_puppets:
+                rw = f"actor_{len(cast)}"
+                cast[rw] = {"puppet": role_pup, "height": role_h, "heads_tall": 2.9}
+                used_puppets.add(role_pup)
+                extra_whos.append(rw)
+            if len(cast) >= 3:
+                break
     hero_gear_map = {
         "cast:gamer": "cast:khoddeder2",
         "cast:chef": "cast:khoddeder2",
@@ -2447,9 +2554,9 @@ def _compile_blueprint_to_film_package(
         elif _is_historical_era(full_story_low) and pinfo.get("biome") == "office_interior":
             pinfo = {**pinfo, "biome": "scholar_study", "set_brief": pinfo.get("set_brief") or "16th-century candlelit wooden scholar study with bookshelves and chronicle parchment"}
         light = str(pinfo.get("light") or "day").lower()
-        if light not in ("day", "morning", "sunrise", "golden", "night", "interior"):
+        if light not in ("day", "morning", "sunrise", "golden", "night", "interior", "studio_dark"):
             light = "day"
-        sky_kind = str(pinfo.get("sky_kind") or ("night-storm" if light == "night" else ("sunrise" if light == "sunrise" else ("golden-sunset" if light == "golden" else "clear-day")))).lower()
+        sky_kind = str(pinfo.get("sky_kind") or ("night-storm" if light in ("night", "studio_dark") else ("sunrise" if light == "sunrise" else ("golden-sunset" if light == "golden" else "clear-day")))).lower()
         if sky_kind not in ("clear-day", "sunrise", "golden-sunset", "dusk-storm", "night-storm"):
             sky_kind = "clear-day"
         try:
@@ -2475,12 +2582,14 @@ def _compile_blueprint_to_film_package(
 
     if not places:
         return None
-    # Enforce clean indoor/outdoor set separation if StoryboardBeats span BOTH indoor & outdoor biomes!
+    # Enforce clean indoor/outdoor/cutaway set separation
     beat_pclasses = [classify_v11_place(b, script.topic) for b in script.beats]
     indoor_biomes = [p for p in beat_pclasses if p.get("light") == "interior"]
-    outdoor_biomes = [p for p in beat_pclasses if p.get("light") != "interior"]
+    outdoor_biomes = [p for p in beat_pclasses if p.get("light") not in ("interior", "studio_dark")]
+    cutaway_biomes = [p for p in beat_pclasses if p.get("biome") == "xray_cutaway" or p.get("light") == "studio_dark"]
     has_indoor_key = any(v.get("light") == "interior" for v in places.values())
-    has_outdoor_key = any(v.get("light") != "interior" for v in places.values())
+    has_outdoor_key = any(v.get("light") not in ("interior", "studio_dark") for v in places.values())
+    has_cutaway_key = any(v.get("light") == "studio_dark" or "xray_cutaway" in f"{k} {place_specs.get(k, {}).get('biome', '')}".lower() for k, v in places.items())
     if indoor_biomes and not has_indoor_key:
         in_b = indoor_biomes[0].get("biome") or "diner_interior"
         in_key = re.sub(r"[^a-zA-Z0-9_]+", "_", in_b).lower()
@@ -2530,6 +2639,19 @@ def _compile_blueprint_to_film_package(
         }
         prop_coords_by_place["game_world"] = {"game_portal": [0.0, 3.8, 1.4]}
         prop_descs_by_place["game_world"] = {"game_portal": "Glowing arcade portal arch and gold coin rewards"}
+    if cutaway_biomes and not has_cutaway_key:
+        places["xray_cutaway"] = {"set": "xray_cutaway", "light": "studio_dark", "sky_kind": "night-storm", "backdrop": 9.0}
+        place_specs["xray_cutaway"] = {
+            "biome": "xray_cutaway",
+            "weather_fx": "none",
+            "kind": "xray_cutaway",
+            "light": "studio_dark",
+            "sky_kind": "night-storm",
+            "set_brief": "Dark studio cyclorama stage showcasing unobstructed 3D cutaway mechanism assembly, bleed hole airflow particles, and pressure arrows",
+            "props": [{"name": "layered_window", "pos": [0.0, 1.35, 1.05], "desc": "Exploded 3-pane aircraft window cutaway with pinhole breather and animated pressure flow"}],
+        }
+        prop_coords_by_place["xray_cutaway"] = {"layered_window": [0.0, 1.35, 1.05], "bleed_hole": [0.0, 1.35, 1.05]}
+        prop_descs_by_place["xray_cutaway"] = {"layered_window": "Exploded 3-pane cutaway assembly"}
     # If LLM emitted only 1 place for a uniform-biome >= 5 beat story, synthesize a distinct chapter lighting variation
     if len(places) == 1 and len(aligned_beats) >= 5 and len(bp.get("shots") or []) >= 2:
         only_key = next(iter(places.keys()))
@@ -2733,7 +2855,15 @@ def _compile_blueprint_to_film_package(
             cur_int = places[pkey].get("light") == "interior"
             want_biome = str(b_cls.get("biome") or b_cls.get("kind") or "").lower()
             cur_biome = f"{pkey} {place_specs.get(pkey, {}).get('biome', '')}".lower()
-            if want_int != cur_int or (want_biome == "game_world" and "game_world" not in cur_biome):
+            if want_biome == "xray_cutaway" and "xray_cutaway" not in cur_biome:
+                match_cw = next((k for k, v in places.items() if v.get("light") == "studio_dark" or "xray_cutaway" in f"{k} {place_specs.get(k, {}).get('biome', '')}".lower()), None)
+                if match_cw:
+                    pkey = match_cw
+            elif want_biome == "aircraft_cabin" and "aircraft_cabin" not in cur_biome:
+                match_cb = next((k for k in places if "aircraft_cabin" in f"{k} {place_specs.get(k, {}).get('biome', '')}".lower()), None)
+                if match_cb:
+                    pkey = match_cb
+            elif want_int != cur_int or (want_biome == "game_world" and "game_world" not in cur_biome):
                 match_k = next(
                     (
                         k
@@ -2782,10 +2912,15 @@ def _compile_blueprint_to_film_package(
         cur_sb_pre = beat_by_id_pre.get(mid_ab.beat_id) if mid_ab else None
         place_biome_l = (pkey + " " + str(place_specs.get(pkey, {}).get("biome", "")) + " " + str(place_specs.get(pkey, {}).get("set_brief", ""))).lower()
         place_light_l = str(place_specs.get(pkey, {}).get("light") or "day").lower()
+        shot_is_cutaway = bool(
+            sh.get("no_actors") is True
+            or place_light_l == "studio_dark"
+            or "xray_cutaway" in place_biome_l
+        )
         cur_nar_l = (cur_sb_pre.narration or "").lower() if cur_sb_pre else ""
-        is_private_room = place_light_l == "interior" or any(bk in place_biome_l for bk in ("gaming", "bedroom", "living_room", "study", "bathroom"))
-        is_public_place = (not is_private_room) and ("alone" not in cur_nar_l and "empty" not in cur_nar_l) and any(
-            bk in place_biome_l for bk in ("bus_stop", "bus stop", "street", "town", "market", "park", "plaza", "station", "square")
+        is_private_room = (not shot_is_cutaway) and (place_light_l == "interior" or any(bk in place_biome_l for bk in ("gaming", "bedroom", "living_room", "study", "bathroom")))
+        is_public_place = (not shot_is_cutaway) and (not is_private_room) and ("alone" not in cur_nar_l and "empty" not in cur_nar_l) and any(
+            bk in place_biome_l for bk in ("bus_stop", "bus stop", "street", "town", "market", "park", "plaza", "station", "square", "aircraft_cabin", "cabin", "airport", "mall")
         )
         # Switch hero outfit cleanly between gaming/gear rooms and everyday street/bank/market scenes
         active_hero = primary_who
@@ -2834,7 +2969,13 @@ def _compile_blueprint_to_film_package(
         shot_visible_pos: list[list[float]] = []
         hidden_on_o: set[str] = set()
         seat_claimed_by: str | None = None
-        for a_idx, raw_act in enumerate(sh.get("acts") or []):
+        if shot_is_cutaway:
+            framing = "O"
+            for cv_w in list(cast.keys()):
+                if s_idx == 0 or cv_w in currently_visible:
+                    currently_visible.pop(cv_w, None)
+                    acts.append({"who": cv_w, "at": 0 if s_idx == 0 else {"s": cut_pre_at}, "visible": False})
+        for a_idx, raw_act in enumerate([] if shot_is_cutaway else (sh.get("acts") or [])):
             if not isinstance(raw_act, dict):
                 continue
             who = str(raw_act.get("who") or subj_who).strip()
@@ -3100,7 +3241,9 @@ def _compile_blueprint_to_film_package(
                 or re.search(r"\b(?:group|crowd|people|everyone|log|logon|dancers|shamil|army|soldiers|townspeople|villagers|all|joined)\b|लोग|भीड़|शामिल", cur_crowd_scan)
             )
         )
-        if s_idx == 0:
+        if shot_is_cutaway:
+            pass
+        elif s_idx == 0:
             for cwho in cast:
                 if cwho in seen_whos_in_shot:
                     continue
@@ -3162,9 +3305,9 @@ def _compile_blueprint_to_film_package(
                         "visible": True,
                     })
         # Stage scene-appropriate commuters/crowd in public places & dance/crowd stories, and hide them cleanly in private rooms!
-        show_public_bystanders = bool(is_public_place and framing in ("W", "M") and not beat_wants_crowd)
+        show_public_bystanders = bool((not shot_is_cutaway) and is_public_place and framing in ("W", "M") and not beat_wants_crowd)
         crowd_members = list(dict.fromkeys([w for w in cast if w != active_hero and (not hero_street_who or w != primary_who) and (w not in seen_whos_in_shot or (s_idx == 0 and not any(a.get("visible", True) for a in acts[-len(cast):] if a.get("who") == w)))]))
-        if crowd_members and ((beat_wants_crowd and framing in ("W", "M")) or show_public_bystanders):
+        if (not shot_is_cutaway) and crowd_members and ((beat_wants_crowd and framing in ("W", "M")) or show_public_bystanders):
             if beat_wants_crowd and framing != "W":
                 framing = "W"
             crowd_poses = ("m:react/dance", "m:cheer/A", "m:laugh/C", "m:react/dance") if is_dance_beat else (("hands_hips", "m:phone/A+props", "lean_in") if show_public_bystanders else ("point_out", "m:laugh/C", "cheer", "hands_hips"))
@@ -3208,7 +3351,7 @@ def _compile_blueprint_to_film_package(
             for a_rec in acts[-len(cast) - 2:]:
                 if a_rec.get("visible", True) and a_rec.get("pose") in ("stand", "hands_hips", "point_out", "shrug"):
                     a_rec["pose"] = "m:react/dance"
-        if not shot_visible_whos:
+        if not shot_visible_whos and not shot_is_cutaway:
             shot_visible_whos = [subj_who]
             pos0 = list(currently_visible.get(subj_who) or last_pos_by_who.get(subj_who, [-0.35, 0.72, 0.0]))
             shot_visible_pos = [pos0]
@@ -3231,14 +3374,22 @@ def _compile_blueprint_to_film_package(
         ce = sh.get("cam_end") or {}
         targ_prop = str(sh.get("target_prop") or "center").strip()
         targ_xyz = pcoords.get(targ_prop, [0.45, 1.35, 0.75])
-        all_vis_positions = list(currently_visible.values()) or shot_visible_pos
-        cx = sum(p[0] for p in shot_visible_pos) / len(shot_visible_pos)
-        cy = sum(p[1] for p in shot_visible_pos) / len(shot_visible_pos)
-        if subj_who not in shot_visible_whos:
+        all_vis_positions = list(currently_visible.values()) or shot_visible_pos or [list(targ_xyz)]
+        if shot_visible_pos:
+            cx = sum(p[0] for p in shot_visible_pos) / len(shot_visible_pos)
+            cy = sum(p[1] for p in shot_visible_pos) / len(shot_visible_pos)
+        else:
+            cx, cy = targ_xyz[0], targ_xyz[1]
+        if shot_visible_whos and subj_who not in shot_visible_whos:
             subj_who = shot_visible_whos[0]
-        shows_others = [w for w in currently_visible if w != subj_who]
+        shows_others = [] if shot_is_cutaway else [w for w in currently_visible if w != subj_who]
 
         def _calibrate_station_cam(raw_cam: dict[str, Any], is_end: bool) -> tuple[list[float], list[float], int]:
+            if shot_is_cutaway:
+                sweep_x = 1.65 if (is_end ^ (s_idx % 2 == 1)) else -1.65
+                aim_c = [round(targ_xyz[0], 3), round(targ_xyz[1], 3), round(max(1.05, targ_xyz[2]), 3)]
+                pos_c = [round(aim_c[0] + sweep_x, 3), round(aim_c[1] - 2.25, 3), round(aim_c[2] + 0.45, 3)]
+                return pos_c, aim_c, 28
             if framing == "O":
                 # Keep "O" closeups anchored between the active actor & target prop so macro shots NEVER frame an empty wall!
                 has_close_actor = any(((ap[0] - targ_xyz[0]) ** 2 + (ap[1] - targ_xyz[1]) ** 2) ** 0.5 < 1.35 for ap in all_vis_positions)
@@ -3583,6 +3734,7 @@ def _compile_blueprint_to_film_package(
         "highlights": highlights_list,
         "moods": moods_list,
         "transitions": transitions_list,
+        "preload_glbs": _preload_glbs_for_story(script, places, place_specs),
         "sound": [],
     }
     beat_to_place = {
@@ -3811,7 +3963,8 @@ def build_v11_film_package(
         sb = beat_map.get(ab.beat_id)
         plan_row = choreo[idx]
         pkey = beat_place_key[ab.beat_id]
-        is_public = any(k in pkey for k in ("forest", "village", "street", "station", "airfield"))
+        is_cutaway_beat = places[pkey].get("light") == "studio_dark" or "xray_cutaway" in pkey
+        is_public = (not is_cutaway_beat) and any(k in pkey for k in ("forest", "village", "street", "station", "airfield", "aircraft_cabin", "airport", "shopping_mall"))
 
         # Sentence word span mapping
         w_count = len([w for w in ab.words]) if ab.words else max(1, len((getattr(ab, "subtitle_text", "") or ab.beat_id).split()))
@@ -3871,76 +4024,81 @@ def build_v11_film_package(
         prev_lead_pos = list(lead_pos)
 
         # Open beat act: silent acting during narrator VO, lip-sync ONLY on actual spoken character dialogue
-        act_open: dict[str, Any] = {
-            "who": lead_who,
-            "at": 0 if idx == 0 else {"s": round(ab.start_sec, 3)},
-            "pos": lead_pos,
-            "view": "34" if (partner_who or abs(lead_pos[0]) > 0.1) else "front",
-            "dir": 1,
-            "pose": pose0,
-            "face": face0,
-            "visible": True,
-        }
-        if should_walk:
-            act_open["walk"] = True
-            act_open["move_s"] = 0.6
-        if prop_kind and hand and not str(pose0).startswith("m:"):
-            act_open["prop"] = prop_kind
-            act_open["hand"] = hand
-        if words_list and is_diag and (not partner_who or spk_who == lead_who):
-            act_open["say"] = [w0, w1]
-        if is_punch:
-            act_open["punch"] = True
-            act_open["punch_s"] = 0.45
-        acts.append(act_open)
-
-        # Mid-beat kinetic pose + calm expression change on the peak action word
-        if ab.duration_sec >= 1.35 and pose1 and pose1 != pose0:
-            mid_s = round(ab.start_sec + ab.duration_sec * 0.46, 3)
-            mid_mood = (
-                "curious" if pose1 in ("flinch", "hand_mouth", "m:react/backaway", "m:facepalm/A", "m:react/idea", "point_out")
-                else ("happy" if pose1 in ("cheer", "clap", "hold_up", "m:cheer/A", "m:thumbs/B") else (sb.mood if sb else "neutral"))
-            )
-            act_mid: dict[str, Any] = {
+        if is_cutaway_beat:
+            cw_at = 0 if idx == 0 else {"s": round(max(0.0, ab.start_sec - 0.08), 3)}
+            for c_vis in list(cast.keys()):
+                acts.append({"who": c_vis, "at": cw_at, "visible": False})
+        else:
+            act_open: dict[str, Any] = {
                 "who": lead_who,
-                "at": {"s": mid_s},
-                "pose": pose1,
-                "face": choose_v11_story_face(mid_mood, pose=pose1, focus=plan_row["focus"], is_punch=False),
-                "view": "front" if pose1 in ("cheer", "clap", "shrug", "m:cheer/A", "m:shrug/A") else "34",
-            }
-            if prop_kind and hand and not str(pose1).startswith("m:"):
-                act_mid["prop"] = prop_kind
-                act_mid["hand"] = hand
-            acts.append(act_mid)
-
-        # Partner reacting / interacting with natural calm facial expressions (no constant screaming jawdrop!)
-        if partner_who:
-            p_mood = "angry" if (sb and sb.mood in ("smug", "mysterious") and not is_diag) else (
-                (sb.mood if is_diag and spk_who == partner_who and sb else ("surprised" if "angry" in face0 else "curious"))
-            )
-            p_pose = (
-                "m:react/stomp" if (is_diag and spk_who == partner_who and p_mood == "angry")
-                else ("m:react/backaway" if face0 in ("rage", "k:angry") else ("m:shrug/A" if plan_row["focus"] == "crowd_reaction" else "lean_in"))
-            )
-            p_face = choose_v11_story_face(p_mood, pose=p_pose, focus=plan_row["focus"], is_partner=True)
-            p_act: dict[str, Any] = {
-                "who": partner_who,
                 "at": 0 if idx == 0 else {"s": round(ab.start_sec, 3)},
-                "pos": partner_pos,
-                "view": "34",
-                "dir": -1,
-                "pose": p_pose,
-                "face": p_face,
+                "pos": lead_pos,
+                "view": "34" if (partner_who or abs(lead_pos[0]) > 0.1) else "front",
+                "dir": 1,
+                "pose": pose0,
+                "face": face0,
                 "visible": True,
             }
-            if words_list and is_diag and spk_who == partner_who:
-                p_act["say"] = [w0, w1]
-            acts.append(p_act)
-        # Hide unused non-extra cast members so inactive actors never linger across beats
-        active_set = {w for w in (lead_who, partner_who) if w}
-        for ck_w in cast:
-            if ck_w not in active_set and ck_w not in extras_whos:
-                acts.append({"who": ck_w, "at": 0 if idx == 0 else {"s": round(ab.start_sec, 3)}, "visible": False})
+            if should_walk:
+                act_open["walk"] = True
+                act_open["move_s"] = 0.6
+            if prop_kind and hand and not str(pose0).startswith("m:"):
+                act_open["prop"] = prop_kind
+                act_open["hand"] = hand
+            if words_list and is_diag and (not partner_who or spk_who == lead_who):
+                act_open["say"] = [w0, w1]
+            if is_punch:
+                act_open["punch"] = True
+                act_open["punch_s"] = 0.45
+            acts.append(act_open)
+
+            # Mid-beat kinetic pose + calm expression change on the peak action word
+            if ab.duration_sec >= 1.35 and pose1 and pose1 != pose0:
+                mid_s = round(ab.start_sec + ab.duration_sec * 0.46, 3)
+                mid_mood = (
+                    "curious" if pose1 in ("flinch", "hand_mouth", "m:react/backaway", "m:facepalm/A", "m:react/idea", "point_out")
+                    else ("happy" if pose1 in ("cheer", "clap", "hold_up", "m:cheer/A", "m:thumbs/B") else (sb.mood if sb else "neutral"))
+                )
+                act_mid: dict[str, Any] = {
+                    "who": lead_who,
+                    "at": {"s": mid_s},
+                    "pose": pose1,
+                    "face": choose_v11_story_face(mid_mood, pose=pose1, focus=plan_row["focus"], is_punch=False),
+                    "view": "front" if pose1 in ("cheer", "clap", "shrug", "m:cheer/A", "m:shrug/A") else "34",
+                }
+                if prop_kind and hand and not str(pose1).startswith("m:"):
+                    act_mid["prop"] = prop_kind
+                    act_mid["hand"] = hand
+                acts.append(act_mid)
+
+            # Partner reacting / interacting with natural calm facial expressions (no constant screaming jawdrop!)
+            if partner_who:
+                p_mood = "angry" if (sb and sb.mood in ("smug", "mysterious") and not is_diag) else (
+                    (sb.mood if is_diag and spk_who == partner_who and sb else ("surprised" if "angry" in face0 else "curious"))
+                )
+                p_pose = (
+                    "m:react/stomp" if (is_diag and spk_who == partner_who and p_mood == "angry")
+                    else ("m:react/backaway" if face0 in ("rage", "k:angry") else ("m:shrug/A" if plan_row["focus"] == "crowd_reaction" else "lean_in"))
+                )
+                p_face = choose_v11_story_face(p_mood, pose=p_pose, focus=plan_row["focus"], is_partner=True)
+                p_act: dict[str, Any] = {
+                    "who": partner_who,
+                    "at": 0 if idx == 0 else {"s": round(ab.start_sec, 3)},
+                    "pos": partner_pos,
+                    "view": "34",
+                    "dir": -1,
+                    "pose": p_pose,
+                    "face": p_face,
+                    "visible": True,
+                }
+                if words_list and is_diag and spk_who == partner_who:
+                    p_act["say"] = [w0, w1]
+                acts.append(p_act)
+            # Hide unused non-extra cast members so inactive actors never linger across beats
+            active_set = {w for w in (lead_who, partner_who) if w}
+            for ck_w in cast:
+                if ck_w not in active_set and ck_w not in extras_whos:
+                    acts.append({"who": ck_w, "at": 0 if idx == 0 else {"s": round(ab.start_sec, 3)}, "visible": False})
 
         # Background crowd extras (`extra_0`, `extra_1`) reacting in sync with beat emotion
         nar_extra_l = (nar or "").lower()
@@ -3953,20 +4111,21 @@ def build_v11_film_package(
             (sb and sb.action == "dance")
             or any(w in nar_extra_l for w in ("dance", "dancing", "danced", "naach", "plague"))
         )
-        crowd_vis_extra = bool(is_public or is_dance_extra)
-        for ei, ew in enumerate(extras_whos):
-            ex_x = -0.82 if ei == 0 else 0.84
-            ex_y = 1.38 if ei == 0 else 1.52
-            acts.append({
-                "who": ew,
-                "at": 0 if idx == 0 else {"s": round(ab.start_sec, 3)},
-                "pos": [ex_x, ex_y, 0.0],
-                "view": "34",
-                "dir": 1 if ex_x < 0 else -1,
-                "pose": ("m:react/dance" if is_dance_extra else ("flinch" if is_tense_extra else ("hands_hips" if idx % 3 == 0 else "point_out"))) if crowd_vis_extra else "stand",
-                "face": "k:surprised" if is_tense_extra else ("k:open" if (is_dance_extra or idx % 2 == 1) else "k:standard"),
-                "visible": crowd_vis_extra,
-            })
+        crowd_vis_extra = bool((not is_cutaway_beat) and (is_public or is_dance_extra))
+        if not is_cutaway_beat:
+            for ei, ew in enumerate(extras_whos):
+                ex_x = -1.25 if ei == 0 else 1.25
+                ex_y = 1.25 if ei == 0 else 1.40
+                acts.append({
+                    "who": ew,
+                    "at": 0 if idx == 0 else {"s": round(ab.start_sec, 3)},
+                    "pos": [ex_x, ex_y, 0.0],
+                    "view": "34",
+                    "dir": 1 if ex_x < 0 else -1,
+                    "pose": ("m:react/dance" if is_dance_extra else ("flinch" if is_tense_extra else ("hands_hips" if idx % 3 == 0 else "point_out"))) if crowd_vis_extra else "stand",
+                    "face": "k:surprised" if is_tense_extra else ("k:open" if (is_dance_extra or idx % 2 == 1) else "k:standard"),
+                    "visible": crowd_vis_extra,
+                })
 
         # Takes & Stations (continuous flowing camera + tight object inserts matching PICTURE_PLAN!)
         if current_take is None or current_take["place"] != pkey:
@@ -3990,17 +4149,32 @@ def build_v11_film_package(
         az_x = 0.0 if partner_who else (-1.15 if idx % 2 == 0 else 1.15)
         duo_mid_x = ((lead_pos[0] + partner_pos[0]) * 0.5) if partner_who else s_pos[0]
         aim_x = round(duo_mid_x if partner_who else ((duo_mid_x * 0.72 + targ_xyz[0] * 0.28) if (shot_mode in ("O", "O_mid") or targ_key != "center") else duo_mid_x), 3)
-        st_open: dict[str, Any] = {
-            "at": 0 if len(current_take["stations"]) == 0 and len(takes) == 1 else {"s": round(ab.start_sec, 3)},
-            "pos": [round(duo_mid_x + az_x, 3), round(s_pos[1] - dist, 3), cam_z],
-            "aim": [aim_x, round(s_pos[1] + 0.30, 3), 1.16 if framing == "W" else 1.22],
-            "lens": 24,
-            "subject": subj_w,
-            "framing": framing,
-            "shows": [w for w in [partner_who, *(extras_whos[:1] if is_public else [])] if w],
-            "hold": round(min(0.82, max(0.46, ab.duration_sec * 0.40)), 2),
-            "travel": round(min(0.75, max(0.38, ab.duration_sec * 0.28)), 2),
-        }
+        if is_cutaway_beat:
+            cw_aim = [0.0, 1.80, 1.15]
+            cw_sw = 1.65 if idx % 2 == 0 else -1.65
+            st_open = {
+                "at": 0 if len(current_take["stations"]) == 0 and len(takes) == 1 else {"s": round(ab.start_sec, 3)},
+                "pos": [cw_sw, -0.45, 1.58],
+                "aim": cw_aim,
+                "lens": 28,
+                "subject": subj_w,
+                "framing": "O",
+                "shows": [],
+                "hold": 0.48,
+                "travel": 0.65,
+            }
+        else:
+            st_open = {
+                "at": 0 if len(current_take["stations"]) == 0 and len(takes) == 1 else {"s": round(ab.start_sec, 3)},
+                "pos": [round(duo_mid_x + az_x, 3), round(s_pos[1] - dist, 3), cam_z],
+                "aim": [aim_x, round(s_pos[1] + 0.30, 3), 1.16 if framing == "W" else 1.22],
+                "lens": 24,
+                "subject": subj_w,
+                "framing": framing,
+                "shows": [w for w in [partner_who, *(extras_whos[:1] if is_public else [])] if w],
+                "hold": round(min(0.82, max(0.46, ab.duration_sec * 0.40)), 2),
+                "travel": round(min(0.75, max(0.38, ab.duration_sec * 0.28)), 2),
+            }
         if len(current_take["stations"]) > 0 or len(takes) > 1:
             st_open["lead"] = 2
         current_take["stations"].append(st_open)
@@ -4008,7 +4182,20 @@ def build_v11_film_package(
         # Second station inside longer beats -> tight OBJECT CLOSE-UP ("O") on key story evidence/prop!
         if ab.duration_sec >= 2.0:
             mid_s = round(ab.start_sec + ab.duration_sec * 0.50, 3)
-            if shot_mode in ("O", "O_mid"):
+            if is_cutaway_beat:
+                current_take["stations"].append({
+                    "at": {"s": mid_s},
+                    "lead": 2,
+                    "pos": [-1.55 if idx % 2 == 0 else 1.55, -0.35, 1.48],
+                    "aim": [0.0, 1.80, 1.15],
+                    "lens": 28,
+                    "subject": subj_w,
+                    "framing": "O",
+                    "shows": [],
+                    "hold": 0.48,
+                    "travel": 0.65,
+                })
+            elif shot_mode in ("O", "O_mid"):
                 close_pos = (
                     [round(targ_xyz[0], 3), round(targ_xyz[1] - 1.24, 3), round(targ_xyz[2] + 0.01, 3)]
                     if targ_key == "cctv_screen"
@@ -4154,6 +4341,7 @@ def build_v11_film_package(
         "moods": moods_list,
         "sound": sound_list,
         "verbs": verbs_list,
+        "preload_glbs": _preload_glbs_for_story(script, places, place_specs),
     }
     hud_events_fb = _build_story_hud_events(script, aligned_beats)
     if hud_events_fb:

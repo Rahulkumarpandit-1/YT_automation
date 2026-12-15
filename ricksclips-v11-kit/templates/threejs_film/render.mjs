@@ -38,11 +38,11 @@ for (const s of src) { const sd = path.join(s, 'sheets'); if (fs.existsSync(s) &
 const SHEETS = fs.existsSync(path.join(CACHE, 'sheets')) ? fs.readdirSync(path.join(CACHE, 'sheets')).sort() : [];
 for (const need of ['char2d', 'memes', 'memes2', 'bodies']) if (!fs.existsSync(path.join(CACHE, need + '.mjs'))) { console.error(`puppet package is missing ${need}.mjs (looked in ${src.join(', ')})`); process.exit(1); }
 
-// ---- tiny static server: /kit = this folder, /ep = the episode, /puppets = the cache, /pieces = shared fx/pieces
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.svg': 'image/svg+xml', '.css': 'text/css' };
-const ROOTS = { kit: KIT, ep: EP, puppets: CACHE, pieces: path.resolve(KIT, '..', 'pieces') };
+// ---- tiny static server: /kit = this folder, /ep = the episode, /puppets = the cache, /pieces = shared fx/pieces, /assets = CC0 models & fonts
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.svg': 'image/svg+xml', '.css': 'text/css', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json' };
+const ROOTS = { kit: KIT, ep: EP, puppets: CACHE, pieces: path.resolve(KIT, '..', 'pieces'), assets: path.resolve(KIT, '..', '..', '..', 'assets') };
 const server = http.createServer((q, r) => {
-  const u = decodeURIComponent(q.url.split('?')[0]), m = /^\/(kit|ep|puppets|pieces)\/(.*)$/.exec(u), f = m && path.normalize(path.join(ROOTS[m[1]], m[2]));
+  const u = decodeURIComponent(q.url.split('?')[0]), m = /^\/(kit|ep|puppets|pieces|assets)\/(.*)$/.exec(u), f = m && path.normalize(path.join(ROOTS[m[1]], m[2]));
   if (!f || !f.startsWith(ROOTS[m[1]]) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end('not found'); }
   r.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' }); fs.createReadStream(f).pipe(r);
 });

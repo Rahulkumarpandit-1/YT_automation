@@ -152,6 +152,8 @@ export function makeZones3d(THREE, scene, ctx) {
     label = String(label || '').replace(/^(?:PLACE|ZONE|ROOM|SCENE)[_\s]+/i, '').trim();
     const rawZ = String(zone || 'town_street').toLowerCase();
     const knownTokens = [
+      [/xray_cutaway|xray|cutaway/, 'xray_cutaway'],
+      [/aircraft_cabin|cabin/, 'aircraft_cabin'],
       [/workshop|garage|repair|weld/, 'workshop_garage'],
       [/game_world|arcade_world|virtual|cyberspace|into_game|inside_screen/, 'game_world'],
       [/bus_stop|bus\s*stop|transit_stop|waiting_bus/, 'bus_stop'],
@@ -446,18 +448,18 @@ export function makeZones3d(THREE, scene, ctx) {
       winGlass.position.set(0, 2.75, -5.18);
       const tarmac = new THREE.Mesh(new THREE.PlaneGeometry(24, 9), toon('#475569'));
       tarmac.rotation.x = -Math.PI / 2; tarmac.position.set(0, 0.02, -8.8);
-      const plane = sculpt.airplane ? sculpt.airplane({ bodyColor: '#ffffff', stripeColor: '#2563eb', scale: 0.96 }) : sculpt.crate({ label: 'JET' });
-      plane.position.set(1.6, 0.03, -8.2);
+      const plane = sculpt.airplane ? sculpt.airplane({ bodyColor: '#ffffff', stripeColor: '#2563eb', scale: 1.15 }) : sculpt.crate({ label: 'JET' });
+      plane.position.set(0.15, 0.03, -7.8);
       const chk = sculpt.checkInCounter ? sculpt.checkInCounter({ title: 'DEPARTURES', accent: '#0ea5e9' }) : sculpt.desk({ width: 2.5 });
-      chk.position.set(-2.3, 0, -3.2);
+      chk.position.set(-2.6, 0, -3.2);
       const cart = sculpt.luggageCart ? sculpt.luggageCart({ scale: 1.0 }) : sculpt.crate({ label: 'BAGS' });
-      cart.position.set(2.0, 0, -2.0);
+      cart.position.set(2.2, 0, -2.1);
       scene.add(winLowerWall, winHeaderWall, winGlass, tarmac, plane, chk, cart);
-      anchors.check_in = [-2.3, 3.2, 0.95];
-      anchors.luggage_cart = [2.0, 2.0, 0.6];
-      anchors.airplane = [1.6, 8.2, 1.3];
+      anchors.check_in = [-2.6, 3.2, 0.95];
+      anchors.luggage_cart = [2.2, 2.1, 0.6];
+      anchors.airplane = [0.15, 7.8, 1.3];
       zoneUpdaters.push((f, t) => {
-        plane.position.x = 1.6 + Math.sin(t * 0.35) * 0.45;
+        plane.position.x = 0.15 + Math.sin(t * 0.35) * 0.45;
       });
     } else if (z === 'hospital_clinic') {
       addGround('#e2e8f0');
@@ -468,6 +470,60 @@ export function makeZones3d(THREE, scene, ctx) {
       dsk.position.set(2.0, 0, -2.8);
       scene.add(bed, dsk);
       anchors.hospital_bed = [-1.9, 2.6, 0.65];
+    } else if (z === 'aircraft_cabin') {
+      // Curved pressurized passenger cabin interior + oval sky windows + passenger seats
+      addGround('#1e3a5f');
+      const hullMat = toon('#f1f5f9');
+      const trimMat = toon('#334155');
+      // Cabin side wall & curved ceiling rib arches
+      const cabinBack = new THREE.Mesh(new THREE.BoxGeometry(11.5, 4.4, 0.35), hullMat);
+      cabinBack.position.set(0, 2.2, -3.6);
+      const ceilArch = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 4.6, 12.0, 24, 1, true, 0, Math.PI), toon('#e2e8f0'));
+      ceilArch.rotation.z = Math.PI / 2;
+      ceilArch.rotation.y = Math.PI / 2;
+      ceilArch.position.set(0, 2.4, -1.6);
+      const aisleStrip = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.03, 10.5), toon('#2563eb'));
+      aisleStrip.position.set(0, 0.015, -1.5);
+      scene.add(cabinBack, ceilArch, aisleStrip);
+      // 3 glowing oval airplane windows on rear cabin bulkhead looking out at blue sky & clouds
+      for (const wx of [-2.4, 0.0, 2.4]) {
+        const bez = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.14, 24), trimMat);
+        bez.rotation.x = Math.PI / 2;
+        bez.scale.set(0.86, 1.0, 1.25);
+        bez.position.set(wx, 1.95, -3.40);
+        const skyPane = new THREE.Mesh(new THREE.CircleGeometry(0.39, 24), new THREE.MeshBasicMaterial({ color: '#7dd3fc', toneMapped: false }));
+        skyPane.scale.set(0.84, 1.22, 1);
+        skyPane.position.set(wx, 1.95, -3.31);
+        const cloudDot = new THREE.Mesh(new THREE.CircleGeometry(0.13, 12), new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }));
+        cloudDot.position.set(wx + 0.08, 1.88, -3.29);
+        const pinRing = new THREE.Mesh(new THREE.RingGeometry(0.018, 0.032, 16), new THREE.MeshBasicMaterial({ color: '#fbbf24', toneMapped: false }));
+        pinRing.position.set(wx, 1.66, -3.28);
+        scene.add(bez, skyPane, cloudDot, pinRing);
+      }
+      // Two neat side cabin seats clear of central actor stage
+      for (const sx of [-1.45, 1.45]) {
+        const seat = sculpt.chair({ seatColor: '#1d4ed8' });
+        seat.group.position.set(sx, 0, -2.1);
+        scene.add(seat.group);
+      }
+      anchors.airplane_window = [0.0, 3.35, 1.85];
+      anchors.cabin_seat_left = [-1.45, 2.1, 0.46];
+      anchors.cabin_seat_right = [1.45, 2.1, 0.46];
+    } else if (z === 'xray_cutaway') {
+      // Isolated slate-navy mechanism explainer studio (no trees, bricks, or unrelated rooms!)
+      const dome = new THREE.Mesh(
+        new THREE.CylinderGeometry(11.0, 11.0, 9.0, 32, 1, true),
+        new THREE.MeshBasicMaterial({ color: '#0f1d38', side: THREE.BackSide })
+      );
+      dome.position.set(0, 3.5, 0);
+      const studioFloor = new THREE.Mesh(new THREE.CircleGeometry(11.0, 36).rotateX(-Math.PI / 2), toon('#16284a'));
+      studioFloor.receiveShadow = true;
+      const stageDisc = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.9, 0.08, 36), toon('#264273'));
+      stageDisc.position.set(0, 0.04, -1.8);
+      const rimRing = new THREE.Mesh(new THREE.RingGeometry(1.76, 1.88, 36).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#38bdf8', toneMapped: false }));
+      rimRing.position.set(0, 0.085, -1.8);
+      scene.add(dome, studioFloor, stageDisc, rimRing);
+      anchors.cutaway_stage = [0.0, 1.8, 0.08];
     } else if (z === 'auto_environment') {
       const es = envSpec && typeof envSpec === 'object' ? envSpec : {};
       const isIndoor = es.indoor != null ? Boolean(es.indoor) : /(museum|gym|bank|bakery|cinema|theater|hotel|restaurant|salon|classroom|school|library|temple|lab|hall|studio|room|interior|inside|store|shop|subway|metro|station)/i.test(rawZ);
@@ -556,8 +612,8 @@ export function makeZones3d(THREE, scene, ctx) {
     }
 
     const isOutdoorZone = z === 'auto_environment'
-      ? !(envSpec && envSpec.indoor != null ? Boolean(envSpec.indoor) : /(museum|gym|bank|bakery|cinema|theater|hotel|restaurant|salon|classroom|school|library|temple|lab|hall|studio|room|interior|inside|store|shop|subway|metro|station)/i.test(rawZ))
-      : !['workshop_garage', 'diner_interior', 'scholar_study', 'office_interior', 'police_precinct', 'gaming_bedroom', 'living_room', 'shopping_mall', 'airport_terminal', 'hospital_clinic'].includes(z);
+      ? !(envSpec && envSpec.indoor != null ? Boolean(envSpec.indoor) : /(museum|gym|bank|bakery|cinema|theater|hotel|restaurant|salon|classroom|school|library|temple|lab|hall|studio|room|interior|inside|store|shop|subway|metro|station|cabin|cutaway|xray)/i.test(rawZ))
+      : !['workshop_garage', 'diner_interior', 'scholar_study', 'office_interior', 'police_precinct', 'gaming_bedroom', 'living_room', 'shopping_mall', 'airport_terminal', 'hospital_clinic', 'aircraft_cabin', 'xray_cutaway'].includes(z);
     if (isOutdoorZone && sky && sky.on && !scene.getObjectByName('kit_clouds')) {
       const sk = (ctx.place && ctx.place.sky_kind) || 'clear-day';
       sky.clouds({ kind: sk, sunDir: [0.22, 0.28, -0.92], seed: 7 });

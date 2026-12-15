@@ -988,6 +988,188 @@ export function makeSculpt3d(THREE, scene, ctx) {
     return g;
   }
 
+  function glbModel(nameOrKey, { targetHeight = 1.6, toonify = true, yaw = 0, tint = null } = {}) {
+    const bank = ctx.glbBank || {};
+    const k = String(nameOrKey || '').toLowerCase().trim();
+    const proto = bank[k] || bank[k.replace(/_/g, '')];
+    if (!proto) return null;
+    const cloned = proto.clone(true);
+    cloned.traverse(o => {
+      if (!o.isMesh) return;
+      o.castShadow = true;
+      o.receiveShadow = true;
+      if (toonify) {
+        const applyMat = (m) => {
+          if (!m) return toon(tint || '#cbd5e1');
+          const colHex = tint || (m.color ? '#' + m.color.getHexString() : '#cbd5e1');
+          const tMat = toon(colHex);
+          if (m.map) { tMat.map = m.map; tMat.needsUpdate = true; }
+          if (m.transparent) { tMat.transparent = true; tMat.opacity = m.opacity ?? 0.6; }
+          return tMat;
+        };
+        o.material = Array.isArray(o.material) ? o.material.map(applyMat) : applyMat(o.material);
+      }
+    });
+    const box = new THREE.Box3().setFromObject(cloned);
+    const sz = new THREE.Vector3(); box.getSize(sz);
+    const ctr = new THREE.Vector3(); box.getCenter(ctr);
+    const sc = targetHeight / Math.max(0.05, sz.y);
+    cloned.scale.setScalar(sc);
+    cloned.position.set(-ctr.x * sc, -box.min.y * sc, -ctr.z * sc);
+    const g = new THREE.Group();
+    g.name = k || 'glb_model';
+    if (yaw) cloned.rotation.y = yaw;
+    g.add(cloned);
+    g.group = g;
+    return g;
+  }
+
+  function layeredWindowCutaway({ width = 1.45, height = 1.85, holeRadius = 0.055, accent = '#38bdf8', layers = 3 } = {}) {
+    const g = new THREE.Group();
+    g.name = 'window_cutaway';
+    const frameMat = toon('#334155');
+    const bezelAccent = toon('#0284c7');
+    const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.98, 1.08, 0.22, 28), toon('#1e293b'));
+    pedestal.position.y = 0.11;
+    g.add(pedestal);
+
+    const yc = 0.22 + height * 0.52;
+    // Clean cutaway frame housing (non-overlapping top/bottom/sides to eliminate moire)
+    const rimL = new THREE.Mesh(new THREE.BoxGeometry(0.14, height + 0.04, 0.42), frameMat);
+    rimL.position.set(-width * 0.5 - 0.07, yc, 0);
+    const rimR = new THREE.Mesh(new THREE.BoxGeometry(0.14, height + 0.04, 0.42), frameMat);
+    rimR.position.set(width * 0.5 + 0.07, yc, 0);
+    const rimT = new THREE.Mesh(new THREE.BoxGeometry(width + 0.28, 0.14, 0.42), frameMat);
+    rimT.position.set(0, yc + height * 0.5 + 0.09, 0);
+    const rimB = new THREE.Mesh(new THREE.BoxGeometry(width + 0.28, 0.14, 0.42), frameMat);
+    rimB.position.set(0, yc - height * 0.5 - 0.09, 0);
+    const lipB = new THREE.Mesh(new THREE.BoxGeometry(width, 0.04, 0.92), bezelAccent);
+    lipB.position.set(0, yc - height * 0.5 - 0.01, 0);
+    g.add(rimL, rimR, rimT, rimB, lipB);
+
+    const paneMatOuter = new THREE.MeshStandardMaterial({ color: '#7dd3fc', emissive: '#0284c7', emissiveIntensity: 0.25, transparent: true, opacity: 0.58, roughness: 0.15, depthWrite: false });
+    const paneMatMid = new THREE.MeshStandardMaterial({ color: '#bae6fd', emissive: '#0ea5e9', emissiveIntensity: 0.35, transparent: true, opacity: 0.45, roughness: 0.2, depthWrite: false });
+    const paneMatInner = new THREE.MeshStandardMaterial({ color: '#f0f9ff', transparent: true, opacity: 0.32, roughness: 0.1, depthWrite: false });
+
+    const outerPane = new THREE.Mesh(new THREE.BoxGeometry(width * 0.94, height * 0.92, 0.065), paneMatOuter);
+    outerPane.name = 'outer_pane';
+    outerPane.position.set(0, yc, -0.32);
+
+    const midGrp = new THREE.Group();
+    midGrp.name = 'middle_pane';
+    const midPane = new THREE.Mesh(new THREE.BoxGeometry(width * 0.94, height * 0.92, 0.045), paneMatMid);
+    const holeRing = new THREE.Mesh(
+      new THREE.TorusGeometry(holeRadius * 1.4, holeRadius * 0.42, 12, 24),
+      new THREE.MeshBasicMaterial({ color: '#fbbf24', toneMapped: false })
+    );
+    holeRing.name = 'tiny_pinhole';
+    holeRing.position.set(0, -height * 0.26, 0.032);
+    const holeCore = new THREE.Mesh(
+      new THREE.CylinderGeometry(holeRadius * 0.85, holeRadius * 0.85, 0.07, 16),
+      new THREE.MeshBasicMaterial({ color: '#fef08a', toneMapped: false })
+    );
+    holeCore.rotation.x = Math.PI / 2;
+    holeCore.position.set(0, -height * 0.26, 0);
+    midGrp.add(midPane, holeRing, holeCore);
+    midGrp.position.set(0, yc, 0.0);
+
+    const innerPane = new THREE.Mesh(new THREE.BoxGeometry(width * 0.94, height * 0.92, 0.03), paneMatInner);
+    innerPane.name = 'inner_pane';
+    innerPane.position.set(0, yc, 0.32);
+
+    // Subtle stress fracture overlay on outer pane
+    const crackGrp = new THREE.Group();
+    const crackMat = new THREE.MeshBasicMaterial({ color: '#ef4444', toneMapped: false });
+    for (let i = 0; i < 6; i++) {
+      const ray = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.48, 0.075), crackMat);
+      ray.rotation.z = (i / 6) * Math.PI + 0.3;
+      crackGrp.add(ray);
+    }
+    crackGrp.position.copy(outerPane.position);
+    crackGrp.visible = false;
+
+    g.add(outerPane, midGrp, innerPane, crackGrp);
+
+    g.setExplode = (u = 1.0) => {
+      const k = Math.max(0.25, Math.min(1.6, u));
+      outerPane.position.z = -0.42 * k;
+      crackGrp.position.z = outerPane.position.z;
+      innerPane.position.z = 0.42 * k;
+    };
+    g.setStress = (active = false, t = 0) => {
+      crackGrp.visible = Boolean(active);
+      paneMatOuter.emissive.set(active ? '#dc2626' : '#0284c7');
+      paneMatOuter.emissiveIntensity = active ? 0.55 + 0.35 * Math.sin(t * 9) : 0.25;
+      holeRing.scale.setScalar(1.0 + 0.18 * Math.sin(t * 6));
+    };
+    g.animate = (t, opts = {}) => {
+      const explodeAmt = opts.explode != null ? opts.explode : (0.75 + 0.35 * Math.sin(t * 1.1));
+      g.setExplode(explodeAmt);
+      g.setStress(Boolean(opts.stress), t);
+    };
+    g.group = g;
+    return g;
+  }
+
+  function flowParticles({ from = [0, 1.0, 0.55], to = [0, 1.0, -0.45], count = 16, color = '#38bdf8', speed = 1.3 } = {}) {
+    const g = new THREE.Group();
+    g.name = 'airflow_stream';
+    const mat = new THREE.MeshBasicMaterial({ color, toneMapped: false });
+    const geo = new THREE.SphereGeometry(0.032, 8, 8);
+    const pts = [];
+    for (let i = 0; i < count; i++) {
+      const m = new THREE.Mesh(geo, mat);
+      g.add(m);
+      pts.push({ m, off: i / count, jitX: ((i % 3) - 1) * 0.03, jitY: (((i + 1) % 3) - 1) * 0.025 });
+    }
+    g.update = (f, t) => {
+      for (const it of pts) {
+        const u = ((t * speed) + it.off) % 1;
+        const funnel = 1 - Math.sin(u * Math.PI) * 0.72;
+        it.m.position.set(
+          from[0] + (to[0] - from[0]) * u + it.jitX * funnel,
+          from[1] + (to[1] - from[1]) * u + it.jitY * funnel,
+          from[2] + (to[2] - from[2]) * u
+        );
+        const s = 0.75 + Math.sin(u * Math.PI) * 0.55;
+        it.m.scale.setScalar(s);
+      }
+    };
+    g.animate = (t) => g.update(0, t);
+    g.group = g;
+    return g;
+  }
+
+  function forceArrows({ count = 5, color = '#ef4444', yBase = 1.2, zStart = -0.85, zEnd = -0.35, flipDir = false } = {}) {
+    const g = new THREE.Group();
+    g.name = 'pressure_arrows';
+    const mat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.65, roughness: 0.3 });
+    const arrows = [];
+    for (let i = 0; i < count; i++) {
+      const a = new THREE.Group();
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.24, 8), mat);
+      shaft.rotation.x = Math.PI / 2;
+      const head = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.14, 10), mat);
+      head.rotation.x = flipDir ? -Math.PI / 2 : Math.PI / 2;
+      head.position.z = flipDir ? -0.17 : 0.17;
+      a.add(shaft, head);
+      const col = (i - (count - 1) * 0.5) * 0.28;
+      const row = ((i % 2) - 0.5) * 0.34;
+      a.position.set(col, yBase + row, zStart);
+      g.add(a);
+      arrows.push({ a, col, y: yBase + row, phase: i * 0.8 });
+    }
+    g.update = (f, t) => {
+      for (const it of arrows) {
+        const u = 0.5 + 0.5 * Math.sin(t * 4.5 + it.phase);
+        it.a.position.z = zStart + (zEnd - zStart) * u;
+      }
+    };
+    g.animate = (t) => g.update(0, t);
+    g.group = g;
+    return g;
+  }
+
   async function loadNormalizedGlb(url, targetHeight = 1.6, { toonify = true } = {}) {
     // Offline glTF 2.0 binary (.glb) loader + Box3 floor & scale normalizer (y >= 0 grounded).
     const res = await fetch(url);
@@ -1550,6 +1732,10 @@ export function makeSculpt3d(THREE, scene, ctx) {
   }
 
   function airplane({ bodyColor = '#f8fafc', stripeColor = '#2563eb', scale = 1.0 } = {}) {
+    if (ctx.glbBank && (ctx.glbBank.airplane || ctx.glbBank.plane || ctx.glbBank.jet)) {
+      const mdl = glbModel('airplane', { targetHeight: 1.75 * scale, toonify: true });
+      if (mdl) return mdl;
+    }
     const g = new THREE.Group();
     const whiteMat = toon(bodyColor);
     const accent = toon(stripeColor);
@@ -1713,6 +1899,10 @@ export function makeSculpt3d(THREE, scene, ctx) {
     pineTree,
     streetLamp,
     loadNormalizedGlb,
+    glbModel,
+    layeredWindowCutaway,
+    flowParticles,
+    forceArrows,
     makeWheel,
     desk,
     chair,

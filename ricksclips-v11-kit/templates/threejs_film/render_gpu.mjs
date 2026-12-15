@@ -44,9 +44,9 @@ for (const s of src) { const sd = path.join(s, 'sheets'); if (fs.existsSync(s) &
 const SHEETS = fs.existsSync(path.join(CACHE, 'sheets')) ? fs.readdirSync(path.join(CACHE, 'sheets')).sort() : [];
 for (const need of ['char2d', 'memes', 'memes2', 'bodies']) if (!fs.existsSync(path.join(CACHE, need + '.mjs'))) { console.error(`puppet package is missing ${need}.mjs (looked in ${src.join(', ')})`); process.exit(1); }
 
-// ---- tiny static server: /kit = this folder, /ep = the episode, /puppets = the cache
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.svg': 'image/svg+xml', '.css': 'text/css' };
-const ROOTS = { kit: KIT, ep: EP, puppets: CACHE, pieces: path.resolve(KIT, '..', 'pieces') };
+// ---- tiny static server: /kit = this folder, /ep = the episode, /puppets = the cache, /assets = CC0 models
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.svg': 'image/svg+xml', '.css': 'text/css', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json' };
+const ROOTS = { kit: KIT, ep: EP, puppets: CACHE, pieces: path.resolve(KIT, '..', 'pieces'), assets: path.resolve(KIT, '..', '..', '..', 'assets') };
 // GPU: the three small changes film.js needs (see GPU_RENDER.md). The look pass keeps its picture in a half-float buffer; ONE not-a-number pixel from any set shader was smeared by the bloom blur and the
 // soft-focus loop into a big BLACK RECTANGLE (the failed --gpu try of 2026-11-13). Software WebGL never makes such pixels, the graphics card does. Reading the buffer through clamp() stops the spread.
 const FILM_PATCHES = has('--no-patch') ? [] : [
@@ -61,7 +61,7 @@ const POW_GUARD = String.raw`(() => { const P = '#define pow(a, b) pow(__GUARD__
 const server = http.createServer((q, r) => {
   const u = decodeURIComponent(q.url.split('?')[0]);
   if (u === '/favicon.ico') { r.writeHead(204); return r.end(); }
-  const m = /^\/(kit|ep|puppets|pieces)\/(.*)$/.exec(u), f = m && path.normalize(path.join(ROOTS[m[1]], m[2]));
+  const m = /^\/(kit|ep|puppets|pieces|assets)\/(.*)$/.exec(u), f = m && path.normalize(path.join(ROOTS[m[1]], m[2]));
   if (!f || !f.startsWith(ROOTS[m[1]]) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end('not found'); }
   if (m[1] === 'kit' && m[2] === 'film.js') { let s = fs.readFileSync(f, 'utf8'); for (const [a, b] of FILM_PATCHES) { if (!s.includes(a)) console.warn('render_gpu: film.js patch did not find its place: ' + a.slice(0, 60)); s = s.replace(a, b); } r.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }); return r.end(s + ' ;window.__R = () => R;'); }   // GPU: film.js is served with the small changes of FILM_PATCHES; the file on disk is never touched
   r.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' }); fs.createReadStream(f).pipe(r);

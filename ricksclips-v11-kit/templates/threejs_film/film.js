@@ -22,6 +22,7 @@ const LIGHTS = {                                                 // bright vibra
   golden:   { top: '#6d5898', hor: '#ffc87d', sun: '#ffbe6e', si: 2.60, amb: '#d1c2ea', ai: 1.40, dir: [-5, 5, -7], tint: '#fff2de' },
   sunrise:  { top: '#4b6ec4', hor: '#ffd6a1', sun: '#ffe89c', si: 2.55, amb: '#f8dfc8', ai: 1.48, dir: [4, 4, -8], tint: '#fff6ea' },
   interior: { top: '#6b7280', hor: '#dce4ef', sun: '#fff6e3', si: 2.35, amb: '#f1f5f9', ai: 1.75, dir: [-3, 9, 5], tint: '#ffffff' },
+  studio_dark: { top: '#0c162b', hor: '#172a4f', sun: '#ffffff', si: 2.65, amb: '#93c5fd', ai: 1.55, dir: [3, 8, -4], tint: '#ffffff' },
 };
 let R = null;
 
@@ -333,13 +334,42 @@ window.setup = async (cfg) => {
   R.verbs = createVerbEngine(THREE, { B2T, fr });
   R.h3g = (film.held3d || []).filter(h => h.grip); R.hat = (film.hand_at || []).filter(h => h.hand === 'R' || h.hand === 'L'); if (!R.hat.length) R.hat = null; if (R.h3g.length) await h3gBuild(); else R.h3g = null;   // kit 2026-11-13: generic held 3D props (held3d entries with "grip"), built once
 
+  // Preload curated CC0 .glb assets referenced by film.preload_glbs so sets instantiate synchronously on frame 0
+  const glbBank = {};
+  let glbManifest = null;
+  try {
+    glbManifest = await getJSON('/assets/models/manifest.json').catch(() => null);
+    const wantGlbs = Array.isArray(film.preload_glbs) ? film.preload_glbs : [];
+    if (wantGlbs.length && glbManifest && glbManifest.models) {
+      const { GLTFLoader } = await import('./vendor/GLTFLoader.js');
+      const loader = new GLTFLoader();
+      const aliasMap = {};
+      for (const [mKey, mSpec] of Object.entries(glbManifest.models)) {
+        aliasMap[mKey.toLowerCase()] = { key: mKey, ...mSpec };
+        for (const al of mSpec.aliases || []) aliasMap[String(al).toLowerCase()] = { key: mKey, ...mSpec };
+      }
+      for (const reqName of wantGlbs) {
+        const canon = String(reqName || '').toLowerCase().trim();
+        const entry = aliasMap[canon];
+        if (!entry || !entry.file || glbBank[canon] || glbBank[entry.key]) continue;
+        try {
+          const gltf = await loader.loadAsync('/assets/models/' + entry.file);
+          glbBank[entry.key] = gltf.scene;
+          glbBank[canon] = gltf.scene;
+        } catch (err) {
+          console.warn('film.js: GLB preload failed for ' + entry.file + ': ' + err.message);
+        }
+      }
+    }
+  } catch {}
+
   // one scene per place, built once by its set module (episode sets win over kit sets)
   for (const [name, pl] of Object.entries(film.places || {})) {
     const scene = new THREE.Scene(), L = { ...(LIGHTS[pl.light] || LIGHTS.day), ...(pl.light_over || {}) }, set = pl.set || name;   // light_over (optional, film.json places.<name>.light_over): any of top, hor, sun, si, amb, ai, dir, tint replaces the preset's value for this place; tint is the colour laid over the character cards (white = cards keep their own colours). No key = the preset, as before
     const own = cfg.epSets ? cfg.epSets.includes(set + '.js') : (await fetch(dir + 'sets/' + set + '.js', { method: 'HEAD' })).ok;      // the episode's own sets/ folder wins over the kit's
     const mod = await import((own ? dir : './') + 'sets/' + set + '.js');
     const k3 = makeKit3d(THREE, scene, L, kit3dFlags(film, pl), toonMat);   // kit 2026-11-15 (look3d.mjs, PBR_FEATURES.md): opt-in real metal, relief, sky, trees; film.json "kit3d" switches them on, off = the old toon picture
-    const ctxBase = { THREE, B2T, film, place: pl, light: L, toon: toonMat, pbr: k3.pbr, relief: k3.relief, sky: k3.sky, trees: k3.trees, fx: k3.fx /* FX BOLT HOOK 2026-11-15: ctx.fx.bolt (fx_bolt.mjs) */ };
+    const ctxBase = { THREE, B2T, film, place: pl, light: L, toon: toonMat, pbr: k3.pbr, relief: k3.relief, sky: k3.sky, trees: k3.trees, fx: k3.fx, glbBank, glbManifest /* FX BOLT HOOK 2026-11-15: ctx.fx.bolt (fx_bolt.mjs) */ };
     const sculpt = makeSculpt3d(THREE, scene, ctxBase);
     const ctx = { ...ctxBase, sculpt, partFx, zones: makeZones3d(THREE, scene, { ...ctxBase, sculpt }) };
     baseLight(scene, L); const built = (await mod.build(THREE, scene, film, ctx)) || {};
