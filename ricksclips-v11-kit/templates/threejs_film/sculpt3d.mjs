@@ -269,14 +269,18 @@ export function makeSculpt3d(THREE, scene, ctx) {
     const g = new THREE.Group();
     const standMat = pbr && pbr.metal ? pbr.metal('iron') : toon('#475569');
     const bezelMat = toon('#1e293b');
-    // Lathe tapered post
-    const lPts = [new THREE.Vector2(0.18, 0), new THREE.Vector2(0.16, 0.06), new THREE.Vector2(0.055, 0.14), new THREE.Vector2(0.045, tall), new THREE.Vector2(0, tall)];
-    const post = new THREE.Mesh(new THREE.LatheGeometry(lPts, 18), standMat);
-    post.castShadow = true;
-    g.add(post);
+    const effTall = Number(tall);
+    if (effTall > 0.05) {
+      // Lathe tapered post only when free-standing (`tall > 0`)
+      const lPts = [new THREE.Vector2(0.18, 0), new THREE.Vector2(0.16, 0.06), new THREE.Vector2(0.055, 0.14), new THREE.Vector2(0.045, effTall), new THREE.Vector2(0, effTall)];
+      const post = new THREE.Mesh(new THREE.LatheGeometry(lPts, 18), standMat);
+      post.castShadow = true;
+      g.add(post);
+    }
 
     const frame = extrudeBox(width + 0.10, height + 0.10, 0.09, 0.04, bezelMat, 0.02);
-    frame.position.set(0, tall - height * 0.5, 0);
+    const yMid = effTall > 0.05 ? effTall : 0.0;
+    frame.position.set(0, yMid - height * 0.5 - 0.05, 0);
     g.add(frame);
 
     const cv = document.createElement('canvas');
@@ -316,7 +320,7 @@ export function makeSculpt3d(THREE, scene, ctx) {
       new THREE.PlaneGeometry(width, height),
       new THREE.MeshBasicMaterial({ map: tex, toneMapped: false, side: THREE.DoubleSide })
     );
-    screenMesh.position.set(0, tall, 0.049);
+    screenMesh.position.set(0, yMid, 0.049);
     g.add(screenMesh);
     g.group = g;
     g.screenMesh = screenMesh;
@@ -2010,13 +2014,26 @@ export function makeSculpt3d(THREE, scene, ctx) {
     doorPivot.position.set(-0.24, 0, 0.17);
     const doorMesh = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.62, 0.04), toon('#94a3b8'));
     doorMesh.position.set(0.24, 0, 0);
-    const hdrSign = kioskScreen({ width: 0.42, height: 0.18, title: label, lines: ['GRID SYNC'], accent: '#ef4444' });
-    hdrSign.position.set(0.24, 0.16, 0.025);
+    const hdrSign = kioskScreen({ width: 0.42, height: 0.18, title: label, lines: ['GRID SYNC'], accent: '#ef4444', tall: 0 });
+    hdrSign.position.set(0.24, 0.14, 0.03);
     doorPivot.add(doorMesh, hdrSign);
     boxGrp.add(cabinet, innerCavity, gearA, gearB, doorPivot);
 
     g.add(basePlinth, pole, arm, housing, backTrim, boxGrp);
     g.group = g;
+    const setLights = (r = false, a = false, gr = false) => {
+      redMat.emissiveIntensity = typeof r === 'number' ? r : (r ? 1.8 : 0.08);
+      amberMat.emissiveIntensity = typeof a === 'number' ? a : (a ? 1.5 : 0.08);
+      greenMat.emissiveIntensity = typeof gr === 'number' ? gr : (gr ? 1.8 : 0.08);
+    };
+    g.setLights = setLights;
+    g.setPhase = (phase) => {
+      const p = String(phase || '').toLowerCase();
+      if (p === 'off' || p === 'blackout') setLights(0.05, 0.05, 0.05);
+      else if (p === 'amber' || p === 'yellow') setLights(0.1, 1.8, 0.08);
+      else if (p === 'green') setLights(0.08, 0.08, 1.8);
+      else setLights(1.8, 0.1, 0.08);
+    };
     g.animate = (t) => {
       const inBlackout = t >= blackoutStart && t <= blackoutEnd;
       const pulse = 0.85 + 0.35 * Math.sin(t * 7.0);
@@ -2079,7 +2096,7 @@ export function makeSculpt3d(THREE, scene, ctx) {
     const coil = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.42, 14), new THREE.MeshStandardMaterial({ color: '#ef4444', emissive: '#ef4444', emissiveIntensity: 0.8 }));
     coil.position.set(-0.48, 0.66, 0.23);
 
-    const hdr = kioskScreen({ width: 1.52, height: 0.34, title: String(title).slice(0, 22), lines: [labels.slice(0, 3).join(' • ')], accent });
+    const hdr = kioskScreen({ width: 1.52, height: 0.34, title: String(title).slice(0, 22), lines: [labels.slice(0, 3).join(' • ')], accent, tall: 0 });
     hdr.position.set(0, 1.98, 0.24);
 
     const sparkMesh = new THREE.Mesh(
