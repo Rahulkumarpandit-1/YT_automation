@@ -351,3 +351,60 @@ def test_auto_story_glbs_multi_model_render_smoke(tmp_path: Path) -> None:
             assert (vis_dir / f"{bid}_keyframe.jpg").stat().st_size > 5000
     finally:
         shutil.rmtree(ep_dir, ignore_errors=True)
+
+
+def test_blenderkit_exporter_specs_and_manifest_roundtrip(tmp_path: Path) -> None:
+    import json
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import export_blenderkit_glbs as ex
+
+    car_spec = ex.slug_to_model_spec(Path("lamborghini-revuelto-super-car_2K_7ab7abe8.blend"))
+    grass_spec = ex.slug_to_model_spec(Path("wild-grass-with-clover_2K_9000.blend"))
+    assert car_spec is not None and car_spec[0] == "car_super"
+    assert grass_spec is None
+
+    mp = tmp_path / "manifest.json"
+    ex.register_glb_in_manifest(mp, key="car_super", glb_filename="car_super.glb", target_height=1.35, aliases=["supercar"])
+    loaded = json.loads(mp.read_text(encoding="utf-8"))
+    assert loaded["models"]["car_super"]["file"] == "car_super.glb"
+
+
+def test_preview_only_ui_and_finalize_endpoint(tmp_path: Path, monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+    import creatoros.web as web_mod
+    from creatoros.db import JobStore
+    from creatoros.models import JobStatus
+
+    assert 'id="preview-only-input"' in web_mod.STUDIO_HTML
+    assert "/finalize-video" in web_mod.STUDIO_HTML
+
+    cfg = Settings(workspace_dir=tmp_path, db_path=tmp_path / "web.db", cache_dir=tmp_path / ".c", output_dir=tmp_path / "out")
+    store = JobStore(cfg.db_path)
+    jdir = tmp_path / "out" / "prev-job"
+    jdir.mkdir(parents=True, exist_ok=True)
+    store.create_job("prev-job", "Preview test", jdir)
+    store.update_status("prev-job", JobStatus.ASSETS_READY)
+    (jdir / "job_meta.json").write_text('{"story_mode":"auto","language":"hinglish","voice":"Puck","visual_style":"ricks_v11"}', encoding="utf-8")
+    (jdir / "final_video.mp4").write_bytes(b"stale")
+
+    calls: list[tuple] = []
+
+    class _FakeExecutor:
+        def submit(self, fn, *args, **kwargs):
+            calls.append(args)
+            return None
+
+    monkeypatch.setattr(web_mod, "ThreadPoolExecutor", lambda *a, **kw: _FakeExecutor())
+
+    app = web_mod.create_app(cfg)
+    client = TestClient(app)
+    r_prev = client.post("/api/jobs", json={"topic": "Airplane pinhole test", "preview_only": True})
+    assert r_prev.status_code == 200 and r_prev.json()["queued"] is True
+    assert calls[0][-1] is True  # preview_only=True queued
+
+    resp = client.post("/api/jobs/prev-job/finalize-video")
+    assert resp.status_code == 200
+    assert resp.json()["queued"] is True
+    assert not (jdir / "final_video.mp4").exists()
+    assert calls[1][-1] is False  # preview_only=False on finalize!

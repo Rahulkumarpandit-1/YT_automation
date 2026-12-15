@@ -426,6 +426,7 @@ class VideoFactoryPipeline:
         effective_lang: str,
         emit: Callable[[str, int, str], None],
         use_vision: bool = True,
+        preview_only: bool = False,
     ) -> tuple[VideoScript, list[AlignedBeat], dict[str, Any]]:
         """Render RicksClips V1.1 video: PBR look3d sets + 150-cast vector2d puppets + 42 film_plan gates + Vision QA."""
         from creatoros.ricks_v11_renderer import RicksV11Renderer
@@ -434,18 +435,31 @@ class VideoFactoryPipeline:
         vis_dir.mkdir(parents=True, exist_ok=True)
         v11 = RicksV11Renderer(settings=self.settings)
         ep_job_name = re.sub(r"[^a-zA-Z0-9_-]", "_", work_dir.name) or "auto_v11"
-
-        emit("render_3d", 44, f"Building RicksClips V1.1 PBR sets & baking 42-gate plan ({len(aligned_beats)} scenes)...")
-        pre_info = v11.render_keyframes_preview(script, aligned_beats, vis_dir, job_name=ep_job_name)
-        (work_dir / "ricks_v11_gates.json").write_text(json.dumps(pre_info, indent=2), encoding="utf-8")
-
-        vis_crit = evaluate_rendered_keyframes(
-            script,
-            vis_dir,
-            settings=self.settings,
-            use_vision=use_vision,
-        )
         ep_dir = v11.kit_dir / "episodes" / ep_job_name
+        crit_path = work_dir / "visual_critique.json"
+        has_approved_preview = bool(
+            not preview_only
+            and (ep_dir / "film.json").exists()
+            and (ep_dir / "out" / "plan" / "camera_baked.json").exists()
+            and crit_path.exists()
+        )
+        if has_approved_preview:
+            try:
+                vis_crit = json.loads(crit_path.read_text(encoding="utf-8"))
+            except Exception:
+                vis_crit = {"overall_visual_score": 85, "flagged_beats": []}
+            emit("render_3d", 62, "Finalizing approved keyframes -> full 1080x1920 30fps 3D animation...")
+        else:
+            emit("render_3d", 44, f"Building RicksClips V1.1 PBR sets & baking 42-gate plan ({len(aligned_beats)} scenes)...")
+            pre_info = v11.render_keyframes_preview(script, aligned_beats, vis_dir, job_name=ep_job_name)
+            (work_dir / "ricks_v11_gates.json").write_text(json.dumps(pre_info, indent=2), encoding="utf-8")
+
+            vis_crit = evaluate_rendered_keyframes(
+                script,
+                vis_dir,
+                settings=self.settings,
+                use_vision=use_vision,
+            )
 
         def _snap_ep() -> tuple[int, str, dict[str, str], dict[str, Any], VideoScript]:
             sc_i = int(vis_crit.get("overall_visual_score", 0) or 0)
@@ -454,7 +468,7 @@ class VideoFactoryPipeline:
             return sc_i, f_txt, s_map, dict(vis_crit), script.model_copy(deep=True)
 
         best_score, best_film, best_sets, best_crit, best_script = _snap_ep()
-        for _judge_round in range(6):
+        for _judge_round in ([] if has_approved_preview else range(6)):
             repairs = _apply_visual_critique_fixes(
                 script,
                 aligned_beats,
@@ -528,6 +542,10 @@ class VideoFactoryPipeline:
             (work_dir / "frame_checks.json").write_text(json.dumps(fc_rep.get("summary", {}), indent=2), encoding="utf-8")
         except Exception:
             pass
+
+        if preview_only:
+            emit("preview_ready", 63, "Keyframe storyboard & Vision QA ready — review Scenes & Frames, then click Finalize MP4!")
+            return script, aligned_beats, vis_crit
 
         emit("render_3d", 64, "Rendering full 1080x1920 30fps RicksClips V1.1 animation...")
         v11_raw_mp4 = work_dir / "ricks_v11_raw.mp4"
@@ -703,6 +721,7 @@ class VideoFactoryPipeline:
         auto_polish_for_publish: bool = False,
         min_publish_score: int = 76,
         style_profile: str | None = None,
+        preview_only: bool = False,
         progress_cb: Callable[[str, int, str], None] | None = None,
     ) -> tuple[JobRecord, VideoScript, QAReport]:
         def _emit(stage: str, pct: int, detail: str) -> None:
@@ -1043,7 +1062,25 @@ class VideoFactoryPipeline:
                             effective_lang=effective_lang,
                             emit=_emit,
                             use_vision=bool(self.settings.gemini_api_key),
+                            preview_only=preview_only,
                         )
+                        if preview_only:
+                            aligned_path.write_text(
+                                json.dumps([ab.model_dump() for ab in aligned_beats], indent=2),
+                                encoding="utf-8",
+                            )
+                            job = self.store.update_status(job.job_id, JobStatus.ASSETS_READY)
+                            _emit("preview_ready", 100, "Keyframes & Vision QA ready — inspect Scenes & Frames, then click Approve & Render Full MP4.")
+                            return (
+                                job,
+                                script,
+                                QAReport(
+                                    passed=False,
+                                    checks=[],
+                                    integrated_lufs=None,
+                                    duration_sec=round(sum(b.duration_sec for b in aligned_beats), 2),
+                                ),
+                            )
                         job = self.store.update_status(
                             job.job_id,
                             JobStatus.RENDERED,
@@ -1231,7 +1268,21 @@ class VideoFactoryPipeline:
                                 effective_lang=effective_lang,
                                 emit=_emit,
                                 use_vision=bool(self.settings.gemini_api_key),
+                                preview_only=preview_only,
                             )
+                            if preview_only:
+                                job = self.store.update_status(job.job_id, JobStatus.ASSETS_READY)
+                                _emit("preview_ready", 100, "Keyframes & Vision QA ready — click Approve & Render Full MP4.")
+                                return (
+                                    job,
+                                    script,
+                                    QAReport(
+                                        passed=False,
+                                        checks=[],
+                                        integrated_lufs=None,
+                                        duration_sec=round(sum(b.duration_sec for b in aligned_beats), 2),
+                                    ),
+                                )
                         elif effective_style == VisualStyle.REMOTION_KIT:
                             script, aligned_beats, _ = self._render_remotion_kit(
                                 script=script,

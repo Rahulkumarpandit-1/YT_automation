@@ -75,6 +75,7 @@ class CreateJobRequest(BaseModel):
     custom_script: str | None = Field(default=None, max_length=6000)
     preserve_exact_script: bool = True
     use_llm_director: bool = True
+    preview_only: bool = False
     topic_id: str | None = None
     client_token: str | None = Field(default=None, max_length=64)
 
@@ -308,6 +309,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         use_llm_director: bool,
         topic_id: str | None,
         style_profile: str | None = None,
+        preview_only: bool = False,
     ) -> None:
         with active_lock:
             if job_id in render_states:
@@ -339,6 +341,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 use_llm_director=use_llm_director,
                 job_id=job_id,
                 style_profile=style_profile,
+                preview_only=preview_only,
                 progress_cb=_on_progress,
             )
             if topic_id and qa.passed:
@@ -435,6 +438,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         topic_id: str | None,
         style_profile: str | None = None,
         signature: str = "",
+        preview_only: bool = False,
     ) -> int:
         with active_lock:
             if job_id in render_states:
@@ -466,6 +470,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             use_llm_director,
             topic_id,
             style_profile,
+            preview_only,
         )
         return pos
 
@@ -716,6 +721,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             topic_id=req.topic_id,
             style_profile=(req.style_profile or "").strip() or None,
             signature=sig,
+            preview_only=req.preview_only,
         )
         with active_lock:
             if req.client_token:
@@ -873,6 +879,44 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             preserve_exact_script=True,
             use_llm_director=True,
             topic_id=None,
+        )
+        return {"job": job.model_dump(mode="json"), "queued": True, "queue_position": pos}
+
+    @app.post("/api/jobs/{job_id}/finalize-video")
+    def finalize_job_video(job_id: str) -> dict:
+        """Render final 1080x1920 30fps MP4 from an inspected/approved ASSETS_READY keyframe preview."""
+        store = JobStore(cfg.db_path)
+        job = store.get_job(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found")
+        with active_lock:
+            if job_id in render_states:
+                return {"job": job.model_dump(mode="json"), "queued": False, "already_running": True}
+        work_dir = Path(job.work_dir)
+        (work_dir / "final_video.mp4").unlink(missing_ok=True)
+        saved_meta = _read_job_meta(work_dir)
+        try:
+            saved_mode = StoryMode(saved_meta.get("story_mode", StoryMode.AUTO.value))
+        except ValueError:
+            saved_mode = StoryMode.AUTO
+        try:
+            saved_lang = Language(saved_meta.get("language", Language.HINGLISH.value))
+        except ValueError:
+            saved_lang = Language.HINGLISH
+        saved_style = _resolve_studio_style(saved_meta.get("visual_style"), job.aspect_ratio)
+        pos = _enqueue_job(
+            job_id=job.job_id,
+            topic=job.topic,
+            aspect=job.aspect_ratio,
+            visual_style=saved_style,
+            story_mode=saved_mode,
+            language=saved_lang,
+            voice=str(saved_meta.get("voice") or "Puck"),
+            custom_script=None,
+            preserve_exact_script=True,
+            use_llm_director=True,
+            topic_id=None,
+            preview_only=False,
         )
         return {"job": job.model_dump(mode="json"), "queued": True, "queue_position": pos}
 
@@ -2405,6 +2449,10 @@ STUDIO_HTML = """<!DOCTYPE html>
             </select>
           </div>
         </div>
+        <label style="display:flex;align-items:center;gap:7px;margin:4px 0 8px 0;font-size:12px;color:var(--text);cursor:pointer;text-transform:none;letter-spacing:0;">
+          <input type="checkbox" id="preview-only-input" style="width:auto;margin:0;accent-color:var(--amber);" />
+          Preview Keyframes First (fast check before full 30fps MP4)
+        </label>
         <div style="display:grid;grid-template-columns:1fr auto;gap:8px;margin-top:4px;">
           <button class="btn primary" id="btn-generate" onclick="submitJob()">&#10024; Generate Video</button>
           <button class="btn secondary" id="btn-random" onclick="submitJob('auto')">&#127922; Random</button>
@@ -3276,6 +3324,19 @@ async function loadJobDetail(id) {
         ${rp.percent >= 48 ? `<div style="margin-top:10px;"><button type="button" class="btn secondary" style="padding:6px 12px;font-size:12px;" onclick="switchDetailTab('frames')">&#128444; View Live Scene Frames</button></div>` : ''}
       </div>
     `;
+  } else if (j.status === 'ASSETS_READY' && !data.has_video) {
+    previewStageHtml = `
+      <div style="padding:18px;border-radius:12px;background:#0b1324;border:1px solid rgba(251,191,36,0.45);margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+        <div>
+          <strong style="font-size:14.5px;color:var(--amber);">&#128247; Keyframes &amp; Vision QA Ready — Waiting for Approval</strong>
+          <div style="font-size:12px;color:var(--muted);margin-top:4px;">Inspect scene keyframes in <em>Scenes &amp; Frames</em> or fix any shot via <em>AI Edit With Prompt</em>, then render full 30fps MP4.</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn secondary" onclick="switchDetailTab('frames')">&#128444; Inspect Frames</button>
+          <button type="button" class="btn primary" onclick="finalizeVideo('${esc(id)}')">&#9654; Approve &amp; Render Full MP4</button>
+        </div>
+      </div>
+    `;
   }
 
   const videoHtml = data.has_video && !isBusy
@@ -3722,6 +3783,8 @@ async function submitJob(topicOverride=null, topicId=null) {
     const voice = voiceEl ? voiceEl.value : 'Puck';
     const aiDirEl = document.getElementById('ai-director-input');
     const use_llm_director = aiDirEl ? (aiDirEl.value === 'true') : true;
+    const prevOnlyEl = document.getElementById('preview-only-input');
+    const preview_only = Boolean(prevOnlyEl && prevOnlyEl.checked);
     const client_token = (crypto && crypto.randomUUID) ? crypto.randomUUID() : String(now);
     const res = await fetch('/api/jobs', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -3730,6 +3793,7 @@ async function submitJob(topicOverride=null, topicId=null) {
         custom_script: custom_script || null,
         preserve_exact_script,
         use_llm_director,
+        preview_only,
         topic_id: topicId,
         client_token
       })
@@ -4149,6 +4213,16 @@ async function autoFixFlaggedScenes(jobId) {
   activeDetailTab = 'preview';
   lastJobSignature = null;
   await Promise.all([loadHealth(), loadJobs(), loadJobDetail(jobId)]);
+}
+
+async function finalizeVideo(id) {
+  showToast('Rendering full 30fps MP4 from approved scenes...');
+  const res = await fetch(`/api/jobs/${id}/finalize-video`, { method: 'POST' });
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) { showToast(d.detail || 'Could not start final render'); return; }
+  lastJobSignature = null;
+  activeDetailTab = 'preview';
+  await Promise.all([loadHealth(), loadJobs(), loadJobDetail(id)]);
 }
 
 async function previewJobStoryboard(jobId) {
