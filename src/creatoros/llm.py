@@ -1044,6 +1044,7 @@ def generate_and_score_hook_candidates(
         "STRICT HOOK RULES FOR EVERY CANDIDATE:\n"
         f"1. HARD WORD LIMIT: Each `opener` MUST be AT MOST {word_limit} spoken words.\n"
         "2. STANDALONE PREMISE + ANCHOR: Must make 100% sense ON ITS OWN without reading the title, keeping the premise's core rule/fact + a concrete oddity, contradiction, number, threat, or question.\n"
+        "2b. ANTI-OBVIOUS CURIOSITY GAP: NEVER open with a flat, predictable statement (e.g. 'power went out so lights turned red'). Open with a counter-intuitive paradox, hidden mechanism, surprising stake, or question that makes viewers stop to find out HOW or WHY.\n"
         "3. BANNED OPENERS: NEVER set the scene calmly, NEVER start with a year/date ('In 1932...', '1932 में...'), "
         "NEVER start with 'Ek...', 'Ek din...', 'एक लड़का...', 'A woman...', 'A man...', 'Once upon...', or repeat the title flatly.\n"
         "4. CLARITY OVER EMPTY DRAMA: Every opener must be instantly clear and concrete on first listen. Plain visual stakes beat dramatic fluff or vague hype.\n"
@@ -1179,8 +1180,20 @@ _ALT_WORLD_MODE_PAT = re.compile(
 )
 
 
+_EXPLAINER_CURIOSITY_PAT = re.compile(
+    r"\b(?:why\s+(?:do|does|did|is|are|can|would|don't|doesn't)|"
+    r"how\s+(?:do|does|did|work|react|stay|prevent|stop|actually)|"
+    r"what\s+happens\s+(?:when|if\s+a)|"
+    r"science\s+behind|physics\s+behind|real\s+reason|actually\s+works?|"
+    r"kaise\s+(?:kaam|react|chalta|banta|hota|bachata|rokta)|"
+    r"kyun\s+(?:hota|rehta|lagta|banaya|banayi|hote|hoti))\b"
+    r"|कैसे\s+(?:काम|चलता|होता|बचाता|रिएक्ट)|क्यों\s+(?:होता|लगता|होते|होती)",
+    re.IGNORECASE,
+)
+
+
 def classify_story_mode(topic: str, requested_mode: str = "auto", *, has_custom_script: bool = False) -> str:
-    """Resolve effective story genre without collapsing Comedy/Horror/Movies into generic twist stories."""
+    """Resolve effective story genre cleanly: factual how/why explainers -> `true_story`, creative premises -> fictional genres."""
     req = (requested_mode or "auto").strip().lower()
     if req != "auto" and req in (_CREATIVE_STORY_MODES | {"true_story"}):
         return req
@@ -1197,6 +1210,8 @@ def classify_story_mode(topic: str, requested_mode: str = "auto", *, has_custom_
         return "comedy_skit"
     if _MYSTERY_MODE_PAT.search(low):
         return "mystery"
+    if (not has_custom_script) and _EXPLAINER_CURIOSITY_PAT.search(low):
+        return "true_story"
     if has_custom_script or len(low.split()) >= 6:
         return "twist_story"
     return "true_story"
@@ -2726,9 +2741,20 @@ def evaluate_script_logic(payload: dict[str, Any], *, language: str = "en") -> d
         hook_issues.append("Beat 1 uses slow filler intro instead of immediate contradiction/paradox hook.")
         score -= 18
         weak_beat_ids.append(str(b0.get("beat_id") or "beat_1"))
+    elif b0_nar and not (
+        "?" in b0_nar
+        or "!" in b0_nar
+        or "—" in b0_nar
+        or _HOOK_CONTRADICTION_RE.search(b0_nar)
+        or _HOOK_THREAT_ODDITY_RE.search(b0_nar)
+    ):
+        hook_issues.append("Beat 1 reads like a flat statement lacking a curiosity gap, contradiction, or urgent stakes.")
+        score -= 14
+        weak_beat_ids.append(str(b0.get("beat_id") or "beat_1"))
 
     cliche_re = re.compile(
-        r"\b(?:you\s+see|turns\s+out|let\s+us\s+find\s+out|like\s+and\s+subscribe|comment\s+below|thanks\s+for\s+watching)\b",
+        r"\b(?:you\s+see|turns\s+out|let\s+us\s+find\s+out|like\s+and\s+subscribe|comment\s+below|thanks\s+for\s+watching)\b"
+        r"|बट\s+सड्डनली|टर्न्स\s+आउट|(?<!\S)थेन\s+|(?<!\S)सो\s+पहला",
         re.IGNORECASE,
     )
     nar_blobs: list[str] = []
