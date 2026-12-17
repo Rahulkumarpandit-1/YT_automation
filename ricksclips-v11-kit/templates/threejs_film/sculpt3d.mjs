@@ -305,7 +305,8 @@ export function makeSculpt3d(THREE, scene, ctx) {
       c2.font = 'bold 28px monospace';
       c2.fillText(String(tStr || '').slice(0, 26), 18, 38);
       c2.font = 'bold 22px monospace';
-      (rows || []).slice(0, 5).forEach((ln, idx) => {
+      const rowList = Array.isArray(rows) ? rows : (rows != null && rows !== '' ? String(rows).split(/\r?\n/) : []);
+      rowList.slice(0, 5).forEach((ln, idx) => {
         c2.fillStyle = idx === 0 ? '#ffd166' : '#e2e8f0';
         c2.fillText(String(ln).slice(0, 36), 20, 102 + idx * 42);
       });
@@ -2062,12 +2063,12 @@ export function makeSculpt3d(THREE, scene, ctx) {
   function mechanismCutaway({ title = 'INTERNAL MECHANISM', accent = '#38bdf8', labels = ['RELAY', 'TIMER', 'GEAR'], sparks = true } = {}) {
     const g = new THREE.Group();
     g.name = 'mechanism_cutaway';
-    const steel = pbr && pbr.metal ? pbr.metal('steel') : toon('#1e293b');
-    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.05, 0.22, 24), toon('#0f172a'));
+    const steel = toon('#334155');
+    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.05, 0.22, 24), toon('#1e293b'));
     plinth.position.set(0, 0.11, 0);
     const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.78, 1.56, 0.54), steel);
     chassis.position.set(0, 1.04, -0.05);
-    const cavity = new THREE.Mesh(new THREE.BoxGeometry(1.56, 1.24, 0.18), toon('#090f1d'));
+    const cavity = new THREE.Mesh(new THREE.BoxGeometry(1.56, 1.24, 0.18), toon('#0f172a'));
     cavity.position.set(0, 1.02, 0.16);
     const bezel = new THREE.Mesh(new THREE.BoxGeometry(1.64, 1.32, 0.04), new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.28, depthWrite: false }));
     bezel.position.set(0, 1.02, 0.28);

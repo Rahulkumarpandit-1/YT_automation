@@ -910,6 +910,32 @@ class VideoFactoryPipeline:
                 job = self.store.update_status(job.job_id, JobStatus.SCRIPTED)
             else:
                 script = VideoScript.model_validate_json(script_path.read_text(encoding="utf-8"))
+                if not use_exact_custom_lines and script.beats:
+                    _stale_rx = re.compile(r"बट सड्डनली|टर्न्स आउट|सो पहला|तो बेसिकली|(?:^|\s)थेन(?:\s|[.,!?।]|$)")
+                    if any(_stale_rx.search(b.narration or "") for b in script.beats):
+                        _emit("script", 20, "Upgrading stale cached script phrasing to natural Hindi/Hinglish...")
+                        try:
+                            if self.settings.gemini_api_key or self.settings.groq_api_key or self.settings.openrouter_api_key:
+                                script = rewrite_existing_script(
+                                    script,
+                                    "Rewrite narration cleanly in natural conversational Hindi/Hinglish, removing clumsy transliterations ('बट सड्डनली', 'टर्न्स आउट', 'थेन', 'सो पहला') and keeping Beat 1 <= 11 words (<4s hook).",
+                                    self.settings,
+                                    language=effective_lang,
+                                )
+                            else:
+                                for _sb in script.beats:
+                                    _txt = _sb.narration or ""
+                                    _txt = re.sub(r"बट सड्डनली", "लेकिन अचानक", _txt)
+                                    _txt = re.sub(r"टर्न्स आउट", "असल में", _txt)
+                                    _txt = re.sub(r"सो पहला", "सबसे पहले", _txt)
+                                    _txt = re.sub(r"तो बेसिकली", "दरअसल", _txt)
+                                    _txt = re.sub(r"(^|\s)थेन(?=\s|[.,!?।]|$)", r"\1फिर", _txt)
+                                    _sb.narration = _txt.strip()
+                            script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
+                            aligned_path.unlink(missing_ok=True)
+                            narration_wav.unlink(missing_ok=True)
+                        except Exception:
+                            pass
                 from creatoros.story_cards import enrich_script_with_visual_cards
 
                 if not getattr(script, "style_profile", "") or (requested_style_profile and requested_style_profile != script.style_profile):
@@ -1066,6 +1092,64 @@ class VideoFactoryPipeline:
                             language=effective_lang,
                             requested_voice=retry_voice or "auto",
                         )
+                    if (
+                        not use_exact_custom_lines
+                        and aligned_beats
+                        and aligned_beats[0].duration_sec > 4.2
+                        and script.beats
+                    ):
+                        _emit("tts", 42, f"Opening hook took {aligned_beats[0].duration_sec:.1f}s (>4.2s): tightening Beat 1 & re-voicing...")
+                        try:
+                            orig_b1 = (script.beats[0].narration or "").strip()
+                            new_b1 = ""
+                            if self.settings.gemini_api_key or self.settings.groq_api_key or self.settings.openrouter_api_key:
+                                try:
+                                    from creatoros.llm import LLMRouter
+
+                                    _hr = LLMRouter(self.settings)
+                                    try:
+                                        _hdata, _ = _hr.complete_json(
+                                            "Tighten ONLY the opening Short hook sentence to <= 10 punchy spoken words (under 3.8s aloud) preserving the exact mystery/premise and language/script (Devanagari Hindi or English).",
+                                            f"Original Beat 1: {orig_b1}\nTopic: {job.topic}\nReturn strict JSON: {{\"opener\": \"...\"}}",
+                                        )
+                                        _cand = str((_hdata or {}).get("opener") or "").strip()
+                                        if _cand and 3 <= len(_cand.split()) <= 11:
+                                            new_b1 = _cand
+                                    finally:
+                                        _hr.close()
+                                except Exception:
+                                    new_b1 = ""
+                            if not new_b1:
+                                _clauses = [c.strip() for c in re.split(r"[—–,;।!?]+", orig_b1) if c.strip()]
+                                if _clauses and len(_clauses[0].split()) <= 11:
+                                    new_b1 = _clauses[0] + ("?" if "?" in orig_b1 else "")
+                                else:
+                                    new_b1 = " ".join(orig_b1.split()[:10]).rstrip(",;:") + ("?" if "?" in orig_b1 else "।")
+                            if new_b1 and new_b1 != orig_b1:
+                                script.beats[0].narration = new_b1
+                                script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
+                                narration_wav, used_voice_engine = tts_engine.synthesize_continuous(
+                                    script,
+                                    work_dir / "audio",
+                                    language=effective_lang,
+                                    voice=effective_voice,
+                                    story_mode=effective_story_mode,
+                                )
+                                aligned_beats = aligner.align_continuous_narration(
+                                    script.beats,
+                                    narration_wav,
+                                    language=effective_lang,
+                                )
+                                voice_audit = evaluate_voice_quality(
+                                    narration_wav,
+                                    aligned_beats,
+                                    script,
+                                    used_voice_engine=used_voice_engine,
+                                    language=effective_lang,
+                                    requested_voice=effective_voice or "auto",
+                                )
+                        except Exception:
+                            pass
                     (work_dir / "voice_audit.json").write_text(json.dumps(voice_audit, indent=2), encoding="utf-8")
                     if meta_path.exists():
                         try:

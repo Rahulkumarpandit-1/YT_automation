@@ -542,6 +542,141 @@
         "shipping"
       ],
       "sockets": {}
+    },
+    "train": {
+      "file": "train.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "locomotive",
+        "railway",
+        "metro",
+        "subway_train"
+      ],
+      "tags": [
+        "vehicle",
+        "outdoor",
+        "transport"
+      ],
+      "sockets": {}
+    },
+    "bridge": {
+      "file": "bridge.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "suspension_bridge",
+        "arch_bridge",
+        "footbridge",
+        "overpass"
+      ],
+      "tags": [
+        "architecture",
+        "outdoor",
+        "structure"
+      ],
+      "sockets": {
+        "deck": [
+          0.0,
+          1.2,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    "suv": {
+      "file": "suv.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "jeep",
+        "van",
+        "police_car",
+        "taxi_car"
+      ],
+      "tags": [
+        "vehicle",
+        "outdoor",
+        "street"
+      ],
+      "sockets": {
+        "driver_door": [
+          -0.35,
+          0.0,
+          1.15,
+          0.0
+        ]
+      }
+    },
+    "motorcycle": {
+      "file": "motorcycle.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "motorbike",
+        "scooter",
+        "bike"
+      ],
+      "tags": [
+        "vehicle",
+        "outdoor",
+        "street"
+      ],
+      "sockets": {}
+    },
+    "water_tower": {
+      "file": "water_tower.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "silo",
+        "storage_tank"
+      ],
+      "tags": [
+        "architecture",
+        "outdoor",
+        "town"
+      ],
+      "sockets": {}
+    },
+    "street_traffic_light": {
+      "file": "street_traffic_light.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "stoplight",
+        "traffic_signal",
+        "signal_pole"
+      ],
+      "tags": [
+        "street",
+        "outdoor",
+        "mechanism"
+      ],
+      "sockets": {}
+    },
+    "gear_assembly": {
+      "file": "gear_assembly.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "relay_box",
+        "timer_mechanism",
+        "machinery"
+      ],
+      "tags": [
+        "mechanism",
+        "science",
+        "xray_cutaway"
+      ],
+      "sockets": {}
+    },
+    "clock_tower": {
+      "file": "clock_tower.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "bell_tower",
+        "town_clock"
+      ],
+      "tags": [
+        "architecture",
+        "outdoor",
+        "history"
+      ],
+      "sockets": {}
     }
   },
   "aliases": {
@@ -581,7 +716,7 @@
     "army_truck": "truck",
     "lorry": "truck",
     "delivery_truck": "truck",
-    "van": "truck",
+    "van": "suv",
     "helicopter": "helicopter",
     "chopper": "helicopter",
     "heli": "helicopter",
@@ -652,6 +787,38 @@
     "crate": "box_crate",
     "parcel": "box_crate",
     "delivery_box": "box_crate",
-    "package": "box_crate"
+    "package": "box_crate",
+    "train": "train",
+    "locomotive": "train",
+    "railway": "train",
+    "metro": "train",
+    "subway_train": "train",
+    "bridge": "bridge",
+    "suspension_bridge": "bridge",
+    "arch_bridge": "bridge",
+    "footbridge": "bridge",
+    "overpass": "bridge",
+    "suv": "suv",
+    "jeep": "suv",
+    "police_car": "suv",
+    "taxi_car": "suv",
+    "motorcycle": "motorcycle",
+    "motorbike": "motorcycle",
+    "scooter": "motorcycle",
+    "bike": "motorcycle",
+    "water_tower": "water_tower",
+    "silo": "water_tower",
+    "storage_tank": "water_tower",
+    "street_traffic_light": "street_traffic_light",
+    "stoplight": "street_traffic_light",
+    "traffic_signal": "street_traffic_light",
+    "signal_pole": "street_traffic_light",
+    "gear_assembly": "gear_assembly",
+    "relay_box": "gear_assembly",
+    "timer_mechanism": "gear_assembly",
+    "machinery": "gear_assembly",
+    "clock_tower": "clock_tower",
+    "bell_tower": "clock_tower",
+    "town_clock": "clock_tower"
   }
 }

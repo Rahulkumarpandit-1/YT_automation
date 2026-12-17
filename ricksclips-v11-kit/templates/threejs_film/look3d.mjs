@@ -86,7 +86,7 @@ const METAL = {
 };
 function metalField(finish, N, s) {                            // height of the metal surface
   const H = new Float32Array(N * N), R = rng(s * 7 + 3);
-  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const u = x / N, v = y / N; H[y * N + x] = finish === 'brushed' ? vn(u * 3, v * 160, 3, s) * .6 + vn(u * 2, v * 40, 2, s + 1) * .4 : finish === 'cast' ? fbm(u, v, 5, 5, s) : fbm(u, v, 4, 3, s) * .25; }
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const u = x / N, v = y / N; H[y * N + x] = finish === 'brushed' ? vn(u * 3, v * 28, 2, s) * .22 + vn(u * 2, v * 12, 2, s + 1) * .18 : finish === 'cast' ? fbm(u, v, 5, 5, s) : fbm(u, v, 4, 3, s) * .25; }
   if (finish === 'hammered' || finish === 'smooth') { const n = finish === 'hammered' ? 420 : 90;   // overlapping hammer dimples (wrapped)
     for (let k = 0; k < n; k++) { const cx = R() * N, cy = R() * N, r = N * (.025 + R() * .035), dep = .5 + R() * .5, r2 = r * r;
       for (let j = Math.floor(cy - r); j <= cy + r; j++) for (let i = Math.floor(cx - r); i <= cx + r; i++) { const d2 = (i - cx) * (i - cx) + (j - cy) * (j - cy); if (d2 >= r2) continue; const q = 1 - d2 / r2; H[wrapI(j, N) * N + wrapI(i, N)] -= q * q * dep * .35; } } }
@@ -104,7 +104,7 @@ export function makeKit3d(THREE, scene, L, F, toon) {
   function reliefMaps(kind, color, seed) {
     const key = 'relief|' + kind + '|' + color + '|' + seed; if (cache.has(key)) return cache.get(key);
     const P = RELIEF[kind] || RELIEF.stone, N = P.N, H = new Float32Array(N * N), C = new Uint8ClampedArray(N * N * 4), base = hexRGB(color), jn = hexRGB(JOINT[kind] || '#4a4038'), jo = base.map((b, i) => b * P.joint * .5 + jn[i] * .5);
-    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const o = P.gen(x / N, y / N, seed), i = y * N + x, k = cl(o.k, .3, 1.6), m = cl(o.m); H[i] = o.h; const ao = .72 + .28 * cl(o.h);   // cavities darker: the relief reads even where the light is flat
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const o = P.gen(x / N, y / N, seed), i = y * N + x, k = cl(o.k, .35, 1.55), m = cl(o.m); H[i] = o.h; const ao = .82 + .18 * cl(o.h);   // gentle relief cavities without darkening buildings
       for (let c = 0; c < 3; c++) C[i * 4 + c] = 255 * cl((base[c] * k * (1 - m) + jo[c] * m) * ao); C[i * 4 + 3] = 255; }
     const out = { map: dataTex(THREE, C, N, true), normal: dataTex(THREE, normalBytes(H, N, P.str), N, false) }; cache.set(key, out); return out; }
   function relief(kind, colorHex, opts = {}) {

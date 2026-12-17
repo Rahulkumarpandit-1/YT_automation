@@ -180,6 +180,50 @@ def test_sculpt3d_and_zones3d_esm_syntax() -> None:
     for p in (
         "ricksclips-v11-kit/templates/threejs_film/sculpt3d.mjs",
         "ricksclips-v11-kit/templates/threejs_film/zones3d.mjs",
+        "ricksclips-v11-kit/templates/threejs_film/film.js",
+        "ricksclips-v11-kit/templates/threejs_film/look3d.mjs",
     ):
         res = subprocess.run(["node", "--check", p], capture_output=True, text=True, check=False)
         assert res.returncode == 0, res.stderr
+
+
+def test_control_room_place_never_leaks_town_street() -> None:
+    from creatoros.ricks_v11_architect import build_deterministic_set_js
+
+    script, _ = _make_grid_script()
+    js_ctrl = build_deterministic_set_js(
+        "place_control",
+        {"kind": "control_room", "light": "interior", "set_brief": "city grid control room"},
+        script,
+        script.beats,
+    )
+    assert "'control_room'" in js_ctrl or '"control_room"' in js_ctrl
+    assert "'town_street'" not in js_ctrl and '"town_street"' not in js_ctrl
+
+
+def test_film_post_dof_and_celyxi_lighting_calibrated() -> None:
+    from creatoros.ricks_v11_architect import _push_actor_clear_of_props, build_v11_film_package
+
+    script, aligned = _make_grid_script()
+    film_dict, _, _ = build_v11_film_package(script, aligned, settings=None)
+    assert film_dict["post"]["dof"] >= 1.0
+    st0 = film_dict["takes"][0]["stations"][0]
+    assert st0["hold"] <= 0.12
+    # Standing actor never lands inside front sightline of a room chair
+    pushed = _push_actor_clear_of_props([0.10, 0.20, 0.0], {"chair_seat": [0.08, 0.92, 0.46]}, {}, is_seated=False)
+    assert abs(pushed[0] - 0.08) >= 0.78
+    film_js = Path("ricksclips-v11-kit/templates/threejs_film/film.js").read_text(encoding="utf-8")
+    assert "dir: [4, 8, 6]" in film_js
+    assert "m.isShaderMaterial" in film_js
+    assert "st.tilt_x" in film_js and "st.submerge" in film_js
+    sculpt_js = Path("ricksclips-v11-kit/templates/threejs_film/sculpt3d.mjs").read_text(encoding="utf-8")
+    assert "Array.isArray(rows)" in sculpt_js
+
+
+def test_expanded_glb_manifest_has_37_models() -> None:
+    mf = json.loads(Path("assets/models/manifest.json").read_text(encoding="utf-8"))
+    models = mf["models"]
+    assert len(models) >= 37
+    for req in ("train", "bridge", "suv", "motorcycle", "street_traffic_light", "gear_assembly"):
+        assert req in models
+        assert Path("assets/models", models[req]["file"]).exists()

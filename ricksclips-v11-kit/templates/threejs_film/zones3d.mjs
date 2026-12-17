@@ -160,6 +160,7 @@ export function makeZones3d(THREE, scene, ctx) {
       [/shopping_mall|mall|shopping_plaza|dept_store|escalator|boutique/, 'shopping_mall'],
       [/airport|terminal|runway|boarding|airline|flight_gate|check_in/, 'airport_terminal'],
       [/hospital|clinic|medical|ward|emergency_room|doctor_room/, 'hospital_clinic'],
+      [/control_room|control_center|power_grid|substation|command_center|server_room|mission_control|grid_control/, 'control_room'],
       [/gaming|gamer|arcade|bedroom|game_room/, 'gaming_bedroom'],
       [/living|waiting|lounge|apartment|sofa/, 'living_room'],
       [/diner|cafe|coffee|restaurant|counter/, 'diner_interior'],
@@ -260,15 +261,17 @@ export function makeZones3d(THREE, scene, ctx) {
       anchors.coffee_mug = [-0.3, 3.0, 0.93];
       anchors.counter = [0.4, 3.2, 0.92];
     } else if (z === 'highway_road') {
-      addGround('#a16207');
-      addRoadStrip({ zCenter: -0.2, width: 5.4, length: 56, color: '#1e293b', dashed: '#facc15' });
+      addGround('#85744c');
+      addRoadStrip({ zCenter: -0.2, width: 5.4, length: 56, color: '#4c566a', dashed: '#facc15' });
       const railF = sculpt.fence({ length: 24, height: 0.72, panels: 6 });
       railF.position.set(0, 0, -3.7);
-      const hill1 = new THREE.Mesh(new THREE.ConeGeometry(8.5, 5.2, 10), toon('#65a30d'));
-      hill1.position.set(-6, 2.5, -16);
-      const hill2 = new THREE.Mesh(new THREE.ConeGeometry(9.5, 6.2, 10), toon('#4d7c0f'));
-      hill2.position.set(7, 3.0, -18);
-      scene.add(railF, hill1, hill2);
+      const hill1 = new THREE.Mesh(new THREE.ConeGeometry(10.5, 6.4, 12), toon('#78946e'));
+      hill1.position.set(-8, 3.1, -18);
+      const hill2 = new THREE.Mesh(new THREE.ConeGeometry(12.0, 7.2, 12), toon('#688464'));
+      hill2.position.set(7.5, 3.5, -21);
+      const trH = sculpt.pineTree({ scale: 1.05 });
+      trH.position.set(-5.8, 0, -6.5);
+      scene.add(railF, hill1, hill2, trH);
     } else if (z === 'scholar_study') {
       addGround('#5c3c22');
       addEnclosingRoom({ width: 14.5, height: 5.4, depth: 11.0, zBack: -4.4, color: '#9a7b56', trimColor: '#3f2a1d', ceilColor: '#e7dec8', signText: label && !/office/i.test(label) ? label : 'ARCHIVE STUDY', windowView: true });
@@ -367,8 +370,9 @@ export function makeZones3d(THREE, scene, ctx) {
       anchors.bus_sign = [2.05, 1.80, 2.35];
       zoneUpdaters.push((f, t) => bClk.setClockHours(5.0 + t * 0.008));
     } else if (z === 'office_interior') {
+      const cleanWallLbl = (!label || /^(OFFICE\s*(INTERIOR|ROOM)?|PLACE\s*OFFICE)$/i.test(label)) ? 'WORK STUDIO' : label;
       addGround('#8c6239');
-      addEnclosingRoom({ width: 14.5, height: 5.4, depth: 11.0, zBack: -4.4, color: '#e2e8f0', trimColor: '#1e293b', ceilColor: '#ffffff', signText: label || 'WORK STUDIO', windowView: true });
+      addEnclosingRoom({ width: 14.5, height: 5.4, depth: 11.0, zBack: -4.4, color: '#e2e8f0', trimColor: '#1e293b', ceilColor: '#ffffff', signText: cleanWallLbl, windowView: true });
       const offDesk = sculpt.desk({ width: 2.0, depth: 0.88, height: 0.78, topColor: '#b45309', bodyColor: '#334155' });
       offDesk.position.set(0.95, 0, -1.62);
       offDesk.rotation.y = -0.32;
@@ -393,14 +397,34 @@ export function makeZones3d(THREE, scene, ctx) {
       mon.position.set(0, 0.84, -3.45);
       scene.add(mon, pDesk);
     } else if (z === 'outback_open') {
-      addGround('#c2410c');
+      addGround('#c97a4b');
       const fnc = sculpt.fence({ length: 18, height: 1.0, panels: 6 });
       fnc.position.set(0, 0, -4.2);
       const tr1 = sculpt.pineTree({ scale: 1.1 });
       tr1.position.set(-6.5, 0, -5.0);
       const tr2 = sculpt.pineTree({ scale: 0.95 });
       tr2.position.set(6.8, 0, -5.4);
-      scene.add(fnc, tr1, tr2);
+      const dune1 = new THREE.Mesh(new THREE.ConeGeometry(11.0, 6.5, 12), toon('#a66e4e'));
+      dune1.position.set(-7.5, 3.1, -20);
+      const dune2 = new THREE.Mesh(new THREE.ConeGeometry(12.5, 7.2, 12), toon('#966348'));
+      dune2.position.set(8.0, 3.5, -22);
+      scene.add(fnc, tr1, tr2, dune1, dune2);
+    } else if (z === 'control_room') {
+      addGround('#475569');
+      addEnclosingRoom({ width: 15.5, height: 5.6, depth: 11.5, zBack: -4.6, color: '#e2e8f0', trimColor: '#1e293b', ceilColor: '#f8fafc', signText: label || 'CONTROL CENTER', windowView: false });
+      const consoleDesk = sculpt.desk({ width: 3.2, depth: 0.95, height: 0.84, topColor: '#334155', bodyColor: '#0f172a' });
+      consoleDesk.position.set(0.35, 0, -2.1);
+      const mainMon = sculpt.kioskScreen({ width: 2.35, height: 1.28, title: label || 'GRID STATUS', lines: ['LOAD: 98.4%', 'RELAY: ONLINE'], accent: '#38bdf8' });
+      mainMon.position.set(0.35, 1.56, -3.5);
+      const sideMon = sculpt.kioskScreen({ width: 1.45, height: 0.95, title: 'TELEMETRY', lines: ['PHASE A/B/C', 'SIGNAL SYNC'], accent: '#22c55e' });
+      sideMon.position.set(-2.3, 1.42, -3.45);
+      const chCtrl = sculpt.chair({ seatColor: '#2563eb' });
+      chCtrl.group.position.set(-0.25, 0, -1.28);
+      chCtrl.group.rotation.y = 0.22;
+      scene.add(consoleDesk, mainMon, sideMon, chCtrl.group);
+      anchors.desk_center = [0.35, 2.1, 0.84];
+      anchors.monitor = [0.35, 3.5, 1.56];
+      anchors.chair_seat = [-0.25, 1.28, 0.46];
     } else if (z === 'shopping_mall') {
       addGround('#e2e8f0');
       addEnclosingRoom({ width: 17.5, height: 6.4, depth: 12.5, zBack: -5.2, color: '#f8fafc', trimColor: '#1e293b', ceilColor: '#ffffff', signText: label || 'MALL PLAZA', windowView: false });
@@ -574,19 +598,19 @@ export function makeZones3d(THREE, scene, ctx) {
         ? ''
         : String(label || '').trim();
       const isHistVillage = /1[3-8]\d\d|village|plague|strasbo|medieval|historic|ancient|town hall|archive/i.test(String(rawZ + ' ' + label));
-      addGround(isHistVillage ? '#78716c' : '#64748b');
+      addGround(isHistVillage ? '#8b8378' : '#7d8a72');
       if (isHistVillage) {
-        addRoadStrip({ zCenter: -0.2, width: 4.4, color: '#6b655e', dashed: null });
+        addRoadStrip({ zCenter: -0.2, width: 4.4, color: '#78716c', dashed: null });
       } else {
-        addRoadStrip({ zCenter: -0.2, width: 4.4, color: '#334155', dashed: '#facc15' });
+        addRoadStrip({ zCenter: -0.2, width: 4.4, color: '#4c566a', dashed: '#facc15' });
       }
-      const sw = new THREE.Mesh(new THREE.BoxGeometry(42, 0.08, 4.4), toon('#cbd5e1'));
+      const sw = new THREE.Mesh(new THREE.BoxGeometry(42, 0.08, 4.4), toon('#dfd6c7'));
       sw.position.set(0, 0.04, -4.5);
       sw.receiveShadow = true;
       scene.add(sw);
       const rowBack = [
         [-8.8, '#efe7d6', '#b45309', 'BAKERY'],
-        [-4.5, '#e2e8f0', '#2563eb', cleanLabel || 'TOWN HALL'],
+        [-4.5, '#f1f5f9', '#2563eb', cleanLabel || 'TOWN HALL'],
         [0.0, '#fef3c7', '#dc2626', 'MARKET'],
         [4.5, '#fce7f3', '#16a34a', 'INN'],
         [8.8, '#dbeafe', '#9333ea', 'TAILOR'],
@@ -598,13 +622,23 @@ export function makeZones3d(THREE, scene, ctx) {
         bldg.position.set(bx, 0.08, -5.2);
         scene.add(bldg);
       }
-      // Second background depth row of houses for rich town skyline
+      // Second background depth row of houses + distant misty green hills & roadside trees
       for (const [hx, col, roof] of [[-6.8, '#f5efe6', '#9a3412'], [-2.2, '#e2e8f0', '#1d4ed8'], [2.4, '#fef3c7', '#15803d'], [7.0, '#f1f5f9', '#b91c1c']]) {
         const bgHouse = sculpt.cottage
           ? sculpt.cottage({ width: 3.2, height: 3.4, depth: 2.5, wallColor: col, roofColor: roof })
           : sculpt.streetShop({ width: 3.2, height: 3.6, depth: 2.4, wallColor: col, roofColor: roof, signText: 'HOUSE' });
         bgHouse.position.set(hx, 0.08, -9.2);
         scene.add(bgHouse);
+      }
+      for (const [mx, mz, rad, h, col] of [[-12, -22, 10, 6.2, '#7d9876'], [-2, -26, 12, 7.6, '#6f8b6d'], [10, -23, 10.5, 6.4, '#799374']]) {
+        const hill = new THREE.Mesh(new THREE.ConeGeometry(rad, h, 14), toon(col));
+        hill.position.set(mx, h * 0.45, mz);
+        scene.add(hill);
+      }
+      for (const [tx, tz, sc] of [[-6.6, -4.0, 0.95], [6.6, -4.1, 0.92]]) {
+        const tr = sculpt.pineTree({ scale: sc });
+        tr.position.set(tx, 0.08, tz);
+        scene.add(tr);
       }
       for (const lx of [-4.0, 0.0, 4.0]) {
         const lamp = sculpt.streetLamp({ height: 3.9 });
@@ -615,7 +649,7 @@ export function makeZones3d(THREE, scene, ctx) {
 
     const isOutdoorZone = z === 'auto_environment'
       ? !(envSpec && envSpec.indoor != null ? Boolean(envSpec.indoor) : /(museum|gym|bank|bakery|cinema|theater|hotel|restaurant|salon|classroom|school|library|temple|lab|hall|studio|room|interior|inside|store|shop|subway|metro|station|cabin|cutaway|xray)/i.test(rawZ))
-      : !['workshop_garage', 'diner_interior', 'scholar_study', 'office_interior', 'police_precinct', 'gaming_bedroom', 'living_room', 'shopping_mall', 'airport_terminal', 'hospital_clinic', 'aircraft_cabin', 'xray_cutaway'].includes(z);
+      : !['workshop_garage', 'diner_interior', 'scholar_study', 'office_interior', 'police_precinct', 'gaming_bedroom', 'living_room', 'shopping_mall', 'airport_terminal', 'hospital_clinic', 'aircraft_cabin', 'xray_cutaway', 'control_room'].includes(z);
     if (isOutdoorZone && sky && sky.on && !scene.getObjectByName('kit_clouds')) {
       const sk = (ctx.place && ctx.place.sky_kind) || 'clear-day';
       sky.clouds({ kind: sk, sunDir: [0.22, 0.28, -0.92], seed: 7 });
