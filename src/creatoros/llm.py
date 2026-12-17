@@ -2691,7 +2691,8 @@ def evaluate_script_visualizability(payload: dict[str, Any]) -> dict[str, Any]:
 
 _BANNED_NONSENSE_TOPIC_RE = re.compile(
     r"\b(?:alien\s+fridge|talking\s+toast|memory[-\s]*eating\s+mint|fridge\s+ordering|"
-    r"talking\s+pizza|toaster\s+superpower|traffic\s+lights.*heart\s+rate)\b",
+    r"talking\s+pizza|toaster\s+superpower|traffic\s+lights.*heart\s+rate|"
+    r"chalk\w*.*(?:tire|tyre).*(?:fuel|friction)|(?:tire|tyre).*chalk\w*.*(?:fuel|friction))\b",
     re.IGNORECASE,
 )
 
@@ -3311,7 +3312,7 @@ def generate_grounded_script(
             "- Write clean natural language — NEVER glue English + Devanagari inside one word. When Hinglish: `caption` & `title_candidates` MUST be pure Roman Latin Hinglish (ZERO Devanagari characters!).\n"
             "- Escalate sequentially (e.g. step 1 -> step 2 -> step 3 crisis) and reveal the logical cause-and-effect science/human trick before looping back to Beat 1.\n\n"
             "VISUAL VARIETY & STORY-MATCHED SCENE RULES (CRITICAL — NEVER USE UNRELATED BACKDROPS OR PROPS!):\n"
-            "- STORY-MATCHED LOCATIONS: Pick exact `setting` matching THIS story (`library_hall|earth_crust|desert_pipeline|airfield_sky|grocery_store|medieval_bridge|blacksmith_shop|royal_tent|village_square|grand_hall|courtroom|train_car|snowy_rails|apartment_room|city_avenue|cafe_street|office_desk|workshop_lab|outback_plains|ocean_ship|vault_bank|space_cosmos`). NEVER default a library or borehole to `apartment_room` or `cafe_street` unless they actually walk out onto a street!\n"
+            "- STORY-MATCHED LOCATIONS & ZERO BORING OFFICE DETOURS: Pick exact `setting` matching THIS story (`library_hall|earth_crust|desert_pipeline|airfield_sky|grocery_store|medieval_bridge|blacksmith_shop|royal_tent|village_square|grand_hall|courtroom|train_car|snowy_rails|apartment_room|city_avenue|cafe_street|office_desk|workshop_lab|outback_plains|ocean_ship|vault_bank|space_cosmos`). Stay inside the real action location(s) (max 2-3 cohesive places) — NEVER invent random filler beats like 'accountant checks an invoice in an office' during outdoor/vehicle/science stories!\n"
             "- Set `stat_value` + `stat_label` on key numeric/temperature/pressure/depth beats (e.g. `stat_value: '180°C'`, `stat_label: 'CORE HEAT'`) AND specify clear 3D `story_objects` (gauges, open books, pipes, planes, thermometers, monitors) matching that beat!\n"
             "- Design a custom `world_spec` object whenever a beat takes place in a specific historical or indoor environment (`room_type`: enclosed_room|hallway_catwalk|shop_counter|outdoor_street|lab_stage, `wall_color`, `wall_pattern`: brick|tile|wood|concrete|plaster, `floor_color`, `floor_pattern`: cobble|wood|concrete|tile|grass|grid, `sign_text`) + `story_objects` matching the real items mentioned in that beat (e.g. `emu`, `wheat_crop`, `army_truck`, `stage`, `fountain`, `television`, `doorbell_camera`, `lottery_ticket`, `projector`, `delivery_bag`, `smartphone`, `document`, `desk`)!\n"
             "- NEVER use `cutaway_tag` or `cutaway_sign` flat posters! Use `shot_type: 'character_scene'` with live characters (`cast`) + 3D `story_objects` on every story beat (reserve `cutaway_newspaper` or `cutaway_document` strictly for at most 1 beat when reading an actual newspaper/order), and NEVER repeat the same `camera` on two consecutive beats.\n"
@@ -3855,7 +3856,7 @@ def suggest_original_topics(
                 "2. WEIRD TRUE HISTORY / ENGINEERING: Real documented mysteries with bizarre physics (1518 dancing plague, 1919 molasses tsunami, Spite Houses).\n"
                 "3. PSYCHOLOGY MIRROR TEST: Relatable brain glitches everyone experiences (why walking into a room erases memory, why time flies while gaming vs crawls waiting).\n"
                 "4. CAUSE-AND-EFFECT 'WHAT IF': Grounded step-by-step physical chain reactions (World stops for 10s, Earth halts spin for 1s, 3-second city grid blackout).\n"
-                "5. HIDDEN LOOPHOLE / HUMAN GENIUS: Documented clever tricks (chalking tires, building spite houses, impossible survival physics like jumping or extreme freezing).\n"
+                "5. HIDDEN ENGINEERING / SURVIVAL PHYSICS: Real physical mysteries & surprising engineering facts (why airplane windows have a pin-sized hole, why ripping a car door underwater fails until water fills, why rip currents pull you sideways instead of back to shore).\n"
                 "CRITICAL RULES FOR TOPICS (ZERO RANDOM NONSENSE!):\n"
                 "- Every premise MUST be 100% logically sound with a clear cause-and-effect twist — viewers must think 'Wait WHY?! I need to know!'\n"
                 "- Strictly BAN surreal nonsense slop (NO sentient appliances, NO magic mints, NO random gibberish, NO vague boring statements).\n"

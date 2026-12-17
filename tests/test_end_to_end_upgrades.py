@@ -119,6 +119,7 @@ def test_sheet_puppet_diversity_accepts_full_roster() -> None:
     assert _resolve_dynamic_sheet_cast("philosopher") is True
     assert _sanitize_v11_puppet("cast:dj", name="DJ", topic="music festival") == "cast:dj"
     assert _sanitize_v11_puppet("cast:khoddeder2", name="Random", topic="office") != "cast:khoddeder2"
+    assert _sanitize_v11_puppet("cast:programmer", name="Commuter", topic="subway doors") == "form:standard"
     p_drv, _ = resolve_v11_puppet("Truck Driver", role="driver", topic="highway")
     assert p_drv == "cast:railway"
     p_elec, _ = resolve_v11_puppet("Grid Tech", role="electrician", topic="grid blackout")
@@ -227,3 +228,15 @@ def test_expanded_glb_manifest_has_37_models() -> None:
     for req in ("train", "bridge", "suv", "motorcycle", "street_traffic_light", "gear_assembly"):
         assert req in models
         assert Path("assets/models", models[req]["file"]).exists()
+
+
+def test_fake_physics_topics_blocked_and_sculpted_mountains_present() -> None:
+    from creatoros.llm import is_coherent_topic_premise
+
+    ok, _ = is_coherent_topic_premise("Ek truck driver tire pe chalk lagata, friction kam, fuel consumption aadha, kaise?")
+    assert ok is False
+    zones_js = Path("ricksclips-v11-kit/templates/threejs_film/zones3d.mjs").read_text(encoding="utf-8")
+    assert "addMountainRange(" in zones_js
+    assert "new THREE.ConeGeometry" not in zones_js
+    sculpt_js = Path("ricksclips-v11-kit/templates/threejs_film/sculpt3d.mjs").read_text(encoding="utf-8")
+    assert "bystander|pedestrian|mechanic" in sculpt_js

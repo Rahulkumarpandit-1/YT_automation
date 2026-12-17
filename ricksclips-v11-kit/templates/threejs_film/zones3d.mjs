@@ -39,19 +39,56 @@ export function makeZones3d(THREE, scene, ctx) {
     return g;
   }
 
-  function addEnclosingRoom({ width = 15.0, height = 5.6, depth = 11.5, zBack = -4.6, color = '#475569', trimColor = '#1e293b', ceilColor = '#e2e8f0', signText = '', windowView = true } = {}) {
+  function addMountainRange({ zBack = -22, yBase = -0.15, spanW = 78, depthD = 22, peakH = 8.0, lowCol = '#6d8d59', highCol = '#47685c', ridgeCol = '#7a9a8c', seed = 7 } = {}) {
+    const geo = new THREE.PlaneGeometry(spanW, depthD, 54, 18);
+    geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position;
+    const cols = new Float32Array(pos.count * 3);
+    const cLo = new THREE.Color(lowCol);
+    const cHi = new THREE.Color(highCol);
+    const cRg = new THREE.Color(ridgeCol);
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      const envZ = Math.max(0, Math.sin(((z + depthD * 0.5) / depthD) * Math.PI));
+      const fbmH =
+        Math.sin(x * 0.14 + seed * 1.3) * 0.45 +
+        Math.cos(x * 0.31 - z * 0.22 + seed) * 0.28 +
+        Math.sin(x * 0.63 + z * 0.41 + seed * 2.1) * 0.14 +
+        0.55;
+      const h = Math.max(0, envZ * peakH * Math.max(0.12, fbmH));
+      pos.setY(i, yBase + h);
+      const t = Math.min(1, h / Math.max(1, peakH * 0.92));
+      const c = cLo.clone().lerp(t > 0.72 ? cRg : cHi, t);
+      cols[i * 3] = c.r;
+      cols[i * 3 + 1] = c.g;
+      cols[i * 3 + 2] = c.b;
+    }
+    geo.computeVertexNormals();
+    geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(0, 0, zBack);
+    mesh.userData.noExport = true;
+    scene.add(mesh);
+    return mesh;
+  }
+
+  function addEnclosingRoom({ width = 15.0, height = 5.6, depth = 11.5, zBack = -4.6, color = '#e8edf2', trimColor = '#1e293b', ceilColor = '#f8fafc', signText = '', windowView = true } = {}) {
     const g = new THREE.Group();
-    const wallMat = relief ? relief('brick', color, { scale: 1.4 }) : toon(color);
-    const sideMat = relief ? relief('plaster', color, { scale: 1.8 }) : toon(color);
+    const wallMat = toon(color);
+    const sideMat = toon(color);
 
     const back = new THREE.Mesh(new THREE.BoxGeometry(width, height, 0.35), wallMat);
     back.position.set(0, height * 0.5, zBack);
     back.receiveShadow = true;
     g.add(back);
 
-    const base = new THREE.Mesh(new THREE.BoxGeometry(width + 0.1, 0.42, 0.40), toon(trimColor));
-    base.position.set(0, 0.21, zBack + 0.02);
-    g.add(base);
+    const wainscot = new THREE.Mesh(new THREE.BoxGeometry(width + 0.05, 1.05, 0.38), toon('#cbd5e1'));
+    wainscot.position.set(0, 0.525, zBack + 0.01);
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(width + 0.1, 0.10, 0.42), toon(trimColor));
+    rail.position.set(0, 1.08, zBack + 0.02);
+    g.add(wainscot, rail);
 
     const wallL = new THREE.Mesh(new THREE.BoxGeometry(0.35, height, depth), sideMat);
     wallL.position.set(-width * 0.5, height * 0.5, zBack + depth * 0.5);
@@ -70,23 +107,23 @@ export function makeZones3d(THREE, scene, ctx) {
       fixt.userData.role = 'lamp';
       g.add(fixt);
     }
-    const roomFill = new THREE.PointLight('#fff9eb', 1.4, 18, 1.2);
+    const roomFill = new THREE.PointLight('#fff9eb', 1.45, 18, 1.2);
     roomFill.position.set(0, height - 0.55, -1.6);
     g.add(roomFill);
 
     if (windowView) {
-      const winFrame = new THREE.Mesh(new THREE.BoxGeometry(3.3, 2.0, 0.16), toon(trimColor));
+      const winFrame = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.1, 0.16), toon(trimColor));
       winFrame.position.set(-3.1, height * 0.54, zBack + 0.16);
-      const pane = new THREE.Mesh(new THREE.PlaneGeometry(3.0, 1.7), new THREE.MeshBasicMaterial({ color: '#bae6fd', toneMapped: false }));
-      pane.position.set(-3.1, height * 0.54, zBack + 0.25);
-      pane.userData.role = 'lamp';
-      const sunOrb = new THREE.Mesh(new THREE.CircleGeometry(0.24, 18), new THREE.MeshBasicMaterial({ color: '#fef08a', toneMapped: false }));
-      sunOrb.position.set(-3.8, height * 0.54 + 0.36, zBack + 0.26);
-      const cloudPuff = new THREE.Mesh(new THREE.CircleGeometry(0.28, 14), new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }));
-      cloudPuff.position.set(-2.5, height * 0.54 + 0.12, zBack + 0.26);
-      const mullV = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.75, 0.18), toon(trimColor));
-      mullV.position.set(-3.1, height * 0.54, zBack + 0.24);
-      g.add(winFrame, pane, sunOrb, cloudPuff, mullV);
+      const paneTop = new THREE.Mesh(new THREE.PlaneGeometry(3.1, 0.95), new THREE.MeshBasicMaterial({ color: '#93c5fd', toneMapped: false }));
+      paneTop.position.set(-3.1, height * 0.54 + 0.46, zBack + 0.25);
+      paneTop.userData.role = 'lamp';
+      const paneBot = new THREE.Mesh(new THREE.PlaneGeometry(3.1, 0.95), new THREE.MeshBasicMaterial({ color: '#e0f2fe', toneMapped: false }));
+      paneBot.position.set(-3.1, height * 0.54 - 0.46, zBack + 0.25);
+      const mullV = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.92, 0.18), toon(trimColor));
+      mullV.position.set(-3.1, height * 0.54, zBack + 0.25);
+      const mullH = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.07, 0.18), toon(trimColor));
+      mullH.position.set(-3.1, height * 0.54, zBack + 0.25);
+      g.add(winFrame, paneTop, paneBot, mullV, mullH);
     }
 
     if (signText) {
@@ -210,14 +247,9 @@ export function makeZones3d(THREE, scene, ctx) {
     } else if (z === 'snow_mountain') {
       addGround('#e2e8f0');
       addRoadStrip({ zCenter: -0.2, width: 4.2, color: '#475569', dashed: '#f8fafc' });
-      // Distant alpine peaks
-      for (const [mx, mz, rad, h] of [[-9, -18, 6.5, 11], [-1, -22, 8.2, 14.5], [8.5, -19, 6.8, 11.5]]) {
-        const peak = new THREE.Mesh(new THREE.ConeGeometry(rad, h, 8), toon('#64748b'));
-        peak.position.set(mx, h * 0.5 - 0.1, mz);
-        const cap = new THREE.Mesh(new THREE.ConeGeometry(rad * 0.56, h * 0.54, 8), toon('#f8fafc'));
-        cap.position.set(mx, h * 0.72, mz);
-        scene.add(peak, cap);
-      }
+      // Sculpted alpine mountain range (smooth organic ridges instead of sharp cone geometry)
+      addMountainRange({ zBack: -24, peakH: 13.5, lowCol: '#94a3b8', highCol: '#f1f5f9', ridgeCol: '#ffffff', seed: 11 });
+      addMountainRange({ zBack: -17, peakH: 7.5, lowCol: '#cbd5e1', highCol: '#e2e8f0', ridgeCol: '#f8fafc', seed: 3 });
       // Snowed town buildings + pines outside hero corridor (z <= -4.4)
       for (const [bx, col, roof, txt] of [[-4.8, '#cbd5e1', '#b91c1c', label || 'LODGE'], [4.6, '#e2e8f0', '#0369a1', 'BAKERY']]) {
         const shop = sculpt.streetShop({ width: 3.4, height: 3.4, depth: 2.6, wallColor: col, roofColor: roof, signText: txt, snowCap: true });
@@ -261,17 +293,20 @@ export function makeZones3d(THREE, scene, ctx) {
       anchors.coffee_mug = [-0.3, 3.0, 0.93];
       anchors.counter = [0.4, 3.2, 0.92];
     } else if (z === 'highway_road') {
-      addGround('#85744c');
+      addGround('#8a7750');
+      const verge = new THREE.Mesh(new THREE.BoxGeometry(66, 0.025, 22), toon('#64884c'));
+      verge.position.set(0, 0.01, -14.2);
+      verge.receiveShadow = true;
       addRoadStrip({ zCenter: -0.2, width: 5.4, length: 56, color: '#4c566a', dashed: '#facc15' });
-      const railF = sculpt.fence({ length: 24, height: 0.72, panels: 6 });
+      const railF = sculpt.fence({ length: 28, height: 0.72, panels: 7 });
       railF.position.set(0, 0, -3.7);
-      const hill1 = new THREE.Mesh(new THREE.ConeGeometry(10.5, 6.4, 12), toon('#78946e'));
-      hill1.position.set(-8, 3.1, -18);
-      const hill2 = new THREE.Mesh(new THREE.ConeGeometry(12.0, 7.2, 12), toon('#688464'));
-      hill2.position.set(7.5, 3.5, -21);
+      addMountainRange({ zBack: -25, peakH: 10.2, lowCol: '#6b8e58', highCol: '#4c7157', ridgeCol: '#709280', seed: 19 });
+      addMountainRange({ zBack: -17, peakH: 5.4, lowCol: '#799c61', highCol: '#5b8153', ridgeCol: '#698d64', seed: 5 });
       const trH = sculpt.pineTree({ scale: 1.05 });
       trH.position.set(-5.8, 0, -6.5);
-      scene.add(railF, hill1, hill2, trH);
+      const trH2 = sculpt.pineTree({ scale: 0.92 });
+      trH2.position.set(6.4, 0, -7.2);
+      scene.add(verge, railF, trH, trH2);
     } else if (z === 'scholar_study') {
       addGround('#5c3c22');
       addEnclosingRoom({ width: 14.5, height: 5.4, depth: 11.0, zBack: -4.4, color: '#9a7b56', trimColor: '#3f2a1d', ceilColor: '#e7dec8', signText: label && !/office/i.test(label) ? label : 'ARCHIVE STUDY', windowView: true });
@@ -370,7 +405,7 @@ export function makeZones3d(THREE, scene, ctx) {
       anchors.bus_sign = [2.05, 1.80, 2.35];
       zoneUpdaters.push((f, t) => bClk.setClockHours(5.0 + t * 0.008));
     } else if (z === 'office_interior') {
-      const cleanWallLbl = (!label || /^(OFFICE\s*(INTERIOR|ROOM)?|PLACE\s*OFFICE)$/i.test(label)) ? 'WORK STUDIO' : label;
+      const cleanWallLbl = (!label || /^(?:OFFICE(?:\s*INTERI?O?R?)?|\s*OFFICE\s*ROOM|PLACE\s*OFFICE)$/i.test(label)) ? 'WORK STUDIO' : label;
       addGround('#8c6239');
       addEnclosingRoom({ width: 14.5, height: 5.4, depth: 11.0, zBack: -4.4, color: '#e2e8f0', trimColor: '#1e293b', ceilColor: '#ffffff', signText: cleanWallLbl, windowView: true });
       const offDesk = sculpt.desk({ width: 2.0, depth: 0.88, height: 0.78, topColor: '#b45309', bodyColor: '#334155' });
@@ -404,11 +439,8 @@ export function makeZones3d(THREE, scene, ctx) {
       tr1.position.set(-6.5, 0, -5.0);
       const tr2 = sculpt.pineTree({ scale: 0.95 });
       tr2.position.set(6.8, 0, -5.4);
-      const dune1 = new THREE.Mesh(new THREE.ConeGeometry(11.0, 6.5, 12), toon('#a66e4e'));
-      dune1.position.set(-7.5, 3.1, -20);
-      const dune2 = new THREE.Mesh(new THREE.ConeGeometry(12.5, 7.2, 12), toon('#966348'));
-      dune2.position.set(8.0, 3.5, -22);
-      scene.add(fnc, tr1, tr2, dune1, dune2);
+      addMountainRange({ zBack: -24, peakH: 7.4, lowCol: '#b8764b', highCol: '#995c3f', ridgeCol: '#a87052', seed: 13 });
+      scene.add(fnc, tr1, tr2);
     } else if (z === 'control_room') {
       addGround('#475569');
       addEnclosingRoom({ width: 15.5, height: 5.6, depth: 11.5, zBack: -4.6, color: '#e2e8f0', trimColor: '#1e293b', ceilColor: '#f8fafc', signText: label || 'CONTROL CENTER', windowView: false });
@@ -630,11 +662,7 @@ export function makeZones3d(THREE, scene, ctx) {
         bgHouse.position.set(hx, 0.08, -9.2);
         scene.add(bgHouse);
       }
-      for (const [mx, mz, rad, h, col] of [[-12, -22, 10, 6.2, '#7d9876'], [-2, -26, 12, 7.6, '#6f8b6d'], [10, -23, 10.5, 6.4, '#799374']]) {
-        const hill = new THREE.Mesh(new THREE.ConeGeometry(rad, h, 14), toon(col));
-        hill.position.set(mx, h * 0.45, mz);
-        scene.add(hill);
-      }
+      addMountainRange({ zBack: -25, peakH: 7.8, lowCol: '#739169', highCol: '#58785b', ridgeCol: '#6e8c77', seed: 9 });
       for (const [tx, tz, sc] of [[-6.6, -4.0, 0.95], [6.6, -4.1, 0.92]]) {
         const tr = sculpt.pineTree({ scale: sc });
         tr.position.set(tx, 0.08, tz);

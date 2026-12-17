@@ -1617,6 +1617,14 @@ export function makeSculpt3d(THREE, scene, ctx) {
   function fromParts(parts = [], { name = 'custom_prop', scale = 1.0 } = {}) {
     const g = new THREE.Group();
     g.name = name;
+    const nameLow = String(name || '').toLowerCase();
+    // Never render primitive box+sphere mannequins for named humans/bystanders/drivers (2D cast puppets represent humans!)
+    if (/(?:^|_)(?:driver|person|human|bystander|pedestrian|mechanic|worker|crowd|people|villager|shopper|commuter)(?:s|_|$)/i.test(nameLow)) {
+      g.visible = false;
+      g.group = g;
+      g.animate = () => {};
+      return g;
+    }
     const animated = [];
     const list = Array.isArray(parts) ? parts : [];
     for (let i = 0; i < list.length; i++) {

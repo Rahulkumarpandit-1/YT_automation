@@ -99,7 +99,7 @@ _CAST_BY_ROLE: list[tuple[tuple[str, ...], str, float]] = [
     (("coder", "developer", "programmer", "hacker", "intern"), "programmer", 1.74),
     (("gamer", "gaming", "video game", "console", "controller", "streamer"), "gamer", 1.64),
     (("scout", "girl scout", "cookie", "campfire"), "scout", 1.32),
-    (("kid", "child", "boy", "student", "teen"), "gamer", 1.58),
+    (("kid", "child", "boy", "student", "teen"), "form:kid", 1.48),
     (("old", "elder", "grandpa", "baba", "chacha"), "chacha", 1.70),
     (("soccer mom", "soccer_mom", "sports mom"), "soccermom", 1.70),
     (("mom", "mother", "woman", "lady", "shopper"), "form:lady", 1.68),
@@ -1672,6 +1672,8 @@ def _sanitize_v11_puppet(raw_puppet: str | None, name: str = "", topic: str = ""
         return "form:standard"
     if short == "gamer" and not any(w in ctx_low for w in ("game", "gaming", "video game", "console", "arcade", "esports", "stream", "गेम")):
         return "form:standard"
+    if short == "programmer" and not any(w in ctx_low for w in ("code", "coding", "program", "developer", "software", "hacker", "app", "कोड")):
+        return "form:standard"
     if short == "farmer" and not any(w in ctx_low for w in ("farm", "crop", "wheat", "emu", "fence", "village")):
         return "form:standard"
     if short == "bepari" and not any(w in ctx_low for w in ("driver", "trucker", "commuter", "motorist", "headset", "office", "call")):
@@ -1916,6 +1918,12 @@ MANDATORY TECHNICAL & QUALITY RULES (FOLLOW 100%):
         code = re.sub(
             r"((?:booth|desk|officeDesk|table\w*|brokenTable|tire\w*|truckTire|highwayMedian|streetShop|marketStall|storefront|fountain)\w*(?:\.group)?\.position\.copy\(\s*B2T\(\[[^,\]]+,[^,\]]+,\s*)(?:0\.[2-9]\d*|[1-9]\d*(?:\.\d+)?)\s*(\]\)\s*\))",
             r"\g<1>0.0\2",
+            code,
+        )
+        # Push parked/street vehicles out of the actor corridor (y < 2.3) so cars never sit under characters' feet!
+        code = re.sub(
+            r"((?:sedan\w*|car\w*|truck\w*|van\w*|bus\w*|taxi\w*)(?:\.group)?\.position\.copy\(\s*B2T\(\[\s*[^,\]]+,\s*)(?:0(?:\.\d+)?|1(?:\.\d+)?|2\.[0-2]\d*)(,\s*[^,\]]+\]\)\s*\))",
+            r"\g<1>2.65\2",
             code,
         )
         # Keep foreground actor stage (y < 3.0) clear of buildings & fountains so characters never clip into shops or stone basins
@@ -2665,6 +2673,7 @@ def _compile_blueprint_to_film_package(
                 break
     hero_gear_map = {
         "cast:gamer": "cast:khoddeder2",
+        "cast:programmer": "form:standard",
         "cast:chef": "cast:khoddeder2",
         "cast:doctor": "cast:khoddeder2",
         "cast:scientist": "cast:khoddeder2",
@@ -2706,12 +2715,14 @@ def _compile_blueprint_to_film_package(
     prop_coords_by_place: dict[str, dict[str, list[float]]] = {}
     prop_descs_by_place: dict[str, dict[str, str]] = {}
     allow_diner = _is_diner_story(full_story_low)
+    allow_office = any(k in full_story_low for k in ("office", "laptop", "coding", "program", "boss", "meeting", "employee", "accountant", "computer", "workplace"))
+    prefer_garage_over_office = any(k in full_story_low for k in ("truck", "car", "tire", "tyre", "mechanic", "garage", "engine", "workshop", "brake", "wheel"))
 
     for pkey_raw, pinfo in raw_places.items():
         if not isinstance(pinfo, dict):
             continue
         pkey = re.sub(r"[^a-zA-Z0-9_]+", "_", str(pkey_raw).strip()).strip("_").lower() or f"place_{len(places) + 1}"
-        # Redirect hallucinated diner_interior OR office_interior in non-diner historical research/town stories into scholar_study/town_square
+        # Redirect hallucinated diner_interior OR office_interior in non-diner/non-office stories into authentic story sets!
         if not allow_diner and any(k in f"{pkey} {pinfo.get('biome', '')}".lower() for k in ("diner", "cafe", "restaurant")):
             pkey = "scholar_study" if any(k in full_story_low for k in ("expert", "historian", "scientist", "study", "doctor", "research")) else "town_square"
             pinfo = {
@@ -2719,6 +2730,9 @@ def _compile_blueprint_to_film_package(
                 "biome": "scholar_study" if pkey == "scholar_study" else "town_street",
                 "set_brief": pinfo.get("set_brief") or "Historical town / scholar study interior with archive books and street map",
             }
+        elif prefer_garage_over_office and (not allow_office) and pinfo.get("biome") == "office_interior":
+            pkey = "workshop_garage"
+            pinfo = {**pinfo, "biome": "workshop_garage", "set_brief": "Bright service garage bay with workbench, hydraulic tools, diagnostics display, and spare tire"}
         elif _is_historical_era(full_story_low) and pinfo.get("biome") == "office_interior":
             pinfo = {**pinfo, "biome": "scholar_study", "set_brief": pinfo.get("set_brief") or "16th-century candlelit wooden scholar study with bookshelves and chronicle parchment"}
         light = str(pinfo.get("light") or "day").lower()
@@ -2792,6 +2806,21 @@ def _compile_blueprint_to_film_package(
         }
         prop_coords_by_place[out_key] = {p["name"]: list(p.get("pos") or [0.0, 2.0, 0.0]) for p in place_specs[out_key]["props"] if isinstance(p, dict) and p.get("name")}
         prop_descs_by_place[out_key] = {p["name"]: str(p.get("desc") or "") for p in place_specs[out_key]["props"] if isinstance(p, dict) and p.get("name")}
+    if any(p.get("biome") == "workshop_garage" for p in beat_pclasses) and not any(
+        "workshop" in f"{k} {v.get('biome', '')}".lower() or "garage" in f"{k} {v.get('biome', '')}".lower() for k, v in place_specs.items()
+    ):
+        places["workshop_garage"] = {"set": "workshop_garage", "light": "interior", "sky_kind": "clear-day", "backdrop": 7.5}
+        place_specs["workshop_garage"] = {
+            "biome": "workshop_garage",
+            "weather_fx": "none",
+            "kind": "workshop",
+            "light": "interior",
+            "sky_kind": "clear-day",
+            "set_brief": "Bright enclosed mechanical garage bay with workbench, tire, diagnostic display, and tools",
+            "props": [p for p in place_specs[next(iter(place_specs))].get("props", []) if any(k in str(p.get("name", "")).lower() for k in ("tire", "wheel", "gauge", "valve", "wrench", "chalk"))],
+        }
+        prop_coords_by_place["workshop_garage"] = {p["name"]: list(p.get("pos") or [0.4, 1.45, 0.0]) for p in place_specs["workshop_garage"]["props"] if isinstance(p, dict) and p.get("name")}
+        prop_descs_by_place["workshop_garage"] = {p["name"]: str(p.get("desc") or "") for p in place_specs["workshop_garage"]["props"] if isinstance(p, dict) and p.get("name")}
     if any(p.get("biome") == "game_world" for p in beat_pclasses) and not any(
         "game_world" in f"{k} {v.get('biome', '')}".lower() for k, v in place_specs.items()
     ):
@@ -3227,15 +3256,28 @@ def _compile_blueprint_to_film_package(
                 pos_xyz = _push_actor_clear_of_props(pos_xyz, clr_coords, pdescs, is_seated=pose in ("sit_chair", "sit", "m:sit/A", "m:sit/B", "m:sit/C"))
                 if seat_pt and abs(pos_xyz[0] - seat_pt[0]) < 0.85 and (abs(pos_xyz[1] - seat_pt[1]) < 0.85 or pos_xyz[1] < seat_pt[1] + 0.25):
                     pos_xyz = [round(max(-1.45, float(seat_pt[0]) - 0.98), 3), round(max(0.45, float(seat_pt[1]) - 0.12), 3), 0.0]
-            # Snap character beside interactive world anchors (car door, control panel, traffic light) when targeting them
-            tprop_act = str(sh.get("target_prop") or raw_act.get("hand_at_prop") or "").strip().lower()
+            # Snap character directly beside interactive world props so inspect/kneel/bend poses touch real geometry (never empty air!)
+            tprop_raw = str(raw_act.get("hand_at_prop") or sh.get("target_prop") or "").strip()
+            tprop_act = tprop_raw.lower()
+            snapped_to_prop: str | None = None
             if who == subj_who and not (seat_pt and pose in ("sit_chair", "sit", "m:sit/A", "m:sit/B", "m:sit/C")):
                 if any(k in tprop_act for k in ("car", "sedan", "vehicle", "driver")) and (pcoords.get("driver_door") or pcoords.get("hero_vehicle")):
                     vp = pcoords.get("driver_door") or pcoords.get("hero_vehicle")
                     pos_xyz = [round(max(-1.35, min(1.35, float(vp[0]) - 0.15)), 3), round(max(0.45, float(vp[1]) - 0.18), 3), 0.0]
+                    snapped_to_prop = "driver_door" if "driver_door" in pcoords else "hero_vehicle"
                 elif any(k in tprop_act for k in ("traffic", "control", "gear", "panel", "timer")) and (pcoords.get("control_panel") or pcoords.get("traffic_light")):
                     tp = pcoords.get("control_panel") or pcoords.get("traffic_light")
                     pos_xyz = [round(max(-1.35, min(1.35, float(tp[0]) - 0.68)), 3), round(max(0.45, float(tp[1]) - 0.55), 3), 0.0]
+                    snapped_to_prop = "control_panel" if "control_panel" in pcoords else "traffic_light"
+                elif (pose in ("bend_down", "kneel_work", "m:inspect/A", "m:inspect/A+props", "reach_up", "heave") or raw_act.get("hand_at_prop")) and pcoords:
+                    tp_key = next((k for k in pcoords if k.lower() == tprop_act or (tprop_act and tprop_act in k.lower())), None)
+                    if not tp_key and len(tprop_act) > 3:
+                        tp_key = next((k for k in pcoords if any(tok in k.lower() for tok in ("tire", "wheel", "gauge", "valve", "chalk", "truck", "lever", "switch", "knob"))), None)
+                    if tp_key and tp_key != "center":
+                        tp = pcoords[tp_key]
+                        if -2.4 <= float(tp[0]) <= 2.4 and 0.6 <= float(tp[1]) <= 3.6:
+                            pos_xyz = [round(max(-1.55, min(1.35, float(tp[0]) - 0.56)), 3), round(max(0.45, min(2.25, float(tp[1]) - 0.16)), 3), 0.0]
+                            snapped_to_prop = tp_key
             # Keep multiple visible actors cleanly separated horizontally (>= 0.85m X even at different Y depths) so they never stack behind each other!
             for ow, op in currently_visible.items():
                 if ow != who and abs(op[0] - pos_xyz[0]) < 0.85 and abs(op[1] - pos_xyz[1]) < 1.95:
@@ -3318,6 +3360,8 @@ def _compile_blueprint_to_film_package(
             if view not in ("front", "34", "side", "back"):
                 view = "34"
             dir_v = -1 if int(raw_act.get("dir") or 1) < 0 else 1
+            if snapped_to_prop and snapped_to_prop in pcoords:
+                dir_v = 1 if pcoords[snapped_to_prop][0] >= pos_xyz[0] else -1
 
             prop_name = str(raw_act.get("prop") or "").strip().lower()
             if prop_name in _VALID_PROPS and pose.startswith("m:"):
@@ -3375,7 +3419,7 @@ def _compile_blueprint_to_film_package(
             acts.append(act_obj)
             last_act_time_by_who[who] = at_s
 
-            hat_prop = str(raw_act.get("hand_at_prop") or "").strip()
+            hat_prop = str(raw_act.get("hand_at_prop") or snapped_to_prop or "").strip()
             if hat_prop and hat_prop in pcoords:
                 hp_pt = pcoords[hat_prop]
                 t_f0 = int(round(at_s * 30))
@@ -3519,8 +3563,8 @@ def _compile_blueprint_to_film_package(
                     continue
                 cand_grid = [
                     [cx, cy, 0.0]
-                    for cy in (1.26, 1.85)
-                    for cx in (-1.48, -0.68, 0.12, 0.94, 1.48)
+                    for cy in (1.28, 1.85)
+                    for cx in (-1.05, -0.35, 0.35, 1.02)
                 ]
                 chosen_ex = None
                 for base_ex in cand_grid:
@@ -3631,14 +3675,14 @@ def _compile_blueprint_to_film_package(
 
             multi = len(all_vis_positions) > 1
             if framing == "W":
-                base_d = max(3.65, 2.25 + vis_span_x * 1.15) if multi else 2.95
-                aim_z = 1.08
-                cam_z_def = 1.26
+                base_d = max(3.05, min(3.75, 2.15 + vis_span_x * 0.72)) if multi else 2.85
+                aim_z = 0.96
+                cam_z_def = 1.20
                 lens = 24
             else:  # "M" medium
-                base_d = max(3.05, 2.05 + vis_span_x * 1.05) if multi else 2.48
-                aim_z = 1.20
-                cam_z_def = 1.28
+                base_d = max(2.55, min(3.15, 1.95 + vis_span_x * 0.62)) if multi else 2.38
+                aim_z = 1.08
+                cam_z_def = 1.22
                 lens = int(max(22, min(24, float(raw_cam.get("lens") or 24))))
 
             if is_end:
@@ -3699,11 +3743,11 @@ def _compile_blueprint_to_film_package(
             c0_pos = [round(c0_pos[0] + orb_dx * 0.65, 3), round(c0_pos[1], 3), round(c0_pos[2], 3)]
             step_dist = sum((a - b) ** 2 for a, b in zip(prev_cam_pos, c0_pos)) ** 0.5
 
-        c0_travel = round(min(0.54, max(0.30, step_dist / 3.4)), 2)
+        c0_travel = round(min(0.46, max(0.35, step_dist / 4.2)), 2)
         has_st1 = dur >= 2.20
         st0_hold = 0.04 if s_idx == 0 else round(min(0.64, max(0.46, dur * 0.24 if has_st1 else dur * 0.34)), 2)
         if s_idx == 0:
-            c0_travel = round(min(0.62, max(0.42, dur * 0.22)), 2)
+            c0_travel = round(min(0.50, max(0.36, dur * 0.16)), 2)
         st0_framing = framing
         prev_st = current_take["stations"][-2:] if len(current_take["stations"]) >= 2 else []
         if len(prev_st) == 2 and all(ps.get("framing") == st0_framing and ps.get("subject") == subj_who for ps in prev_st):
@@ -3724,15 +3768,15 @@ def _compile_blueprint_to_film_package(
         current_take["stations"].append(st0)
 
         c1_pos, c1_aim, c1_lens = _calibrate_station_cam(ce, True)
-        glide_dx = (1.55 if s_idx == 0 else (1.25 if framing == "W" else 1.05)) * (1 if s_idx % 2 == 0 else -1)
+        glide_dx = (2.15 if s_idx == 0 else (2.05 if framing == "W" else 1.85)) * (1 if s_idx % 2 == 0 else -1)
         d01 = sum((a - b) ** 2 for a, b in zip(c0_pos, c1_pos)) ** 0.5
-        if d01 < (1.45 if s_idx == 0 else (1.15 if framing == "W" else 0.95)):
+        if d01 < (2.05 if s_idx == 0 else (1.95 if framing == "W" else 1.75)):
             c1_pos = [round(c0_pos[0] + glide_dx, 3), round(c0_pos[1], 3), round(c0_pos[2], 3)]
             d01 = sum((a - b) ** 2 for a, b in zip(c0_pos, c1_pos)) ** 0.5
-        elif d01 > 2.05:
-            ratio = 2.05 / d01
+        elif d01 > 2.45:
+            ratio = 2.45 / d01
             c1_pos = [round(c0_pos[k] + (c1_pos[k] - c0_pos[k]) * ratio, 3) for k in range(3)]
-            d01 = 2.05
+            d01 = 2.45
         # Mid-travel forehead-clip guard: keep c1_pos AND mid-chord >= 2.15m clear of every visible actor
         mid_chord = [(c0_pos[0] + c1_pos[0]) * 0.5, (c0_pos[1] + c1_pos[1]) * 0.5, (c0_pos[2] + c1_pos[2]) * 0.5]
         for pt_chk in (c1_pos, mid_chord):
@@ -3741,8 +3785,8 @@ def _compile_blueprint_to_film_package(
             if cd_a < 2.15:
                 c1_pos[1] = round(min(c1_pos[1], cl_a[1] - 2.18), 3)
         d01_final = sum((a - b) ** 2 for a, b in zip(c0_pos, c1_pos)) ** 0.5
-        if d01_final > 1.85:
-            ratio_f = 1.85 / d01_final
+        if d01_final > 2.35:
+            ratio_f = 2.35 / d01_final
             c1_pos[0] = round(c0_pos[0] + (c1_pos[0] - c0_pos[0]) * ratio_f, 3)
             c1_pos[2] = round(c0_pos[2] + (c1_pos[2] - c0_pos[2]) * ratio_f, 3)
             d01_final = sum((a - b) ** 2 for a, b in zip(c0_pos, c1_pos)) ** 0.5
@@ -3751,7 +3795,7 @@ def _compile_blueprint_to_film_package(
         if daim > 0.14:
             aratio = 0.14 / daim
             c1_aim = [round(c0_aim[k] + (c1_aim[k] - c0_aim[k]) * aratio, 3) for k in range(3)]
-        c1_travel = round(min(0.58 if s_idx == 0 else 0.50, max(0.30, d01_final / 3.4)), 2)
+        c1_travel = round(min(0.46 if s_idx == 0 else 0.42, max(0.35, d01_final / 4.4)), 2)
         if has_st1:
             mid_s = round(t_start + min(1.85, dur * 0.44), 3) if s_idx == 0 else round(t_start + dur * 0.52, 3)
             st1_framing = st0_framing if st0_framing == "O" else ("M" if st0_framing == "W" else "W")
