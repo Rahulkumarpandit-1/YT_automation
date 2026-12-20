@@ -13,6 +13,7 @@ import numpy as np
 import soundfile as sf
 
 from creatoros.config import Settings
+from creatoros.fallbacks import MINOR, record_fallback
 from creatoros.models import AlignedBeat, SceneType, StoryboardBeat, VideoScript
 
 logger = logging.getLogger(__name__)
@@ -34,7 +35,149 @@ _COMEDY_HINTS = (
 )
 
 
-def normalize_for_tts(text: str, *, language: str = "en") -> str:
+_HINGLISH_TTS_MAP: dict[str, str] = {
+    "titanic": "टाइटैनिक",
+    "submarine": "सबमरीन",
+    "submarines": "सबमरीन्स",
+    "submersible": "सबमर्सिबल",
+    "submersibles": "सबमर्सिबल्स",
+    "pressure": "प्रेशर",
+    "normal": "नॉर्मल",
+    "second": "सेकंड",
+    "seconds": "सेकंड्स",
+    "millisecond": "मिलीसेकंड",
+    "milliseconds": "मिलीसेकंड्स",
+    "minute": "मिनट",
+    "minutes": "मिनट्स",
+    "hour": "आवर",
+    "hours": "आवर्स",
+    "crush": "क्रश",
+    "crushed": "क्रश",
+    "crushing": "क्रशिंग",
+    "implosion": "इम्प्लोज़न",
+    "implode": "इम्प्लोड",
+    "explosion": "एक्सप्लोज़न",
+    "feet": "फ़ीट",
+    "foot": "फ़ीट",
+    "light": "लाइट",
+    "lights": "लाइट्स",
+    "drone": "ड्रोन",
+    "drones": "ड्रोन्स",
+    "signal": "सिग्नल",
+    "piece": "पीस",
+    "pieces": "पीसेज़",
+    "debris": "डेब्रि",
+    "field": "फ़ील्ड",
+    "item": "आइटम",
+    "items": "आइटम्स",
+    "specialized": "स्पेशलाइज़्ड",
+    "special": "स्पेशल",
+    "deep-sea": "डीप सी",
+    "deep": "डीप",
+    "sea": "सी",
+    "ocean": "ओशन",
+    "water": "वॉटर",
+    "depth": "डेप्थ",
+    "surface": "सरफ़ेस",
+    "james": "जेम्स",
+    "cameron": "कैमरॉन",
+    "bow": "बाउ",
+    "intact": "इन्टैक्ट",
+    "stern": "स्टर्न",
+    "wreck": "रेक",
+    "condition": "कंडीशन",
+    "conditions": "कंडीशन्स",
+    "extreme": "एक्सट्रीम",
+    "monster": "मॉन्स्टर",
+    "hull": "हल",
+    "cabin": "केबिन",
+    "metal": "मेटल",
+    "steel": "स्टील",
+    "titanium": "टाइटेनियम",
+    "gravity": "ग्रैविटी",
+    "earth": "अर्थ",
+    "sun": "सन",
+    "space": "स्पेस",
+    "planet": "प्लैनेट",
+    "planets": "प्लैनेट्स",
+    "temperature": "टेम्परेचर",
+    "freezing": "फ़्रीज़िंग",
+    "darkness": "डार्कनेस",
+    "oxygen": "ऑक्सीजन",
+    "camera": "कैमरा",
+    "speed": "स्पीड",
+    "energy": "एनर्जी",
+    "power": "पावर",
+    "traffic": "ट्रैफ़िक",
+    "grid": "ग्रिड",
+    "blackout": "ब्लैकआउट",
+    "system": "सिस्टम",
+    "science": "साइंस",
+    "scientific": "साइंटिफ़िक",
+    "brain": "ब्रेन",
+    "human": "ह्यूमन",
+    "real": "रियल",
+    "level": "लेवल",
+    "zone": "ज़ोन",
+    "danger": "डेंजर",
+    "dangerous": "डेंजरस",
+    "limit": "लिमिट",
+    "million": "मिलियन",
+    "billion": "बिलियन",
+    "thousand": "थाउज़ंड",
+    "kilometre": "किलोमीटर",
+    "kilometers": "किलोमीटर्स",
+    "meter": "मीटर",
+    "meters": "मीटर्स",
+    "percent": "परसेंट",
+    "time": "टाइम",
+    "gaming": "गेमिंग",
+    "wait": "वेट",
+    "control": "कंट्रोल",
+    "room": "रूम",
+    "video": "वीडियो",
+    "heart": "हार्ट",
+    "kidney": "किडनी",
+    "kidneys": "किडनीज़",
+    "liver": "लिवर",
+    "lungs": "लंग्स",
+    "stomach": "स्टमक",
+    "glycogen": "ग्लाइकोजन",
+    "glucose": "ग्लूकोज़",
+    "ketones": "कीटोन्स",
+    "autophagy": "ऑटोफैजी",
+    "electrolytes": "इलेक्ट्रोलाइट्स",
+    "sodium": "सोडियम",
+    "potassium": "पोटैशियम",
+    "muscles": "मसल्स",
+    "cells": "सेल्स",
+    "organs": "ऑर्गन्स",
+    "blood": "ब्लड",
+    "calories": "कैलोरीज़",
+    "dehydration": "डीहाइड्रेशन",
+    "unstable": "अनस्टेबल",
+    "recycle": "रिसाइकल",
+    "reserve": "रिज़र्व",
+    "focus": "फ़ोकस",
+    "filter": "फ़िल्टर",
+    "body": "बॉडी",
+    "healthy": "हेल्दी",
+    "nerves": "नर्व्स",
+    "neuron": "न्यूरॉन",
+    "neurons": "न्यूरॉन्स",
+}
+
+
+def _hinglish_to_tts_devanagari(text: str) -> str:
+    """Convert common ASCII English loanwords to phonetic Devanagari so hi-IN neural voices stay fluid."""
+    def _sub(m: re.Match[str]) -> str:
+        tok = m.group(0)
+        rep = _HINGLISH_TTS_MAP.get(tok.lower())
+        return rep if rep else tok
+    return re.sub(r"\b[A-Za-z][A-Za-z-]{1,24}\b", _sub, text)
+
+
+def normalize_for_tts(text: str, *, language: str = "en", phonetic_hi: bool = False) -> str:
     """Clean markdown/symbols so TTS reads numbers and punctuation smoothly in any language."""
     cleaned = re.sub(r"[*_`#]", "", text)
     lang = (language or "en").strip().lower()
@@ -48,7 +191,14 @@ def normalize_for_tts(text: str, *, language: str = "en") -> str:
             .replace("&", " और ")
             .replace("।", "। ")
         )
+        cleaned = re.sub(r"(\d)\s*°\s*C\b", r"\1 डिग्री सेल्सियस", cleaned, flags=re.I)
+        cleaned = re.sub(r"(\d)\s*atm\b", r"\1 एटीएम", cleaned, flags=re.I)
+        cleaned = re.sub(r"(\d)\s*MPa\b", r"\1 मेगापास्कल", cleaned, flags=re.I)
+        cleaned = re.sub(r"(\d)\s*km/s\b", r"\1 किलोमीटर पर सेकंड", cleaned, flags=re.I)
+        cleaned = re.sub(r"(\d)\s*m\b", r"\1 मीटर", cleaned)
         cleaned = re.sub(r"\b(?:vs|VS)\b\.?", "वर्सेस", cleaned)
+        if phonetic_hi:
+            cleaned = _hinglish_to_tts_devanagari(cleaned)
     else:
         cleaned = cleaned.replace("%", " percent").replace("&", " and ")
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
@@ -253,13 +403,13 @@ def resolve_story_voice(
                 bass_db = max(bass_db, 4.5)
         else:
             if mood_profile == "horror":
-                erate, epitch, bass_db = "-4%", "-5Hz", 4.5
+                erate, epitch, bass_db = "-2%", "-3Hz", 4.0
             elif mood_profile == "suspense":
-                erate, epitch, bass_db = "+1%", "-2Hz", 3.5
+                erate, epitch, bass_db = "+4%", "-1Hz", 3.2
             elif female:
-                erate, epitch, bass_db = "+2%", "+0Hz", 2.8
+                erate, epitch, bass_db = "+6%", "+0Hz", 2.8
             else:
-                erate, epitch, bass_db = "+2%", "+0Hz", 3.0
+                erate, epitch, bass_db = "+6%", "+0Hz", 3.0
     return {
         "profile": mood_profile,
         "gemini_voice": gem_v,
@@ -390,34 +540,34 @@ def _beat_edge_prosody(
     act = (getattr(beat, "action", "talk") or "talk").lower()
     spk_mode = (getattr(beat, "speak_mode", "narrator") or "narrator").lower()
     txt = beat.narration or ""
-    pause_after = 0.14 if is_hi else 0.06
+    stage = str(getattr(beat, "narrative_stage", "") or "").lower()
+    pause_after = 0.08 if is_hi else 0.06
 
-    if idx == 0 or mood == "excited":
-        r += 2 if is_hi else 5
-        p += (2 if is_hi else 3) if base_p > -8 else 2
-        pause_after = 0.14 if is_hi else 0.06
-    if mood in ("shocked", "panic", "wide_eyed") or act in ("panic", "recoil", "land_heavy") or "!" in txt:
+    if idx == 0 or stage == "hook" or mood == "excited":
+        r += 5 if is_hi else 5
+        p += (3 if is_hi else 3) if base_p > -8 else 2
+        pause_after = 0.07 if is_hi else 0.06
+    if mood in ("shocked", "panic", "wide_eyed") or act in ("panic", "recoil", "land_heavy") or stage == "revelation" or "!" in txt:
         r += 2 if is_hi else 6
-        p += (2 if is_hi else 4) if base_p > -8 else (1 if is_hi else 3)
-        pause_after = 0.15 if is_hi else 0.07
-    elif mood in ("worried", "scheming") or act in ("whisper", "sneak", "shiver"):
-        r -= 3
-        p -= 3 if is_hi else 6
-        pause_after = 0.16 if is_hi else 0.09
+        p += (-2 if is_hi else 4) if base_p > -8 else (1 if is_hi else 3)
+        pause_after = 0.10 if is_hi else 0.07
+    elif mood in ("worried", "scheming") or act in ("whisper", "sneak", "shiver") or stage in ("mystery", "question"):
+        r -= 1
+        p -= 2 if is_hi else 6
+        pause_after = 0.10 if is_hi else 0.08
     elif mood in ("smug", "embarrassed", "deadpan") or act in ("facepalm", "shush"):
-        r += 0
+        r += 1
         p -= 2
-        pause_after = 0.15 if is_hi else 0.08
+        pause_after = 0.09 if is_hi else 0.08
 
     if spk_mode == "dialogue":
         p += 3 if (getattr(beat, "active_speaker", 0) % 2 == 1) else -3
     if "..." in txt or "—" in txt or "?" in txt:
-        pause_after = max(pause_after, 0.20 if is_hi else 0.15)
+        pause_after = max(pause_after, 0.12 if is_hi else 0.14)
     if idx == max(0, total - 2):
-        # Dramatic beat pause right before final payoff line
-        pause_after = max(pause_after, 0.24 if is_hi else 0.18)
+        pause_after = max(pause_after, 0.15 if is_hi else 0.17)
 
-    r = max(-8, min(7, r)) if is_hi else max(-22, min(28, r))
+    r = max(-6, min(12, r)) if is_hi else max(-22, min(28, r))
     p = max(-8, min(6 if base_p > -8 else 2, p)) if is_hi else max(-20, min(16 if base_p > -8 else 2, p))
     return f"{r:+d}%", f"{p:+d}Hz", pause_after
 
@@ -432,10 +582,9 @@ def _master_voice_wav(wav_path: Path, ffmpeg: Path | None, *, bass_db: float = 5
     g_bass = max(1.0, min(7.5, float(bass_db or 3.5)))
     af = (
         f"highpass=f=75,"
-        f"equalizer=f=120:t=q:w=1.0:g={g_bass:.1f},"
-        f"equalizer=f=300:t=q:w=1.2:g=-2.0,"
-        f"equalizer=f=3100:t=q:w=1.1:g=1.8,"
-        f"acompressor=threshold=-18dB:ratio=2.2:attack=15:release=160:makeup=1.5,"
+        f"equalizer=f=125:t=q:w=1.0:g={g_bass:.1f},"
+        f"equalizer=f=2800:t=q:w=1.1:g=1.4,"
+        f"acompressor=threshold=-20dB:ratio=1.6:attack=20:release=180:makeup=1.2,"
         f"alimiter=limit=0.95"
     )
     try:
@@ -720,6 +869,16 @@ class ExpressiveVoiceEngine:
         prefer_kokoro = chosen_gem.startswith("kokoro:") and lang_norm == "en"
         prefer_edge = chosen_gem.startswith("edge:")
 
+        if lang_norm in ("hi", "hinglish") and getattr(self.settings, "sarvam_api_key", ""):
+            try:
+                pcm_samples, sr, sv_tag = self._call_sarvam_tts(full_text, narration_path.parent)
+                trimmed = _trim_edges(pcm_samples, sr, pad_sec=0.05)
+                sf.write(str(narration_path), trimmed, sr, subtype="PCM_16")
+                _master_voice_wav(narration_path, ffmpeg_bin, bass_db=bass_db)
+                return narration_path, f"sarvam:{sv_tag}({spec['profile']})"
+            except Exception as sarvam_exc:
+                logger.warning("Sarvam TTS failed (%s); falling back to next voice engine.", sarvam_exc)
+
         if self.settings.gemini_api_key and not prefer_kokoro and not prefer_edge:
             try:
                 pcm_samples, sr = self._call_gemini_tts(
@@ -732,7 +891,7 @@ class ExpressiveVoiceEngine:
                         and kokoro_fallback_script.topic != "Voice Audition"
                     ) else None,
                 )
-                trimmed = _trim_edges(pcm_samples, sr, pad_sec=0.06)
+                trimmed = _trim_edges(pcm_samples, sr, pad_sec=0.03)
                 is_horror = str(spec.get("profile", "")) == "horror"
                 tail = np.zeros(int(0.18 * sr), dtype=np.float32)
                 final_wave = np.concatenate([trimmed, tail])
@@ -759,30 +918,35 @@ class ExpressiveVoiceEngine:
                     else:
                         _enforce_target_wpm(
                             narration_path, ffmpeg_bin, w_cnt,
-                            min_wpm=126.0 if is_hi_lang else 168.0,
-                            target_wpm=140.0 if is_hi_lang else 182.0,
-                            max_atempo=1.06 if is_hi_lang else 1.45,
+                            min_wpm=138.0 if is_hi_lang else 168.0,
+                            target_wpm=152.0 if is_hi_lang else 182.0,
+                            max_atempo=1.18 if is_hi_lang else 1.45,
                         )
                 return narration_path, f"gemini-tts:{chosen_gem}({spec['profile']})"
             except Exception as exc:
-                logger.warning("Gemini TTS failed (%s); falling back to Edge Neural TTS (%s).", exc, spec["edge_voice"])
+                logger.warning("Gemini TTS failed (%s); trying fallback voice.", exc)
+                if lang_norm == "en" and getattr(self.settings, "groq_api_key", "") and not prefer_kokoro and not prefer_edge:
+                    try:
+                        pcm_samples, sr, groq_v = self._call_groq_orpheus_tts(full_text, narration_path.parent, voice=chosen_gem)
+                        trimmed = _trim_edges(pcm_samples, sr, pad_sec=0.05)
+                        sf.write(str(narration_path), trimmed, sr, subtype="PCM_16")
+                        _master_voice_wav(narration_path, ffmpeg_bin, bass_db=bass_db)
+                        return narration_path, f"groq:{groq_v}({spec['profile']})"
+                    except Exception as gq_exc:
+                        logger.warning("Groq Orpheus TTS failed (%s); falling back to Edge Neural.", gq_exc)
+                record_fallback(
+                    "tts",
+                    "gemini_tts_fallback_to_edge",
+                    severity=MINOR,
+                    detail=f"{type(exc).__name__}: {str(exc)[:180]}",
+                )
 
         if not prefer_kokoro:
             try:
-                has_dialogue_switch = bool(
-                    kokoro_fallback_script is not None
-                    and any(
-                        (getattr(b, "speak_mode", "narrator") or "narrator").lower() == "dialogue"
-                        or len(_split_narrator_and_quotes(b.narration or "", "narrator")) > 1
-                        for b in kokoro_fallback_script.beats
-                    )
-                )
-                # Keep pure-narrator Hindi/Hinglish in one continuous request so phrasing & vowel tails stay fluid.
                 use_per_beat = (
                     kokoro_fallback_script is not None
                     and len(kokoro_fallback_script.beats) >= 3
                     and kokoro_fallback_script.topic != "Voice Audition"
-                    and (has_dialogue_switch or lang_norm not in ("hi", "hinglish"))
                 )
                 if use_per_beat:
                     try:
@@ -804,7 +968,7 @@ class ExpressiveVoiceEngine:
                             rate=str(spec["edge_rate"]),
                             pitch=str(spec["edge_pitch"]),
                         )
-                        trimmed = _trim_edges(pcm_samples, sr, pad_sec=0.06)
+                        trimmed = _trim_edges(pcm_samples, sr, pad_sec=0.03)
                         final_wave = np.concatenate([trimmed, np.zeros(int(0.20 * sr), dtype=np.float32)])
                 else:
                     pcm_samples, sr, edge_voice = self._call_edge_tts(
@@ -814,17 +978,18 @@ class ExpressiveVoiceEngine:
                         rate=str(spec["edge_rate"]),
                         pitch=str(spec["edge_pitch"]),
                     )
-                    trimmed = _trim_edges(pcm_samples, sr, pad_sec=0.06)
+                    trimmed = _trim_edges(pcm_samples, sr, pad_sec=0.03)
                     tail = np.zeros(int(0.20 * sr), dtype=np.float32)
                     final_wave = np.concatenate([trimmed, tail])
                 if kokoro_fallback_script is not None and kokoro_fallback_script.topic != "Voice Audition":
+                    is_hi_edge = lang_norm in ("hi", "hinglish")
                     is_horror_edge = str(spec.get("profile", "")) == "horror"
                     final_wave = _compress_internal_silences(
                         final_wave,
                         sr,
-                        max_pause_s=0.38 if is_horror_edge else 0.28,
-                        keep_pause_s=0.24 if is_horror_edge else 0.16,
-                        threshold=0.005,
+                        max_pause_s=0.44 if is_horror_edge else (0.38 if is_hi_edge else 0.28),
+                        keep_pause_s=0.26 if is_horror_edge else (0.20 if is_hi_edge else 0.16),
+                        threshold=0.0035 if is_hi_edge else 0.005,
                     )
                 sf.write(str(narration_path), final_wave, sr, subtype="PCM_16")
                 _master_voice_wav(narration_path, ffmpeg_bin, bass_db=bass_db)
@@ -834,16 +999,16 @@ class ExpressiveVoiceEngine:
                     if str(spec.get("profile", "")) == "horror":
                         _enforce_target_wpm(
                             narration_path, ffmpeg_bin, w_cnt,
-                            min_wpm=118.0 if is_hi_lang else 145.0,
-                            target_wpm=130.0 if is_hi_lang else 158.0,
+                            min_wpm=115.0 if is_hi_lang else 145.0,
+                            target_wpm=126.0 if is_hi_lang else 158.0,
                             max_atempo=1.05 if is_hi_lang else 1.28,
                         )
                     else:
                         _enforce_target_wpm(
                             narration_path, ffmpeg_bin, w_cnt,
-                            min_wpm=126.0 if is_hi_lang else 168.0,
+                            min_wpm=128.0 if is_hi_lang else 168.0,
                             target_wpm=140.0 if is_hi_lang else 182.0,
-                            max_atempo=1.06 if is_hi_lang else 1.45,
+                            max_atempo=1.08 if is_hi_lang else 1.45,
                         )
                 return narration_path, f"edge-tts:{edge_voice}({spec['profile']})"
             except Exception as exc:
@@ -892,7 +1057,8 @@ class ExpressiveVoiceEngine:
             )
         )
         spec["cue"] = build_dynamic_voice_direction(script, str(spec["cue"]))
-        full_text = " ".join(normalize_for_tts(b.narration, language=language) for b in script.beats)
+        use_phonetic_hi = (language or "").strip().lower() in ("hi", "hinglish") and str(spec.get("gemini_voice", "")).startswith("edge:")
+        full_text = " ".join(normalize_for_tts(b.narration, language=language, phonetic_hi=use_phonetic_hi) for b in script.beats)
         return self._synthesize_text_with_spec(
             full_text,
             narration_path,
@@ -1073,10 +1239,10 @@ class ExpressiveVoiceEngine:
         seg_counter = 0
 
         for idx, beat in enumerate(beats):
-            raw_line = normalize_for_tts(beat.narration, language=language).strip()
+            is_hi_beat = lang in ("hi", "hinglish")
+            raw_line = normalize_for_tts(beat.narration, language=language, phonetic_hi=is_hi_beat).strip()
             if not raw_line:
                 continue
-            is_hi_beat = lang in ("hi", "hinglish")
             b_rate, b_pitch, pause_sec = _beat_edge_prosody(beat, idx, total, base_rate, base_pitch, language=language)
             b_mode = (getattr(beat, "speak_mode", "narrator") or "narrator").lower()
             segments = _split_narrator_and_quotes(raw_line, b_mode)
@@ -1157,6 +1323,60 @@ class ExpressiveVoiceEngine:
         finally:
             for p in tmp_files:
                 p.unlink(missing_ok=True)
+
+    def _call_sarvam_tts(self, text: str, work_dir: Path, speaker: str = "abhilash") -> tuple[np.ndarray, int, str]:
+        """Native Indian code-switched Hindi/Hinglish synthesis via Sarvam AI Bulbul."""
+        import subprocess
+        ffmpeg = self.settings.resolve_ffmpeg()
+        chunks = [text[i : i + 450] for i in range(0, len(text), 450)] or ["."]
+        waves: list[np.ndarray] = []
+        sr_out = 24000
+        with httpx.Client(timeout=45.0) as client:
+            for c_idx, ch in enumerate(chunks):
+                resp = client.post(
+                    "https://api.sarvam.ai/text-to-speech",
+                    headers={"api-subscription-key": self.settings.sarvam_api_key, "Content-Type": "application/json"},
+                    json={"inputs": [ch], "target_language_code": "hi-IN", "speaker": speaker, "model": "bulbul:v2", "pace": 1.08},
+                )
+                resp.raise_for_status()
+                audios = resp.json().get("audios") or []
+                if not audios:
+                    raise RuntimeError("Sarvam TTS returned empty audios list")
+                tmp_wav = work_dir / f"_sarvam_{c_idx}.wav"
+                tmp_24k = work_dir / f"_sarvam24_{c_idx}.wav"
+                try:
+                    tmp_wav.write_bytes(base64.b64decode(audios[0]))
+                    subprocess.run([str(ffmpeg), "-y", "-loglevel", "error", "-i", str(tmp_wav), "-ar", "24000", "-ac", "1", str(tmp_24k)], check=True)
+                    smp, sr_out = sf.read(str(tmp_24k), dtype="float32")
+                    waves.append(_trim_edges(np.asarray(smp, dtype=np.float32), int(sr_out), pad_sec=0.04))
+                finally:
+                    tmp_wav.unlink(missing_ok=True)
+                    tmp_24k.unlink(missing_ok=True)
+        return np.concatenate(waves), int(sr_out), speaker
+
+    def _call_groq_orpheus_tts(self, text: str, work_dir: Path, voice: str = "troy") -> tuple[np.ndarray, int, str]:
+        """Expressive $0 free-tier English narration via Groq Orpheus."""
+        import subprocess
+        ffmpeg = self.settings.resolve_ffmpeg()
+        v_map = {"Puck": "troy", "Orus": "daniel", "Charon": "austin", "Fenrir": "daniel", "Aoede": "autumn", "Zephyr": "diana"}
+        chosen = v_map.get(voice, "troy")
+        tmp_raw = work_dir / "_groq_orpheus.wav"
+        tmp_24k = work_dir / "_groq_orpheus_24k.wav"
+        try:
+            with httpx.Client(timeout=45.0) as client:
+                resp = client.post(
+                    "https://api.groq.com/openai/v1/audio/speech",
+                    headers={"Authorization": f"Bearer {self.settings.groq_api_key}", "Content-Type": "application/json"},
+                    json={"model": "canopylabs/orpheus-v1-english", "input": text, "voice": chosen, "response_format": "wav"},
+                )
+                resp.raise_for_status()
+                tmp_raw.write_bytes(resp.content)
+            subprocess.run([str(ffmpeg), "-y", "-loglevel", "error", "-i", str(tmp_raw), "-ar", "24000", "-ac", "1", str(tmp_24k)], check=True)
+            smp, sr_out = sf.read(str(tmp_24k), dtype="float32")
+            return np.asarray(smp, dtype=np.float32), int(sr_out), chosen
+        finally:
+            tmp_raw.unlink(missing_ok=True)
+            tmp_24k.unlink(missing_ok=True)
 
     def _call_gemini_tts(
         self,

@@ -58,6 +58,8 @@ def _preload_glbs_for_story(
                 matched.append(key)
     if any(k in hay for k in ("airplane", "airliner", "flight", "aircraft", "aircraft_cabin", "window seat", "हवाई जहाज", "विमान")) and "airplane" in models and "airplane" not in matched:
         matched.insert(0, "airplane")
+    if any(k in hay for k in ("deep_ocean", "deep ocean", "submersible", "mariana trench")):
+        matched = [k for k in matched if k not in {"tv_screen", "monitor", "desk", "chair", "sofa", "bed", "table"}]
     return matched[:8]
 
 from creatoros.config import Settings
@@ -524,8 +526,12 @@ def classify_v11_place(sb: StoryboardBeat | None, topic: str) -> dict[str, str]:
         return {"kind": "forest", "light": light, "sky_kind": sky_kind}
     if setting == "airfield_sky" or any(k in txt for k in ("biplane", "triplane", "airfield", "hangar", "runway", "cockpit")):
         return {"kind": "airfield", "light": light, "sky_kind": sky_kind}
+    if setting in ("deep_ocean",) or any(k in beat_txt + " " + txt for k in ("deep_ocean", "deep ocean", "underwater", "mariana", "abyss", "trench", "submersible", "submarine", "ocean floor", "seabed", "hydrothermal", "गहरे समुद्र")):
+        return {"kind": "deep_ocean", "light": "day", "sky_kind": "clear-day", "biome": "deep_ocean"}
+    if setting in ("space_cosmos",) or any(k in beat_txt + " " + txt for k in ("space_cosmos", "black hole", "nebula", "galaxy", "outer space", "cosmos", "supernova", "अंतरिक्ष")):
+        return {"kind": "space_cosmos", "light": "day", "sky_kind": "clear-day", "biome": "space_cosmos"}
     if setting in ("ocean_ship",) or any(k in txt for k in ("ocean", "ship", "sea", "wave")):
-        return {"kind": "ocean", "light": light, "sky_kind": sky_kind}
+        return {"kind": "ocean", "light": light, "sky_kind": sky_kind, "biome": "deep_ocean" if "deep" in topic.lower() else "outback_open"}
     if setting == "police_station_office" or any(k in txt for k in ("police", "thief", "arrest", "cctv", "thana", "chor", "jail", "lockup", "precinct", "handcuff")):
         return {"kind": "police", "light": "interior", "sky_kind": "clear-day"}
     if setting == "snowy_rails" or any(k in beat_txt for k in ("train", "rail", "railway", "snow", "train station")):
@@ -742,10 +748,24 @@ def build_deterministic_set_js(
     place_own_sig = f"{place_key} {place_spec.get('kind', '')} {place_spec.get('set_brief', '')}".lower()
     place_light_low = str(place_spec.get("light") or "").lower()
     place_sig = f"{place_own_sig} {blob}".lower()
+    beat_deep_ocean = any(
+        "deep_ocean" in f"{getattr(b, 'biome', '') or ''} {getattr(b, 'setting', '') or ''}".lower()
+        for b in beat_hints
+    )
+    beat_space = any(
+        "space_cosmos" in f"{getattr(b, 'biome', '') or ''} {getattr(b, 'setting', '') or ''}".lower()
+        for b in beat_hints
+    )
     # Explicit cutaway, control-room, or specialized interior place_key MUST override generic topic `town_street` leaks!
     if any(w in f"{place_key} {place_spec.get('kind', '')} {place_light_low}".lower() for w in ("xray_cutaway", "cutaway", "studio_dark")):
         hint_biome = "xray_cutaway"
-    elif re.search(r"\b(?:control(?:_room|_center)?|power_grid|substation|command|telemetry|server_room|bunker|mission_control)\b", place_own_sig):
+    elif any(w in place_own_sig for w in ("submersible_cockpit", "sub_cockpit", "submarine_interior", "submarine_cabin", "research_deck")):
+        hint_biome = "submersible_cockpit"
+    elif any(w in place_own_sig for w in ("deep_ocean", "underwater", "mariana", "abyss", "trench", "submersible", "ocean_floor", "seabed")) or (beat_deep_ocean and not any(w in place_own_sig for w in ("lab", "office", "room", "interior", "cutaway", "cockpit", "deck"))):
+        hint_biome = "deep_ocean"
+    elif any(w in place_own_sig for w in ("space_cosmos", "black_hole", "nebula", "cosmos", "supernova", "galaxy", "outer_space")) or (beat_space and not any(w in place_own_sig for w in ("lab", "office", "room", "interior", "cutaway"))):
+        hint_biome = "space_cosmos"
+    elif re.search(r"\b(?:control(?:_room|_center)?|power_grid|substation|server_room|bunker|mission_control)\b", place_own_sig):
         hint_biome = "control_room"
     elif any(w in place_own_sig for w in ("aircraft_cabin", "airplane window", "plane window", "cabin")):
         hint_biome = "aircraft_cabin"
@@ -770,6 +790,10 @@ def build_deterministic_set_js(
             hint_biome = "control_room" if any(w in place_sig for w in ("grid", "control", "signal", "power", "relay", "server")) else "office_interior"
         elif any(w in place_sig for w in ("xray_cutaway", "cutaway", "x-ray", "cross section", "three panes", "3 panes", "bleed hole", "equalizes cabin pressure")):
             hint_biome = "xray_cutaway"
+        elif any(w in place_sig for w in ("deep ocean", "deep_ocean", "underwater", "mariana", "abyss", "ocean trench", "submersible", "submarine", "ocean floor", "seabed", "hydrothermal", "गहरे समुद्र", "समुद्र के नीचे")):
+            hint_biome = "deep_ocean"
+        elif any(w in place_sig for w in ("black hole", "nebula", "galaxy", "outer space", "cosmos", "solar system", "asteroid", "supernova", "अंतरिक्ष", "ब्लैक होल")):
+            hint_biome = "space_cosmos"
         elif any(w in place_sig for w in ("aircraft_cabin", "airplane window", "plane window", "cabin", "mid-air", "window seat")):
             hint_biome = "aircraft_cabin"
         elif any(w in blob for w in ("snow", "ice", "winter", "mountain", "frost", "arctic", "बर्फ")):
@@ -800,34 +824,39 @@ def build_deterministic_set_js(
             hint_biome = "town_street"
     place_blob = " ".join([b.narration for b in beat_hints] + [" ".join(b.story_objects or []) for b in beat_hints]).lower()
     is_cutaway_stage = hint_biome == "xray_cutaway" or place_light_low == "studio_dark"
-    is_indoor_biome = hint_biome in ("workshop_garage", "diner_interior", "office_interior", "police_precinct", "scholar_study", "gaming_bedroom", "living_room", "shopping_mall", "airport_terminal", "hospital_clinic", "aircraft_cabin", "control_room")
+    is_indoor_biome = hint_biome in ("workshop_garage", "diner_interior", "office_interior", "police_precinct", "scholar_study", "gaming_bedroom", "living_room", "shopping_mall", "airport_terminal", "hospital_clinic", "aircraft_cabin", "control_room", "submersible_cockpit")
     is_explicit_outdoor = (not is_cutaway_stage) and (not is_indoor_biome) and (place_light_low != "interior") and any(
-        k in f"{place_key} {kind}".lower()
-        for k in ("street", "avenue", "road", "highway", "town", "village", "square", "market", "park", "mountain", "snow", "outback", "exterior", "game_world")
+        k in f"{place_key} {kind} {hint_biome}".lower()
+        for k in ("street", "avenue", "road", "highway", "town", "village", "square", "market", "park", "mountain", "snow", "outback", "exterior", "game_world", "deep_ocean", "space_cosmos", "ocean")
     )
     beat_indoor_hint = any(
-        str(getattr(b, "setting", "") or "").lower() in ("library_hall", "office_desk", "office_interior", "apartment_room", "workshop_lab", "blacksmith_shop", "courtroom", "vault_bank", "study", "gaming_bedroom", "living_room", "aircraft_cabin", "control_room")
-        or str(getattr(b, "biome", "") or "").lower() in ("scholar_study", "office_interior", "diner_interior", "workshop_garage", "police_precinct", "gaming_bedroom", "living_room", "aircraft_cabin", "control_room")
+        str(getattr(b, "setting", "") or "").lower() in ("library_hall", "office_desk", "office_interior", "apartment_room", "workshop_lab", "blacksmith_shop", "courtroom", "vault_bank", "study", "gaming_bedroom", "living_room", "aircraft_cabin", "control_room", "submersible_cockpit")
+        or str(getattr(b, "biome", "") or "").lower() in ("scholar_study", "office_interior", "diner_interior", "workshop_garage", "police_precinct", "gaming_bedroom", "living_room", "aircraft_cabin", "control_room", "submersible_cockpit")
         for b in beat_hints
     )
     is_indoor_place = (not is_explicit_outdoor) and (
         is_cutaway_stage
-        or hint_biome in ("workshop_garage", "diner_interior", "office_interior", "police_precinct", "scholar_study", "gaming_bedroom", "living_room", "shopping_mall", "airport_terminal", "hospital_clinic", "aircraft_cabin", "control_room")
+        or hint_biome in ("workshop_garage", "diner_interior", "office_interior", "police_precinct", "scholar_study", "gaming_bedroom", "living_room", "shopping_mall", "airport_terminal", "hospital_clinic", "aircraft_cabin", "control_room", "submersible_cockpit")
         or place_light_low == "interior"
         or beat_indoor_hint
-        or any(k in place_key.lower() for k in ("control", "command", "substation", "telemetry", "bunker", "server", "lab", "office", "garage", "diner", "cafe", "interior", "police", "room", "study", "archive", "library", "hall", "apartment", "gaming", "living", "waiting", "mall", "airport", "terminal", "hospital", "clinic", "museum", "gym", "bakery", "bank", "hotel", "cinema", "school", "cabin", "cutaway"))
+        or any(k in place_key.lower() for k in ("control", "command", "substation", "telemetry", "bunker", "server", "lab", "office", "garage", "diner", "cafe", "interior", "police", "room", "study", "archive", "library", "hall", "apartment", "gaming", "living", "waiting", "mall", "airport", "terminal", "hospital", "clinic", "museum", "gym", "bakery", "bank", "hotel", "cinema", "school", "cabin", "cockpit", "cutaway"))
     )
     if any(k in place_blob for k in ("pulled into", "inside the game", "explosions", "rewards", "colourful", "colorful")) and hint_biome != "gaming_bedroom":
         hint_biome = "game_world"
         is_indoor_place = False
     elif any(k in place_blob for k in ("video game", "gaming", "controller")) and is_indoor_place:
         hint_biome = "gaming_bedroom"
-    elif any(k in place_blob for k in ("coffee", "cafe", "diner", "sip", "mug", "cup")) and is_indoor_place:
+    elif any(k in place_blob for k in ("coffee", "cafe", "diner", "sip", "mug", "cup")) and is_indoor_place and _is_diner_story(f"{place_blob} {script.topic}"):
         hint_biome = "diner_interior"
+    elif is_indoor_place and any(k in f"{place_blob} {script.topic} {place_key}".lower() for k in ("ocean", "deep sea", "deep_ocean", "submersible", "submarine", "mariana", "trench")):
+        hint_biome = "submersible_cockpit" if hint_biome not in ("control_room", "office_interior") else hint_biome
     elif is_indoor_place and any(k in f"{place_blob} {script.topic} {place_key}".lower() for k in ("scholar", "library", "librarian", "book", "archive", "histor", "study", "1518", "medieval", "parchment", "लाइब्रेरी", "किताब")):
         hint_biome = "scholar_study"
     elif not hint_biome and not (has_cut_tree or has_sapling or has_police):
-        hint_biome = "diner_interior" if is_indoor_place else "town_street"
+        if is_indoor_place:
+            hint_biome = "control_room" if any(k in f"{place_blob} {script.topic}".lower() for k in ("sonar", "grid", "signal", "power", "lab", "research", "depth", "pressure")) else "office_interior"
+        else:
+            hint_biome = "town_street"
     if hint_biome and not (has_cut_tree or has_sapling or has_police):
         hist_era = _is_historical_era(f"{place_blob} {script.topic}")
         want_snow = (not is_indoor_place) and (
@@ -1032,7 +1061,23 @@ def build_deterministic_set_js(
   }""")
         elif is_cutaway_stage:
             mech_title = re.sub(r"[^A-Z0-9 ]", "", (script.topic or "INTERNAL MECHANISM").upper()).strip()[:20] or "INTERNAL SYSTEM"
-            extra_blocks.append(f"""  if (typeof sculpt.mechanismCutaway === 'function') {{
+            is_pressure_cut = any(
+                k in f"{place_blob} {script.topic}".lower()
+                for k in ("pressure", "crush", "atm", "mariana", "trench", "deep_ocean", "deep ocean", "submersible", "submarine", "ocean", "दबाव", "समुद्र")
+            )
+            if is_pressure_cut:
+                extra_blocks.append("""  if (typeof sculpt.pressureCutaway === 'function') {
+    const pres = sculpt.pressureCutaway({ title: '1100 ATM CRUSH ZONE', accent: '#38bdf8', warnColor: '#ef4444' });
+    pres.group.position.copy(B2T([0.0, 1.80, 0.0]));
+    scene.add(pres.group);
+    anchors.pressure_hull = [0.0, 1.80, 1.05];
+    anchors.pressure_cutaway = [0.0, 1.80, 1.05];
+    anchors.crushed_metal = [0.0, 1.80, 1.05];
+    anchors.depth_gauge = [0.0, 1.80, 1.95];
+    customAnimated.push(pres);
+  }""")
+            else:
+                extra_blocks.append(f"""  if (typeof sculpt.mechanismCutaway === 'function') {{
     const mech = sculpt.mechanismCutaway({{ title: {json.dumps(mech_title)}, accent: '#38bdf8', sparks: true }});
     mech.group.position.copy(B2T([0.0, 1.80, 0.0]));
     scene.add(mech.group);
@@ -1042,7 +1087,7 @@ def build_deterministic_set_js(
     anchors.mechanical_timer = [0.0, 1.80, 1.05];
     customAnimated.push(mech);
   }}""")
-        elif custom_parts_payload and not want_traffic_signal:
+        elif custom_parts_payload and (not want_traffic_signal) and hint_biome not in ("deep_ocean", "space_cosmos"):
             extra_blocks.append(f"""  const customParts = {json.dumps(custom_parts_payload, ensure_ascii=False)};
   if (customParts.length && typeof sculpt.fromParts === 'function') {{
     const dynObj = sculpt.fromParts(customParts, {{ name: 'story_custom_prop', scale: 0.9 }});
@@ -1051,9 +1096,29 @@ def build_deterministic_set_js(
     anchors.story_custom_prop = [-1.65, 2.35, 0.0];
     customAnimated.push(dynObj);
   }}""")
-        if not is_cutaway_stage:
+        if not is_indoor_place and not is_cutaway_stage and hint_biome == "deep_ocean":
+            extra_blocks.append("""  if (typeof sculpt.submersible === 'function') {
+    const sub = sculpt.submersible({ color: '#facc15', accent: '#38bdf8' });
+    sub.group.name = 'submersible';
+    sub.group.position.copy(B2T([-0.35, 3.35, 0.95]));
+    scene.add(sub.group);
+    anchors.submersible = [-0.35, 3.35, 1.45];
+    anchors.submarine = [-0.35, 3.35, 1.45];
+    customAnimated.push(sub);
+  }
+  if (typeof sculpt.seaCreature === 'function') {
+    const angler = sculpt.seaCreature({ color: '#1e293b', glow: '#22d3ee' });
+    angler.group.name = 'sea_creature';
+    angler.group.position.copy(B2T([2.05, 3.75, 1.65]));
+    scene.add(angler.group);
+    anchors.sea_creature = [2.05, 3.75, 1.65];
+    anchors.anglerfish = [2.05, 3.75, 1.65];
+    customAnimated.push(angler);
+  }""")
+        if not is_cutaway_stage and hint_biome not in ("deep_ocean", "space_cosmos", "submersible_cockpit"):
             extra_blocks.append("""  if (typeof sculpt.autoStoryGlbs === 'function') {
-    const glbAuto = sculpt.autoStoryGlbs(scene, anchors, B2T, { exclude: ['chair', 'desk', 'sofa', 'laptop', 'lamp_post', 'tree_broadleaf'] });
+    const ex = ['chair', 'desk', 'sofa', 'laptop', 'lamp_post', 'tree_broadleaf'];
+    const glbAuto = sculpt.autoStoryGlbs(scene, anchors, B2T, { exclude: ex });
     if (glbAuto && typeof glbAuto.update === 'function') customAnimated.push(glbAuto);
   }""")
         extra_js = "\n".join(extra_blocks)
@@ -1596,9 +1661,17 @@ def _sanitize_v11_pose(raw_pose: str | None) -> str:
     p = (raw_pose or "stand").strip()
     if p.startswith("m:"):
         mid = p[2:]
+        m_phase = re.match(r"^([^@+]+)(@=?[-\d.]+)?(\+props)?$", mid)
+        if m_phase:
+            base_id, phase_tok, props_tok = m_phase.group(1), m_phase.group(2) or "", m_phase.group(3) or ""
+            full_id = f"{base_id}{props_tok}"
+            if full_id in _VALID_MOVE_IDS:
+                return f"m:{base_id}{phase_tok}{props_tok}"
+            if base_id in _VALID_MOVE_IDS:
+                return f"m:{base_id}{phase_tok}"
         if mid in _VALID_MOVE_IDS:
             return p
-        base = mid.split("+")[0]
+        base = mid.split("+")[0].split("@")[0]
         if base in _VALID_MOVE_IDS:
             return f"m:{base}"
         return "point_out"
@@ -1656,8 +1729,8 @@ def _sanitize_v11_puppet(raw_puppet: str | None, name: str = "", topic: str = ""
         return "form:dad" if any(w in ctx_low for w in ("boss", "ceo", "manager", "office")) else (
             "form:elder" if any(w in ctx_low for w in ("old", "elder", "grandpa", "ancient")) else "form:standard"
         )
-    if short == "captain" and not any(w in ctx_low for w in ("pirate", "ship", "sea", "ocean", "sail", "treasure", "navy", "army", "soldier", "emi", "emu")):
-        return "form:dad"
+    if short == "captain" and not any(w in ctx_low for w in ("pirate", "treasure", "galleon", "buccaneer", "corsair", "17th", "18th", "समुद्री डाकू")):
+        return "cast:scientist" if any(w in ctx_low for w in ("science", "scientist", "ocean", "deep", "lab", "research", "submersible")) else "form:dad"
     if short == "sheriff" and not any(w in ctx_low for w in ("west", "cowboy", "sheriff", "ranch", "saloon", "texas")):
         return "cast:police_inspector" if any(w in ctx_low for w in ("guard", "security", "police", "cop", "inspector", "watchman")) else "form:standard"
     if short == "knight" and not (_is_historical_era(ctx_low) or any(w in ctx_low for w in ("knight", "armor", "armour", "castle", "sword", "king", "queen"))):
@@ -1681,14 +1754,14 @@ def _sanitize_v11_puppet(raw_puppet: str | None, name: str = "", topic: str = ""
     if short == "mechanic" and any(w in ctx_low for w in ("driver", "trucker", "commuter", "motorist")) and not any(
         w in ctx_low for w in ("mechanic", "weld", "repair", "garage")
     ):
-        return "cast:railway"
-    if short in _VALID_CAST_NAMES and short != "police":
+        return "cast:railway" if any(w in ctx_low for w in ("train", "rail", "locomotive", "station")) else "cast:bepari"
+    if short == "police":
+        return "cast:police_inspector"
+    if short in _VALID_CAST_NAMES:
         return f"cast:{short}"
     # Also accept any character puppet defined directly across sheet*.mjs even if newly added
     if short and _resolve_dynamic_sheet_cast(short):
         return f"cast:{short}"
-    if short == "police":
-        return "cast:police_inspector"
     p, _ = resolve_v11_puppet(name or short, topic=topic)
     return p
 
@@ -1717,6 +1790,7 @@ def generate_v11_set_js(
     error_feedback: str = "",
     beat_timings: list[dict[str, Any]] | None = None,
     blueprint_place: dict[str, Any] | None = None,
+    critique_image_paths: list[Path] | None = None,
 ) -> str:
     """Author a story-tailored PBR `sets/<place>.js` module via LLM following `CB_RULES` & `look3d.mjs`."""
     has_key = bool(settings and (settings.gemini_api_key or settings.groq_api_key or settings.openrouter_api_key))
@@ -1733,18 +1807,27 @@ def generate_v11_set_js(
     bp_props = (blueprint_place or {}).get("props") or []
     bp_events = (blueprint_place or {}).get("animated_events") or []
     bp_brief = str((blueprint_place or {}).get("set_brief") or "").strip()
-    repair_blk = f"\nFIX THIS PREVIOUS JS SYNTAX/RUNTIME ERROR OR CRITIQUE:\n{error_feedback}\n" if error_feedback else ""
+    prev_js_snippet = f"\nPREVIOUS SET MODULE CODE TO IMPROVE/FIX:\n```js\n{prev_js.strip()[:5500]}\n```\n" if prev_js.strip() else ""
+    repair_blk = f"\nFIX THIS PREVIOUS JS SYNTAX/RUNTIME ERROR OR VISION CRITIQUE (look at the attached rendered frames if supplied):{prev_js_snippet}\n{error_feedback}\n" if (error_feedback or prev_js_snippet) else ""
     light_mode = str(place_spec.get("light") or (blueprint_place or {}).get("light") or "day")
     sky_kind = str(place_spec.get("sky_kind") or (blueprint_place or {}).get("sky_kind") or "clear-day")
     biome_hint = str((blueprint_place or {}).get("biome") or place_spec.get("biome") or "town_street")
     weather_hint = str((blueprint_place or {}).get("weather_fx") or place_spec.get("weather_fx") or "none")
-    indoor_flag = light_mode in ("interior", "studio_dark") or any(
-        w in f"{place_key} {biome_hint}".lower()
-        for w in (
-            "room", "office", "police", "desk", "interior", "notebook", "shop", "lab", "court",
-            "diner", "cafe", "kitchen", "house", "garage", "workshop", "cabin", "clinic", "store", "hall",
-            "mall", "airport", "terminal", "hospital", "museum", "gym", "bakery", "bank", "hotel", "cinema", "school",
-            "aircraft_cabin", "xray_cutaway", "cutaway",
+    if not _is_diner_story(f"{script.topic} {place_key} {beat_summary}"):
+        code_no_diner_fix = True
+    else:
+        code_no_diner_fix = False
+    is_outdoor_hostile = biome_hint in ("deep_ocean", "space_cosmos")
+    indoor_flag = (biome_hint not in ("deep_ocean", "space_cosmos", "snow_mountain", "highway_road", "town_street", "market_square", "outback_open", "game_world")) and (
+        light_mode in ("interior", "studio_dark")
+        or any(
+            w in f"{place_key} {biome_hint}".lower()
+            for w in (
+                "room", "office", "police", "desk", "interior", "notebook", "shop", "lab", "court",
+                "diner", "cafe", "kitchen", "house", "garage", "workshop", "cabin", "cockpit", "clinic", "store", "hall",
+                "mall", "airport", "terminal", "hospital", "museum", "gym", "bakery", "bank", "hotel", "cinema", "school",
+                "aircraft_cabin", "submersible_cockpit", "xray_cutaway", "cutaway",
+            )
         )
     )
     _out_only = ("asphalt", "highway", "median", "storefront", "axle", "truck", "sedan", "street", "road", "fence", "market_stall")
@@ -1810,9 +1893,9 @@ MANDATORY TECHNICAL & QUALITY RULES (FOLLOW 100%):
 2. **OPEN ACTOR STAGE CORRIDOR (CRITICAL COLLISION RULE):** NEVER place vehicles, tables, desks, raised curbs, or solid obstacles inside the actor standing corridor `x in [-1.25, 0.35], y in [-1.2, 1.15]` or camera corridors (`y < 0`)! ALL ground/sidewalk slabs in front (`y < 2.2`) MUST have their TOP surface strictly at **`z = 0.0`** (`BoxGeometry(w, 0.2, d)` placed at `B2T([x, y, -0.1])`, NEVER `z > 0`!) so character feet and tires sit cleanly ON TOP of the floor, never clipped by a raised curb! Place large vehicles/desks cleanly to the RIGHT-BACK (`x >= 2.0, y >= 2.05` sideways along X!) or behind actors at `y >= 2.25`! Put room walls behind characters at `y >= 4.2` and flanking walls at `x = +/-5.0`, with smooth matte `toon('#f2efe8')` ceiling at `z = 5.8` if indoors.
 3. Exact `look3d.mjs` + `sculpt3d.mjs` signatures (MUST follow EXACT argument types!):
    - `const {{ B2T, toon, pbr, relief, sky, trees, fx, sculpt, partFx, zones }} = ctx;`
-- **COMPOSABLE BIOME & WEATHER FOUNDATION (RECOMMENDED):** Start with `const zoneRes = zones.build({{ zone: {json.dumps(biome_hint)}, weather: {json.dumps(weather_hint)}, label: {json.dumps(re.sub(r'^(?:place|scene|room|zone)_+', '', str(place_key).strip(), flags=re.IGNORECASE).replace('_', ' ').upper()[:14] or 'SCENE')}, envSpec: {{ indoor: {str(indoor_flag).lower()} }} }});` (`zone` in `'town_street'|'bus_stop'|'snow_mountain'|'highway_road'|'workshop_garage'|'diner_interior'|'office_interior'|'gaming_bedroom'|'living_room'|'game_world'|'shopping_mall'|'airport_terminal'|'aircraft_cabin'|'xray_cutaway'|'hospital_clinic'|'police_precinct'|'outback_open'|'market_square'|'<any_custom_venue_slug>'`), keep the central actor corridor clear, and ALWAYS call `zoneRes.update(f, t);` inside `update(f, t)` so snow/rain/dust/clocks/escalators animate! Merge `...zoneRes.anchors` into your returned `anchors`.
+- **COMPOSABLE BIOME & WEATHER FOUNDATION (RECOMMENDED):** Start with `const zoneRes = zones.build({{ zone: {json.dumps(biome_hint)}, weather: {json.dumps(weather_hint)}, label: {json.dumps(re.sub(r'^(?:place|scene|room|zone)_+', '', str(place_key).strip(), flags=re.IGNORECASE).replace('_', ' ').upper()[:14] or 'SCENE')}, envSpec: {{ indoor: {str(indoor_flag).lower()} }} }});` (`zone` in `'deep_ocean'|'space_cosmos'|'town_street'|'bus_stop'|'snow_mountain'|'highway_road'|'workshop_garage'|'diner_interior'|'office_interior'|'gaming_bedroom'|'living_room'|'game_world'|'shopping_mall'|'airport_terminal'|'aircraft_cabin'|'xray_cutaway'|'hospital_clinic'|'police_precinct'|'outback_open'|'market_square'|'<any_custom_venue_slug>'`), keep the central actor corridor clear, and ALWAYS call `zoneRes.update(f, t);` inside `update(f, t)` so snow/rain/dust/bubbles/clocks/escalators animate! Merge `...zoneRes.anchors` into your returned `anchors`.
    - **NO DUPLICATE INTERIORS / NO FLOATING DESKS / SAFE APIs:** For enclosed interior zones (`gaming_bedroom`, `office_interior`, `living_room`, `diner_interior`, `scholar_study`, `workshop_garage`, `shopping_mall`, `airport_terminal`, `aircraft_cabin`, `xray_cutaway`, `hospital_clinic`, `police_precinct`, and `auto_environment`), `zones.build()` ALREADY builds the complete furnished room, sky window, floor, chair, desk/counters/escalator/airplane/bed/cutaway-pedestal, and lighting without clipping! NEVER build duplicate custom floors, walls, ceilings, or extra desks (`sculpt.desk`, `BoxGeometry` tabletops) over `zones.build()`. Place tabletop items (`laptop`, `coffeeMug`, `controller`) at desk surface `z = 0.78` (`anchors.desk_center`), NEVER at `z = 0.0` (floor) and NEVER floating above `z = 1.0`. NEVER call `partFx.sparkBurst` (it does not exist); always guard `if (typeof obj.animate === 'function') obj.animate(t);`.
-   - **NEW SCULPTED, GLB & CUTAWAY BUILDERS AVAILABLE (`sculpt.*`):** `sculpt.glbModel('airplane'|'car_sedan'|'truck'|'train'|'bridge'|'suv'|'motorcycle'|'water_tower'|'street_traffic_light'|'gear_assembly'|'clock_tower'|'laptop'|'chair'|'desk'|'sofa'|'tv_screen'|'vault_safe'|'robot_drone'|'camera_rig', {{ targetHeight, toonify: true }})`, `sculpt.trafficSignal({{ label: 'SIGNAL 04', openPanel: true, blackoutStart: 0.0, blackoutEnd: 3.0 }})`, `sculpt.mechanismCutaway({{ title: 'INTERNAL MECHANISM', accent: '#38bdf8', sparks: true }})`, `sculpt.layeredWindowCutaway({{ accent: '#38bdf8', layers: 3 }})`, `sculpt.flowParticles({{ from, to, color, count }})`, `sculpt.forceArrows({{ count, color, yBase }})`, `sculpt.airplane(...)`, `sculpt.mallShowcase(...)`, `sculpt.escalator(...)`, `sculpt.checkInCounter(...)`, `sculpt.luggageCart(...)`, `sculpt.shelfAisle(...)`, `sculpt.hospitalBed(...)`, `sculpt.brainHolo(...)`, `sculpt.shoppingCart(...)`, `sculpt.dualClocks(...)`, plus `sculpt.fromParts([...], {{ name }})` ONLY for inorganic machinery/props (NEVER create sphere/box fake human bodies or heads!).
+   - **NEW SCULPTED, GLB & CUTAWAY BUILDERS AVAILABLE (`sculpt.*`):** `sculpt.submersible({{ color: '#facc15', accent: '#38bdf8' }})`, `sculpt.seaCreature({{ color: '#1e293b', glow: '#22d3ee' }})`, `sculpt.glbModel('<any_cached_key_from_manifest>', {{ targetHeight, toonify: true }})`, `sculpt.trafficSignal({{ label: 'SIGNAL 04', openPanel: true, blackoutStart: 0.0, blackoutEnd: 3.0 }})`, `sculpt.mechanismCutaway({{ title: 'INTERNAL MECHANISM', accent: '#38bdf8', sparks: true }})`, `sculpt.layeredWindowCutaway({{ accent: '#38bdf8', layers: 3 }})`, `sculpt.flowParticles({{ from, to, color, count }})`, `sculpt.forceArrows({{ count, color, yBase }})`, `sculpt.midAirSplash({{ mugColor: '#f8fafc', liquidColor: '#6f4e37' }})`, `sculpt.photonField({{ count: 24, color: '#fde047', accent: '#38bdf8' }})`, `sculpt.moleculeCloud({{ count: 16, color: '#38bdf8' }})`, `sculpt.airplane(...)`, `sculpt.mallShowcase(...)`, `sculpt.escalator(...)`, `sculpt.checkInCounter(...)`, `sculpt.luggageCart(...)`, `sculpt.shelfAisle(...)`, `sculpt.hospitalBed(...)`, `sculpt.brainHolo(...)`, `sculpt.shoppingCart(...)`, `sculpt.dualClocks(...)`, plus `sculpt.fromParts([...], {{ name }})` ONLY for inorganic machinery/props (NEVER create sphere/box fake human bodies or heads!).
    - **BRIGHT LIGHTING, SITTING SEATS, LAPTOPS, GAMING & CLOCKS:** Keep indoor rooms well-lit (`#f5efe6`, `#e2e8f0`, `#ffffff`). Outdoor scenes automatically get sunlit sky + clouds (`sunrise`, `golden-sunset`, `clear-day`). Whenever adding seats/clocks not already in `zoneRes.anchors`, place `sculpt.chair` at `[0.08, 0.92, 0]`, `sculpt.desk` at `[0.95, 1.62, 0]`, use `sculpt.wallClock(...)` ONLY if the story explicitly features a wall clock (NEVER substitute a clock for a traffic light or control box!), **CRITICAL FOR `xray_cutaway`:** NEVER assemble tiny flat pancake gears with `fromParts` — ALWAYS instantiate `sculpt.mechanismCutaway({{ title: 'SYSTEM CUTAWAY', accent: '#38bdf8', sparks: true }})` at `B2T([0.0, 1.80, 0.0])` (or `sculpt.layeredWindowCutaway` strictly for airplane windows), and `sculpt.gameWorldVfx(...)`!
    - **GROUNDED `z = 0.0` & TRANSPARENT WINDOWS & BRIGHT PALETTE:** ALL `sculpt.desk`, `sculpt.crate`, `sculpt.fence`, `sculpt.tire`, `sculpt.truck`, `sculpt.sedan`, `sculpt.streetShop` ALREADY sit on `y=0` — place every booth, desk, table, truck, and tire on the floor at `B2T([x, y, 0.0])` (NEVER `z=0.8`!). NEVER build a window out of opaque dark `toon('#1e293b')` boxes (use transparent blue pane `transparent: true, opacity: 0.35`, or rely on `zones.build`). Keep rooms brightly lit (`#f5efe6`, `#fef3c7`).{indoor_rule}
    - **`relief(kind, hex, opts)`**: 1st arg MUST be a preset string `'stone'|'cobble'|'brick'|'wood'|'mud'|'bark'|'grass'|'tile'|'plaster'`, 2nd arg hex `'#888888'`, 3rd optional `{{ scale: 1.4 }}`.
@@ -1854,7 +1937,10 @@ MANDATORY TECHNICAL & QUALITY RULES (FOLLOW 100%):
     router = LLMRouter(settings)  # type: ignore[arg-type]
     try:
         sys_txt = "Output strictly executable browser ES module JS for Three.js r165 using ctx.zones, ctx.sculpt, ctx.partFx, ctx.relief, ctx.pbr, ctx.trees, ctx.sky, and CanvasTexture. No markdown prose."
-        raw, _ = router.complete_text(sys_txt, prompt)
+        if critique_image_paths and hasattr(router, "complete_text_with_images"):
+            raw, _ = router.complete_text_with_images(sys_txt, prompt, critique_image_paths)
+        else:
+            raw, _ = router.complete_text(sys_txt, prompt)
         code = _JS_FENCE_RE.sub(lambda m: m.group(1), raw).strip()
         if "```" in code:
             m = _JS_FENCE_RE.search(raw)
@@ -1999,19 +2085,26 @@ MANDATORY TECHNICAL & QUALITY RULES (FOLLOW 100%):
         # Guard `.group.position.copy(...)`, illegal material maps (`map: relief(...)`), and `scene.add(...)`
         code = re.sub(r"\b(?:map|normalMap|roughnessMap|bumpMap)\s*:\s*(?:relief|pbr\.metal)\([^)]*\)", r"color: '#94a3b8'", code)
         code = re.sub(r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.group\.position\.copy\(([^)]+)\)", r"__setPos(\1, \2)", code)
-        code = re.sub(r"(?<![.\w])scene\.add\s*\(", "__safeAdd(", code)
-        code = re.sub(
-            r"(export\s+function\s+build\s*\(\s*THREE\s*,\s*scene\s*,\s*film\s*,\s*ctx\s*\)\s*\{)",
-            r"\1\n  const __safeAdd = (...xs) => xs.forEach(x => { const t = x && x.group ? x.group : x; if (t && t.isObject3D && !(t.userData && t.userData.__skipDup) && !(typeof __inDupRoom !== 'undefined' && /chair|sofa|seat|bench/i.test(t.name || ''))) scene.add(t); });\n  const __setPos = (o, v) => { const t = o && o.group ? o.group : o; if (t && t.position && v) t.position.copy(v); };",
-            code,
-            count=1,
-        )
+        if "const __safeAdd" not in code:
+            code = re.sub(r"(?<![.\w])scene\.add\s*\(", "__safeAdd(", code)
+            code = re.sub(
+                r"(export\s+function\s+build\s*\(\s*THREE\s*,\s*scene\s*,\s*film\s*,\s*ctx\s*\)\s*\{)",
+                r"\1\n  const __safeAdd = (...xs) => xs.forEach(x => { const t = x && x.group ? x.group : x; if (t && t.isObject3D && !(t.userData && t.userData.__skipDup) && !(typeof __inDupRoom !== 'undefined' && /chair|sofa|seat|bench/i.test(t.name || ''))) scene.add(t); });\n  const __setPos = (o, v) => { const t = o && o.group ? o.group : o; if (t && t.position && v) t.position.copy(v); };",
+                code,
+                count=1,
+            )
         # Auto-shim any undeclared prop identifiers touched in update() so ReferenceError never aborts a frame render
         declared_ids = set(re.findall(r"(?:const|let|var|function)\s+([A-Za-z_]\w*)", code))
         declared_ids.update({
             "THREE", "scene", "film", "ctx", "pbr", "zones", "sculpt", "partFx", "anchors",
             "B2T", "zoneRes", "Math", "window", "document", "console", "Object", "Array",
-            "Number", "String", "f", "t", "L", "g", "m", "a", "b", "c", "e", "i", "k", "n",
+            "Number", "String", "Boolean", "Set", "Map", "Promise", "Date", "JSON",
+            "new", "null", "true", "false", "undefined", "NaN", "Infinity", "typeof", "void",
+            "delete", "in", "instanceof", "if", "else", "for", "while", "do", "switch",
+            "case", "return", "try", "catch", "finally", "throw", "class", "extends", "super",
+            "const", "let", "var", "function", "async", "await", "yield", "import", "export",
+            "default", "from", "as", "of", "with", "break", "continue",
+            "f", "t", "L", "g", "m", "a", "b", "c", "e", "i", "k", "n",
             "o", "p", "q", "r", "s", "u", "v", "w", "x", "y", "z", "this", "arguments",
             "heroTruck", "storyFlock", "crowdGroup", "sky", "sun", "clouds",
         })
@@ -2078,7 +2171,17 @@ MANDATORY TECHNICAL & QUALITY RULES (FOLLOW 100%):
             )
             code = re.sub(r"(return\s*\{\s*\n?\s*anchors)", flock_patch + r"  \1", code, count=1)
             code = re.sub(r"(zoneRes\.update\([^)]*\)\s*;?)", r"\1\n      if (typeof storyFlock !== 'undefined') storyFlock.update(f, t);", code, count=1)
-        if light_mode != "studio_dark" and "autoStoryGlbs" not in code:
+        if code_no_diner_fix:
+            code = re.sub(r"""(['"])diner_interior\1""", r"\1control_room\1", code)
+            code = re.sub(r"""(['"])DINER INTERIOR\1""", r"\1OCEAN LAB\1", code, flags=re.IGNORECASE)
+        if biome_hint in ("deep_ocean", "space_cosmos"):
+            # Never drop desktop monitors, desks, or floor pedestals onto ocean trenches or cosmos!
+            code = re.sub(
+                r"sculpt\.(?:tv_screen|kioskScreen|desk|chair|sofa)\s*\([^)]*\)",
+                "(() => { const g = new THREE.Group(); g.group = g; g.animate = () => {}; return g; })()",
+                code,
+            )
+        if light_mode != "studio_dark" and not is_outdoor_hostile and "autoStoryGlbs" not in code:
             ex_list = "['chair', 'desk', 'sofa', 'laptop', 'lamp_post', 'tree_broadleaf', 'car_sedan', 'truck', 'airplane', 'helicopter', 'rocket', 'boat', 'fountain']" if indoor_flag else "['chair', 'desk', 'sofa', 'laptop', 'lamp_post', 'tree_broadleaf']"
             glb_patch = (
                 f"\n  const __glbAuto = (sculpt && typeof sculpt.autoStoryGlbs === 'function') ? sculpt.autoStoryGlbs(scene, anchors, B2T, {{ exclude: {ex_list} }}) : null;\n"
@@ -2149,7 +2252,10 @@ SPATIAL & CAMERA RULES:
 - Plan coordinates: metres, Z up (`z=0` is ground), +Y deeper away from camera, X left(-)/right(+). Standing characters have `z=0` (`~1.75m` tall, `y` around `0.25..1.05`).
 - **OPEN ACTOR STAGE CORRIDOR:** Keep standing actors inside `x in [-1.05, 0.35], y in [0.25, 1.05]`. Place large vehicles, counters, or desks cleanly to the RIGHT-BACK (`x >= 1.75, y >= 1.85`) or behind actors (`y >= 2.20`) so actors NEVER stand inside a hull, shop wall, or fountain! Place buildings & `streetShop` back at `y >= 4.6`, and fountains/monuments at `y >= 3.6` or `|x| >= 2.4` so foreground dancers (`y = 0.5..1.8`) are 100% unclipped! Keep interactive prop points (the hero prop the character touches, a screen, a notebook) on the actor-facing edge around `x in [0.25, 0.85], y in [1.20, 1.65]`.
 - Places (`places`): Design **2 to 5** visually distinct story locations/lighting changes matching the script progression. Whenever a story shifts between indoor (`aircraft_cabin`/`gaming_bedroom`/`living_room`/`diner_interior`/`office_interior`/`workshop_garage` with `light: "interior"`, `sky_kind: "clear-day"`), outdoor (`town_street`/`highway_road`/`game_world` with bright daylight/sunrise/sunset `light: "day"|"sunrise"|"golden"`), or a **characterless internal cutaway/mechanism explainer stage** (`xray_cutaway` with `light: "studio_dark"`, `sky_kind: "night-storm"` when explaining inner layers, pinholes, pressure, physics, or how an object works internally), ALWAYS create SEPARATE `places` entries — NEVER put an indoor cabin/desk and an outdoor road in the same place! Keep regular visuals bright & vivid (use `studio_dark` ONLY for `xray_cutaway` hero mechanism shots).
-- **CHARACTERLESS CUTAWAY / MECHANISM EXPLAINER SHOTS (`"no_actors": true`):** Whenever a beat explains how an internal mechanism, layered window, valve, pinhole, pressure, microchip, or physics effect works (and not a character speaking/reacting), set `"no_actors": true` on that shot and place it in `"xray_cutaway"` (`light: "studio_dark"`) aiming at the exploded hero assembly! Characters NEVER stand in front of an X-ray cutaway diagram.
+- **VISUAL MODE & PHYSICS PLAUSIBILITY DIRECTOR (`no_actors` & `visual_mode`):** Decide for EACH shot whether humans physically belong in it:
+  - **`world_only` (`"no_actors": true`, `"visual_mode": "world_only"`):** Use for hostile/gigantic worlds where an unsuited human cannot stand (deep ocean abyss/trench, Mariana Trench, outer space/black hole, erupting volcano, submarine exterior, cosmic views). Keep camera framing `"W"` or `"M"` so the whole submersible, ocean trench, sea creature, or planet shines without random bystanders!
+  - **`physics_cutaway` (`"no_actors": true`, `"visual_mode": "physics_cutaway"`):** Use inside `"xray_cutaway"` (`light: "studio_dark"`) when explaining how internal mechanisms, water pressure (`1,100 atm`), pinholes, gears, light absorption, or biological systems work! Characters NEVER stand in front of an X-ray cutaway diagram.
+  - **`host_demo` / `character_action`:** Keep 2D characters ONLY where physically logical (inside `submersible_cockpit` looking out panoramic ocean porthole, research lab console `control_room`, ship deck, or room/street/cabin). NEVER drop a character barefoot onto the deep ocean floor or floating in outer space! Always start Shot 1 (`t=0.0s`) or alternating beats with a relatable human reaction inside a cockpit/lab (`~45–60%` of runtime) interleaved with `world_only` / `physics_cutaway` beats so viewers stay hooked!
 - **NO SUDDEN DISAPPEARING CHARACTERS & TRUE SITTING POSES:** Keep `actor_0` (the protagonist) CONTINUOUSLY visible across non-cutaway shots inside the same place — NEVER blink characters `visible: false` then `visible: true` mid-scene! Only hide secondary characters cleanly on a place cut or on `"no_actors": true` cutaway shots. Whenever narration describes **sitting**, **gaming**, **typing on a laptop**, or **coding at a desk**, ALWAYS pose the character seated (`sit_chair` / `m:sit/A` / `m:desk/B`) in front of `chair_seat` + `desk` / `laptop` / `gaming_rig` rather than standing!
 - Props (`places[k].props`): Define EVERY physical object needed to ACT OUT the words (`emu`, `truck`, `news_board`, `fence`, `car`, `tire`, `sign`, `notebook`, `door`, `clock`, `bucket`, `monitor`, `evidence`, etc.) with exact `[x, y, z]` coordinates grounded at `z=0.0` (ground surface) and within actor reach (`0.6–1.4m` beside actors, `y=1.3..4.2`!) + `canvas_text` for any readable newspaper/sign/monitor/clock!
 - Animated Story Staging (`places[k].animated_events` + `shots`): Make characters WALK between beats (`pos` changes by `0.5–1.1m` with `walk: true` on `acts`), interact with each beat's prop (`hand_at_prop`), and swap/animate props by beat timestamp (`show` / `build` / `walk` / `redraw`)!
@@ -2157,7 +2263,8 @@ SPATIAL & CAMERA RULES:
   - Do NOT randomly drop extra characters into private solo scenes (bedrooms, gaming rooms, studies) unless narration explicitly brings someone there!
   - In **public/social places** (bus stops, streets, town squares, cafes, parks, offices), ALWAYS include 1–2 story-appropriate commuters/friends/bystanders (`actor_1`, `actor_2`) visibly staggered (`>= 0.95m` apart) reacting or waiting naturally (`m:phone/A`, `m:shrug/A`, `hands_hips`)!
   - Switch character puppets/outfits cleanly when context changes (e.g., `gamer` indoors/gaming vs `skater` / `khoddeder2` at a bus stop or street so a boy isn't wearing gaming headsets on a city street unless stated!).
-- **CROWD & GROUP STORIES (CRITICAL):** Whenever narration describes a group of people, crowd, villagers, dancers, soldiers, students, or bystanders (`e.g. '400 people danced', 'others joined in'`), define **4 to 5** characters in `actors` (`actor_0..actor_4`) AND animate ALL of them visibly together on screen in `shots[].acts` using group poses (`m:react/dance`, `m:cheer/A`, `m:walk/A`) — NEVER render a crowd story with only 1 lone standing figure! NEVER put human crowds or ground surfaces (`crowd`, `people`, `cobblestone street`) inside `verbs` (`move_along_path`).
+- **CROWD & GROUP STORIES (CRITICAL):** Whenever narration describes a group of people, crowd, villagers, dancers, soldiers, students, or bystanders (`e.g. '400 people danced', 'others joined in', 'everyone stopped/froze'`), define **4 to 5** characters in `actors` (`actor_0..actor_4`) AND animate ALL of them visibly together on screen in `shots[].acts` using group poses (`m:react/dance`, `m:cheer/A`, `m:walk/A`) — NEVER render a crowd story with only 1 lone standing figure! NEVER put human crowds or ground surfaces (`crowd`, `people`, `cobblestone street`) inside `verbs` (`move_along_path`).
+- **TIME-FREEZE / CROWD-STOP STORIES (CRITICAL):** Whenever the story is about **time stopping/freezing for everyone except you**, stage **5 characters** (`actor_0` hero + `actor_1..actor_4` varied bystanders across bright colorful `town_street` / `diner_interior` cafe / `market_square` + high-contrast `xray_cutaway` `studio_dark` ONLY for stopped light-photons darkness). In Shot 1 (`0.0..0.9s`), have crowd pedestrians walking/checking phones naturally, then **LOCK crowd acts cleanly** (`"frozen": true`, mid-action phase poses `"m:walk/A@=0.32"`, `"m:phone/A@=0.40+props"`, `"m:drink/A@=0.48"`, `"m:run/B@=0.38"`, `"m:cheer/A@=0.36"`) across Beat 1->payoff while ONLY `actor_0` keeps walking (`"frozen": false`), blinking, and inspecting frozen props (`mid_air_splash` / `coffee_mug`, `photon_field`, `molecule_cloud`, `sedan`) until time resumes at the finale!
 - `shots`: **MANDATORY FULL TIMELINE COVERAGE!** Output **10 to 16 continuous sequential shots** spanning EVERY SINGLE SECOND from `0.00s` ALL THE WAY TO `{total_end_sec:.2f}s` (cover EVERY beat; final shot MUST have `"t_end": {total_end_sec:.2f}`! NEVER stop early after 2–3 shots!). Each shot `1.6s to 3.8s`.
   - Every shot has BOTH `cam_start` (`pos`, `aim`, `lens`, `hold`) AND `cam_end` (`pos`, `aim`, `lens`, `travel`) so the camera is ALWAYS moving/pushing/drifting smoothly!
   - Mix framings: mostly `W` (whole body, `cam_z ~ 1.15–1.35`, distance `2.4–3.1m`) and `M` (`cam_z ~ 1.25`, distance `2.1–2.4m`), plus **2 to 3 `O` macro close-ups (`lens: 28–38mm`, aimed straight at `prop.pos` from `y = prop_y - 1.35..1.65`)** landing ON the exact spoken proof/object word! Keep `O` shots under 22% of total runtime and make sure non-acting foreground characters are hidden (`visible: false`) or stood behind `prop.y` so no head gets closer than `1.8m` to the macro lens!
@@ -2176,7 +2283,7 @@ Return STRICT COMPACT JSON (omit null optional keys) covering `[0.0 .. {total_en
   ],
   "places": {{
     "place_a": {{
-      "biome": "<town_street|highway_road|diner_interior|scholar_study|office_interior|workshop_garage|snow_mountain|market_square|police_precinct|aircraft_cabin|xray_cutaway>",
+      "biome": "<deep_ocean|submersible_cockpit|space_cosmos|town_street|highway_road|diner_interior|scholar_study|office_interior|workshop_garage|snow_mountain|market_square|police_precinct|aircraft_cabin|control_room|xray_cutaway>",
       "weather_fx": "none",
       "light": "day",
       "sky_kind": "clear-day",
@@ -2644,7 +2751,13 @@ def _compile_blueprint_to_film_package(
         "",
         f"{script.topic or ''} {crowd_action_txt}".lower(),
     )
-    wants_crowd = any(len(b.cast or []) >= 3 for b in script.beats) or bool(
+    is_time_freeze_story = bool(
+        re.search(
+            r"\b(?:time\s+stop|time\s+stopped|time\s+freeze|freeze\s+time|everyone\s+except\s+you|waqt\s+ruk|samay\s+ruk|sab\s+ruk|freeze\s+ho)\b|समय\s*रुक|वक्त\s*रुक|फ्रीज़",
+            full_story_low,
+        )
+    )
+    wants_crowd = is_time_freeze_story or any(len(b.cast or []) >= 3 for b in script.beats) or bool(
         re.search(
             r"\b(?:log|logon|people|crowd|group|public|everyone|dancers|danced|dance|villagers|townspeople|soldiers|army|students|workers|joined)\b|लोग|भीड़|सभी|नाच|शामिल",
             crowd_scan_txt,
@@ -2789,6 +2902,61 @@ def _compile_blueprint_to_film_package(
         }
         prop_coords_by_place[in_key] = {p["name"]: list(p.get("pos") or [0.0, 1.5, 0.0]) for p in place_specs[in_key]["props"] if isinstance(p, dict) and p.get("name")}
         prop_descs_by_place[in_key] = {p["name"]: str(p.get("desc") or "") for p in place_specs[in_key]["props"] if isinstance(p, dict) and p.get("name")}
+    for spec_b in ("deep_ocean", "space_cosmos"):
+        wants_spec = any((p.get("biome") or p.get("kind")) == spec_b for p in beat_pclasses)
+        has_spec = any(
+            spec_b in f"{k} {place_specs.get(k, {}).get('biome', '')} {place_specs.get(k, {}).get('set_brief', '')}".lower()
+            for k in places
+        )
+        if wants_spec and not has_spec:
+            places[spec_b] = {"set": spec_b, "light": "day", "sky_kind": "clear-day", "backdrop": 14.0}
+            place_specs[spec_b] = {
+                "biome": spec_b,
+                "weather_fx": "none",
+                "kind": spec_b,
+                "light": "day",
+                "sky_kind": "clear-day",
+                "set_brief": "Vast deep ocean abyssal trench with submersible, hydrothermal vents, and bioluminescent life" if spec_b == "deep_ocean" else "Deep space starfield with planet, asteroids, and probe",
+                "props": [{"name": "submersible", "pos": [-0.35, 3.35, 0.95], "desc": "Yellow deep-sea research submersible"}, {"name": "hydrothermal_vent", "pos": [-3.1, 3.5, 1.8], "desc": "Glowing hydrothermal vent"}, {"name": "sea_creature", "pos": [2.05, 3.75, 1.65], "desc": "Bioluminescent abyssal anglerfish"}] if spec_b == "deep_ocean" else [],
+            }
+            prop_coords_by_place[spec_b] = (
+                {"submersible": [-0.35, 3.35, 1.45], "hydrothermal_vent": [-3.1, 3.5, 1.8], "sea_creature": [2.05, 3.75, 1.65], "abyss_floor": [0.0, 2.0, 0.0]}
+                if spec_b == "deep_ocean"
+                else {"center": [0.0, 2.5, 1.0]}
+            )
+            prop_descs_by_place[spec_b] = {"submersible": "Yellow deep-sea research submersible"} if spec_b == "deep_ocean" else {}
+        if spec_b == "deep_ocean" and wants_spec:
+            has_cockpit = any(
+                k_b in f"{k} {place_specs.get(k, {}).get('biome', '')}".lower()
+                for k in places
+                for k_b in ("submersible_cockpit", "control_room")
+            )
+            if not has_cockpit:
+                places["submersible_cockpit"] = {"set": "submersible_cockpit", "light": "interior", "sky_kind": "clear-day", "backdrop": 8.0}
+                place_specs["submersible_cockpit"] = {
+                    "biome": "submersible_cockpit",
+                    "weather_fx": "none",
+                    "kind": "interior",
+                    "light": "interior",
+                    "sky_kind": "clear-day",
+                    "set_brief": "Pressurized research submersible cabin with panoramic ocean viewport, sonar monitor, and pilot seat",
+                    "props": [{"name": "chair_seat", "pos": [0.08, 1.05, 0.46], "desc": "Pilot seat"}],
+                }
+                prop_coords_by_place["submersible_cockpit"] = {"chair_seat": [0.08, 1.05, 0.46], "sonar_screen": [1.15, 2.25, 1.38], "desk_center": [1.05, 1.95, 0.76]}
+                prop_descs_by_place["submersible_cockpit"] = {"chair_seat": "Pilot seat"}
+            if not any(v.get("light") == "studio_dark" or "xray" in k for k, v in places.items()):
+                places["xray_cutaway"] = {"set": "xray_cutaway", "light": "studio_dark", "sky_kind": "night-storm", "backdrop": 9.0}
+                place_specs["xray_cutaway"] = {
+                    "biome": "xray_cutaway",
+                    "weather_fx": "none",
+                    "kind": "xray_cutaway",
+                    "light": "studio_dark",
+                    "sky_kind": "night-storm",
+                    "set_brief": "Dark studio cutaway showing extreme hydrostatic pressure arrows crushing a submersible hull sphere",
+                    "props": [{"name": "pressure_hull", "pos": [0.0, 1.80, 1.05], "desc": "Pressurized submersible test sphere under 1100 atm crush arrows"}],
+                }
+                prop_coords_by_place["xray_cutaway"] = {"pressure_hull": [0.0, 1.80, 1.05], "pressure_cutaway": [0.0, 1.80, 1.05]}
+                prop_descs_by_place["xray_cutaway"] = {"pressure_hull": "Pressurized sphere pressure cutaway"}
     if outdoor_biomes and not has_outdoor_key:
         out_b = outdoor_biomes[0].get("biome") or "highway_road"
         out_key = re.sub(r"[^a-zA-Z0-9_]+", "_", out_b).lower()
@@ -3033,6 +3201,7 @@ def _compile_blueprint_to_film_package(
     prev_shot_pkey: str | None = None
     last_pos_by_who: dict[str, list[float]] = {}
     currently_visible: dict[str, list[float]] = {}
+    frozen_whos: set[str] = set()
     last_act_time_by_who: dict[str, float] = {}
     prev_cam_pos: list[float] | None = None
     prev_cam_aim: list[float] | None = None
@@ -3052,12 +3221,22 @@ def _compile_blueprint_to_film_package(
             cur_int = places[pkey].get("light") == "interior"
             want_biome = str(b_cls.get("biome") or b_cls.get("kind") or "").lower()
             cur_biome = f"{pkey} {place_specs.get(pkey, {}).get('biome', '')}".lower()
-            if want_biome == "xray_cutaway" and "xray_cutaway" not in cur_biome:
+            # Ensure multi-beat hostile ocean/space stories mix pressurized cockpit host beats, X-ray pressure cutaways, and world-only abyss exteriors
+            if (want_biome == "deep_ocean" or "deep_ocean" in cur_biome) and (sh.get("visual_mode") != "world_only") and not (s_idx == 0 and sh.get("no_actors") is True):
+                nar_m_l = (cur_sb_pre.narration if (beat_map_chk := {b.beat_id: b for b in script.beats}).get(mid_ab.beat_id) else "")
+                nar_m_l = ((beat_map_chk[mid_ab.beat_id].narration or "") if mid_ab.beat_id in beat_map_chk else "").lower()
+                if any(kw in nar_m_l for kw in ("pressure", "crush", "mega", "atm", "signal", "gps", "दबाव", "सिग्नल", "तोड़")) and "xray_cutaway" in places:
+                    pkey = "xray_cutaway"
+                elif s_idx % 2 == 0 and ("submersible_cockpit" in places or "control_room" in places):
+                    pkey = "submersible_cockpit" if "submersible_cockpit" in places else "control_room"
+                elif "deep_ocean" in places:
+                    pkey = "deep_ocean"
+            elif want_biome == "xray_cutaway" and "xray_cutaway" not in cur_biome:
                 match_cw = next((k for k, v in places.items() if v.get("light") == "studio_dark" or "xray_cutaway" in f"{k} {place_specs.get(k, {}).get('biome', '')}".lower()), None)
                 if match_cw:
                     pkey = match_cw
-            elif want_biome == "aircraft_cabin" and "aircraft_cabin" not in cur_biome:
-                match_cb = next((k for k in places if "aircraft_cabin" in f"{k} {place_specs.get(k, {}).get('biome', '')}".lower()), None)
+            elif want_biome in ("aircraft_cabin", "deep_ocean", "space_cosmos") and want_biome not in cur_biome:
+                match_cb = next((k for k in places if want_biome in f"{k} {place_specs.get(k, {}).get('biome', '')}".lower()), None)
                 if match_cb:
                     pkey = match_cb
             elif want_int != cur_int or (want_biome == "game_world" and "game_world" not in cur_biome):
@@ -3109,12 +3288,20 @@ def _compile_blueprint_to_film_package(
         cur_sb_pre = beat_by_id_pre.get(mid_ab.beat_id) if mid_ab else None
         place_biome_l = (pkey + " " + str(place_specs.get(pkey, {}).get("biome", "")) + " " + str(place_specs.get(pkey, {}).get("set_brief", ""))).lower()
         place_light_l = str(place_specs.get(pkey, {}).get("light") or "day").lower()
+        cur_nar_l = (cur_sb_pre.narration or "").lower() if cur_sb_pre else ""
+        is_hostile_world = any(hb in place_biome_l for hb in ("deep_ocean", "space_cosmos"))
+        has_suited_or_swim_ctx = any(
+            sk in f"{cur_nar_l} {place_biome_l}"
+            for sk in ("swim", "drown", "scuba", "diving suit", "spacesuit", "astronaut", "cockpit", "deck", "submerged", "तैर")
+        )
+        visual_mode_l = str(sh.get("visual_mode") or "").strip().lower()
+        is_xray_stage = bool(place_light_l == "studio_dark" or "xray_cutaway" in place_biome_l or visual_mode_l == "physics_cutaway")
         shot_is_cutaway = bool(
             sh.get("no_actors") is True
-            or place_light_l == "studio_dark"
-            or "xray_cutaway" in place_biome_l
+            or is_xray_stage
+            or visual_mode_l == "world_only"
+            or (is_hostile_world and not has_suited_or_swim_ctx)
         )
-        cur_nar_l = (cur_sb_pre.narration or "").lower() if cur_sb_pre else ""
         is_private_room = (not shot_is_cutaway) and (place_light_l == "interior" or any(bk in place_biome_l for bk in ("gaming", "bedroom", "living_room", "study", "bathroom")))
         is_public_place = (not shot_is_cutaway) and (not is_private_room) and ("alone" not in cur_nar_l and "empty" not in cur_nar_l) and any(
             bk in place_biome_l for bk in ("bus_stop", "bus stop", "street", "town", "market", "park", "plaza", "station", "square", "aircraft_cabin", "cabin", "airport", "mall")
@@ -3167,7 +3354,8 @@ def _compile_blueprint_to_film_package(
         hidden_on_o: set[str] = set()
         seat_claimed_by: str | None = None
         if shot_is_cutaway:
-            framing = "O"
+            if is_xray_stage:
+                framing = "O"
             for cv_w in list(cast.keys()):
                 if s_idx == 0 or cv_w in currently_visible:
                     currently_visible.pop(cv_w, None)
@@ -3289,14 +3477,21 @@ def _compile_blueprint_to_film_package(
                         cand_x = op[0] + 0.95
                     pos_xyz[0] = round(max(-1.60, min(1.55, cand_x)), 3)
             prev_p = last_pos_by_who.get(who)
-            # Ensure characters walk dynamically between beats/props instead of staying frozen on one coordinate (unless seated!)
+            is_frozen_act = bool(raw_act.get("frozen", False)) or (
+                is_time_freeze_story and who != active_hero and (raw_act.get("frozen") is not False) and t_start >= 0.75 and "@=" in str(pose)
+            )
+            if is_frozen_act:
+                frozen_whos.add(who)
+            elif raw_act.get("frozen") is False:
+                frozen_whos.discard(who)
+            # Ensure characters walk dynamically between beats/props instead of staying frozen on one coordinate (unless seated or intentionally time-frozen!)
             is_seated_pose = pose in ("sit_chair", "sit", "m:sit/A", "m:sit/B", "m:sit/C", "m:desk/A", "m:desk/B", "m:desk/C")
-            if (not is_seated_pose) and s_idx > 0 and prev_p and abs(prev_p[0] - pos_xyz[0]) <= 0.12 and abs(prev_p[1] - pos_xyz[1]) <= 0.12 and who == subj_who and at_s > 0.25:
+            if (not is_seated_pose) and (not is_frozen_act) and s_idx > 0 and prev_p and abs(prev_p[0] - pos_xyz[0]) <= 0.12 and abs(prev_p[1] - pos_xyz[1]) <= 0.12 and who == subj_who and at_s > 0.25:
                 step_dir = -0.46 if prev_p[0] > 0.15 else 0.46
                 cand_xyz = _push_actor_clear_of_props([prev_p[0] + step_dir, prev_p[1] + (0.18 if s_idx % 2 == 1 else -0.18), 0.0], pcoords, pdescs)
                 if not any(abs(op[0] - cand_xyz[0]) < 0.92 and abs(op[1] - cand_xyz[1]) < 0.65 for ow, op in currently_visible.items() if ow != who):
                     pos_xyz = cand_xyz
-            should_walk = bool((not is_seated_pose) and prev_p and (abs(prev_p[0] - pos_xyz[0]) > 0.20 or abs(prev_p[1] - pos_xyz[1]) > 0.20) and (at_s > 0.15))
+            should_walk = bool((not is_seated_pose) and (not is_frozen_act) and prev_p and (abs(prev_p[0] - pos_xyz[0]) > 0.20 or abs(prev_p[1] - pos_xyz[1]) > 0.20) and (at_s > 0.15))
             last_pos_by_who[who] = list(pos_xyz)
             currently_visible[who] = list(pos_xyz)
             if who not in shot_visible_whos:
@@ -3383,6 +3578,8 @@ def _compile_blueprint_to_film_package(
                 "face": face,
                 "visible": True,
             }
+            if is_frozen_act:
+                act_obj["frozen"] = True
             if should_walk:
                 act_obj["walk"] = True
                 act_obj["move_s"] = 0.55
@@ -3405,7 +3602,12 @@ def _compile_blueprint_to_film_package(
                     act_obj["lie_yaw"] = round(float(raw_act["lie_yaw"]), 2)
                 except Exception:
                     pass
-            if any(w in (sb_nar_l if cur_sb_lk is not None else "") for w in ("swim", "drown", "water", "river", "ocean", "तैर", "पानी", "नदी")) and "submerge" not in act_obj:
+            is_open_water_biome = (not is_private_room) and any(wb in place_biome_l for wb in ("ocean", "river", "lake", "sea", "flood", "deep_ocean"))
+            if (
+                is_open_water_biome
+                and any(w in (sb_nar_l if cur_sb_lk is not None else "") for w in ("swim", "drown", "wade", "sinking", "तैर", "डूब"))
+                and "submerge" not in act_obj
+            ):
                 act_obj["submerge"] = 0.42
             if raw_act.get("say") is True:
                 wspan = _find_word_span_for_window(words_list, at_s, t_end)
@@ -3504,6 +3706,8 @@ def _compile_blueprint_to_film_package(
             react_faces = ("k:open", "k:surprised", "k:happy", "k:standard") if is_dance_beat else (story_safe_face, "k:open", "k:standard", "k:smirk")
             room_seat_pt = [0.25, 1.05, 0.44] if "living" in place_biome_l else ([-0.15, 1.12, 0.50] if ("bus" in place_biome_l and "stop" in place_biome_l) else ([0.08, 0.92, 0.46] if is_chair_room else None))
             for v_idx, (cwho, cpos) in enumerate(list(currently_visible.items())):
+                if cwho in frozen_whos:
+                    continue
                 if cwho in extra_whos and not (beat_wants_crowd or is_public_place):
                     continue
                 if cwho not in seen_whos_in_shot and (is_dance_beat or (t_start - last_act_time_by_who.get(cwho, -9.0)) >= 1.7):
@@ -3553,11 +3757,15 @@ def _compile_blueprint_to_film_package(
         if (not shot_is_cutaway) and crowd_members and ((beat_wants_crowd and framing in ("W", "M")) or show_public_bystanders):
             if beat_wants_crowd and framing != "W":
                 framing = "W"
-            crowd_poses = ("m:react/dance", "m:cheer/A", "m:laugh/C", "m:react/dance") if is_dance_beat else (("hands_hips", "m:phone/A+props", "lean_in") if show_public_bystanders else ("point_out", "m:laugh/C", "cheer", "hands_hips"))
+            crowd_poses = ("m:react/dance", "m:cheer/A", "m:laugh/C", "m:react/dance") if is_dance_beat else (
+                ("m:walk/A@=0.32", "m:phone/A@=0.40+props", "m:drink/A@=0.48", "m:run/B@=0.38") if (is_time_freeze_story and t_start >= 0.75) else (
+                    ("hands_hips", "m:phone/A+props", "lean_in") if show_public_bystanders else ("point_out", "m:laugh/C", "cheer", "hands_hips")
+                )
+            )
             crowd_slots = [[0.92, 1.25, 0.0], [-1.18, 1.28, 0.0], [1.22, 2.05, 0.0], [-1.25, 2.08, 0.0]]
-            max_bystanders = 2 if show_public_bystanders else 4
+            max_bystanders = 2 if (show_public_bystanders and not is_time_freeze_story) else 4
             for e_idx, ew in enumerate(crowd_members[:max_bystanders]):
-                if show_public_bystanders and ew not in extra_whos:
+                if show_public_bystanders and (not is_time_freeze_story) and ew not in extra_whos:
                     continue
                 if ew in currently_visible:
                     continue
@@ -3583,16 +3791,22 @@ def _compile_blueprint_to_film_package(
                 last_act_time_by_who[ew] = ex_at_s
                 if s_idx == 0:
                     acts[:] = [a for a in acts if not (a.get("who") == ew and a.get("visible") is False)]
-                acts.append({
+                ex_frozen = bool(is_time_freeze_story and t_start >= 0.75 and s_idx < len(raw_shots) - 1)
+                if ex_frozen:
+                    frozen_whos.add(ew)
+                ex_act = {
                     "who": ew,
                     "at": ex_at_val,
                     "pos": ex_pos,
                     "view": "34",
                     "dir": -1 if ex_pos[0] > 0 else 1,
                     "pose": crowd_poses[(s_idx + e_idx) % len(crowd_poses)],
-                    "face": "k:sad" if ("wait" in cur_txt_low or "bus" in place_biome_l) else ("k:open" if is_dance_beat else "k:standard"),
+                    "face": "k:sad" if ("wait" in cur_txt_low or "bus" in place_biome_l) else ("k:surprised" if ex_frozen else ("k:open" if is_dance_beat else "k:standard")),
                     "visible": True,
-                })
+                }
+                if ex_frozen:
+                    ex_act["frozen"] = True
+                acts.append(ex_act)
         elif extra_whos and (framing == "O" or (not beat_wants_crowd and not is_public_place)):
             for ew in extra_whos:
                 if ew in currently_visible:
@@ -3646,10 +3860,26 @@ def _compile_blueprint_to_film_package(
 
         def _calibrate_station_cam(raw_cam: dict[str, Any], is_end: bool) -> tuple[list[float], list[float], int]:
             if shot_is_cutaway:
-                sweep_x = 1.65 if (is_end ^ (s_idx % 2 == 1)) else -1.65
-                aim_c = [round(targ_xyz[0], 3), round(targ_xyz[1], 3), round(max(1.05, targ_xyz[2]), 3)]
-                pos_c = [round(aim_c[0] + sweep_x, 3), round(aim_c[1] - 2.25, 3), round(aim_c[2] + 0.45, 3)]
-                return pos_c, aim_c, 28
+                sweep_x = 1.95 if (is_end ^ (s_idx % 2 == 1)) else -1.95
+                if is_xray_stage:
+                    aim_c = [round(targ_xyz[0], 3), round(targ_xyz[1], 3), round(max(1.05, targ_xyz[2]), 3)]
+                    pos_c = [round(aim_c[0] + sweep_x * 0.85, 3), round(aim_c[1] - 2.35, 3), round(aim_c[2] + 0.42, 3)]
+                    return pos_c, aim_c, 28
+                # World-only biome wide view (deep_ocean submersible/vents or space_cosmos): vary landmark & angle across shots
+                world_targets = [
+                    pcoords[k]
+                    for k in ("submersible", "sea_creature", "anglerfish", "hydrothermal_vent", "submarine", "abyss_floor")
+                    if k in pcoords
+                ]
+                if world_targets:
+                    w_target = world_targets[s_idx % len(world_targets)]
+                else:
+                    w_target = targ_xyz
+                aim_c = [round(max(-2.6, min(2.2, float(w_target[0]))), 3), round(max(2.35, float(w_target[1])), 3), round(max(0.95, min(1.85, float(w_target[2]))), 3)]
+                cam_z_w = 1.15 if (s_idx % 3 == 1) else 1.85
+                cam_d_w = 3.25 if (s_idx % 2 == 1) else 4.15
+                pos_c = [round(aim_c[0] + sweep_x, 3), round(aim_c[1] - cam_d_w, 3), cam_z_w]
+                return pos_c, aim_c, 24 if (s_idx % 2 == 1) else 22
             if framing == "O":
                 # Keep "O" closeups safely framed inside 9:16 so foreground actors are never half-sliced by the screen edge
                 has_close_actor = any(((ap[0] - targ_xyz[0]) ** 2 + (ap[1] - targ_xyz[1]) ** 2) ** 0.5 < 1.85 for ap in all_vis_positions)
@@ -3743,11 +3973,11 @@ def _compile_blueprint_to_film_package(
             c0_pos = [round(c0_pos[0] + orb_dx * 0.65, 3), round(c0_pos[1], 3), round(c0_pos[2], 3)]
             step_dist = sum((a - b) ** 2 for a, b in zip(prev_cam_pos, c0_pos)) ** 0.5
 
-        c0_travel = round(min(0.46, max(0.35, step_dist / 4.2)), 2)
+        c0_travel = round(min(0.36, max(0.24, step_dist / 5.5)), 2)
         has_st1 = dur >= 2.20
         st0_hold = 0.04 if s_idx == 0 else round(min(0.64, max(0.46, dur * 0.24 if has_st1 else dur * 0.34)), 2)
         if s_idx == 0:
-            c0_travel = round(min(0.50, max(0.36, dur * 0.16)), 2)
+            c0_travel = round(min(0.38, max(0.26, dur * 0.12)), 2)
         st0_framing = framing
         prev_st = current_take["stations"][-2:] if len(current_take["stations"]) >= 2 else []
         if len(prev_st) == 2 and all(ps.get("framing") == st0_framing and ps.get("subject") == subj_who for ps in prev_st):
@@ -3795,7 +4025,7 @@ def _compile_blueprint_to_film_package(
         if daim > 0.14:
             aratio = 0.14 / daim
             c1_aim = [round(c0_aim[k] + (c1_aim[k] - c0_aim[k]) * aratio, 3) for k in range(3)]
-        c1_travel = round(min(0.46 if s_idx == 0 else 0.42, max(0.35, d01_final / 4.4)), 2)
+        c1_travel = round(min(0.34 if s_idx == 0 else 0.32, max(0.24, d01_final / 6.2)), 2)
         if has_st1:
             mid_s = round(t_start + min(1.85, dur * 0.44), 3) if s_idx == 0 else round(t_start + dur * 0.52, 3)
             st1_framing = st0_framing if st0_framing == "O" else ("M" if st0_framing == "W" else "W")

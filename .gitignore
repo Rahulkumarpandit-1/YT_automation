@@ -36,3 +36,11 @@ ricksclips-v11-kit/templates/vector2d_characters/faces_png/
 cartoon-shorts-kit/node_modules/
 cartoon-shorts-kit/public/
 cartoon-shorts-kit/out/
+
+# Realistic 3D Explainers & local large 3D binaries
+**/node_modules/
+assets/models/*.glb
+assets/models/*.blend
+assets/models/*.fbx
+*.zip
+*.skill

@@ -164,3 +164,60 @@ def ensure_sfx_pack(sfx_dir: Path) -> dict[SFXType, Path]:
     ambient_path = sfx_dir / "ambient_pad.wav"
     _write_mono_wav(ambient_path, _gen_caper_music())
     return paths
+
+
+def _write_stereo_bed(path: Path, samples_l: np.ndarray, samples_r: np.ndarray, gain: float = 0.22) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    peak = max(float(np.max(np.abs(samples_l))), float(np.max(np.abs(samples_r))), 1e-6)
+    stereo = np.stack([samples_l / peak * gain, samples_r / peak * gain], axis=-1).astype(np.float32)
+    sf.write(str(path), stereo, SAMPLE_RATE, subtype="PCM_16")
+    return path
+
+
+def _synth_pad_bed(freqs_hz: list[float], duration_sec: float = 20.0, pulse_hz: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
+    n = int(SAMPLE_RATE * duration_sec)
+    t = np.linspace(0.0, duration_sec, n, endpoint=False, dtype=np.float64)
+    # Seamless loop modulation (integer cycles over duration_sec)
+    swell = 0.65 + 0.35 * np.sin(2.0 * np.pi * (2.0 / duration_sec) * t)
+    l_ch = np.zeros(n, dtype=np.float64)
+    r_ch = np.zeros(n, dtype=np.float64)
+    for idx, f in enumerate(freqs_hz):
+        w = 1.0 / (1.0 + 0.35 * idx)
+        # Integer cycle snap ensures zero click on wraparound
+        f_loop = max(1.0, round(f * duration_sec) / duration_sec)
+        l_ch += w * np.sin(2.0 * np.pi * f_loop * t + idx * 0.4)
+        r_ch += w * np.sin(2.0 * np.pi * (f_loop + 1.0 / duration_sec) * t + idx * 0.9)
+    l_ch *= swell
+    r_ch *= swell
+    if pulse_hz > 0.0:
+        beat_period = 1.0 / pulse_hz
+        phase = (t % beat_period)
+        tick_env = np.exp(-phase * 28.0) * np.sin(2.0 * np.pi * 62.0 * t) * 0.55
+        l_ch += tick_env
+        r_ch += tick_env
+    # Soft 0.08s edge cross-taper for click-free loop
+    fade = int(SAMPLE_RATE * 0.08)
+    env = np.linspace(0.0, 1.0, fade)
+    l_ch[:fade] *= env
+    r_ch[:fade] *= env
+    l_ch[-fade:] *= env[::-1]
+    r_ch[-fade:] *= env[::-1]
+    return l_ch, r_ch
+
+
+def ensure_documentary_music_beds(music_dir: Path) -> dict[str, Path]:
+    """Generate cohesive stereo documentary music beds into `.cache/music/` so VideoComposer matches `music_mood`."""
+    specs: dict[str, tuple[list[float], float]] = {
+        "space_ambient": ([55.0, 82.41, 164.81, 246.94, 329.63], 0.0),       # A1 open cosmic fifth + shimmer
+        "tension_pulse": ([73.42, 110.0, 174.61, 220.0], 2.0),               # D minor low pulse + 120 BPM subtle tick
+        "wonder_orchestral": ([65.41, 98.0, 146.83, 196.0, 293.66], 0.0),    # Csus2 warm documentary swell
+        "dark_mystery": ([69.30, 103.83, 155.56, 207.65], 1.0),              # C# minor suspense drone
+    }
+    out: dict[str, Path] = {}
+    for mood, (freqs, pulse) in specs.items():
+        p = music_dir / f"{mood}.wav"
+        if not p.exists() or p.stat().st_size < 10_000:
+            l_ch, r_ch = _synth_pad_bed(freqs, duration_sec=20.0, pulse_hz=pulse)
+            _write_stereo_bed(p, l_ch, r_ch)
+        out[mood] = p
+    return out

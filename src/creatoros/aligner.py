@@ -45,6 +45,106 @@ def _norm_align_token(token: str) -> str:
     return _STRIP_PUNCT_RE.sub("", token).lower()
 
 
+_DEV_CONSONANTS: dict[str, str] = {
+    "क": "k", "क़": "q", "ख": "kh", "ख़": "kh", "ग": "g", "ग़": "gh", "घ": "gh", "ङ": "ng",
+    "च": "ch", "छ": "chh", "ज": "j", "ज़": "z", "झ": "jh", "ञ": "ny",
+    "ट": "t", "ठ": "th", "ड": "d", "ड़": "r", "ढ": "dh", "ढ़": "rh", "ण": "n",
+    "त": "t", "थ": "th", "द": "d", "ध": "dh", "न": "n", "ऩ": "n",
+    "प": "p", "फ": "ph", "फ़": "f", "ब": "b", "भ": "bh", "म": "m",
+    "य": "y", "र": "r", "ल": "l", "व": "v", "श": "sh", "ष": "sh", "स": "s", "ह": "h",
+}
+_DEV_VOWELS: dict[str, str] = {
+    "अ": "a", "आ": "aa", "इ": "i", "ई": "ee", "उ": "u", "ऊ": "oo", "ऋ": "ri",
+    "ए": "e", "ऐ": "ai", "ओ": "o", "औ": "au", "ऑ": "o", "ऍ": "e",
+}
+_DEV_MATRAS: dict[str, str] = {
+    "ा": "aa", "ि": "i", "ी": "ee", "ु": "u", "ू": "oo", "ृ": "ri",
+    "े": "e", "ै": "ai", "ो": "o", "ौ": "au", "ॉ": "o", "ॅ": "e", "्": "",
+}
+_DEV_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+_DEV_WORDS_OVERRIDES: dict[str, str] = {
+    "हैं": "hain", "है": "hai", "में": "mein", "नहीं": "nahi", "क्यों": "kyun", "कैसे": "kaise",
+    "क्या": "kya", "यहाँ": "yahaan", "वहाँ": "wahaan", "जहाँ": "jahaan", "तब": "tab", "अरे": "arey",
+    "सिर्फ": "sirf", "सिर्फ़": "sirf", "लेकिन": "lekin", "बल्कि": "balki", "इतना": "itna", "ज़्यादा": "zyada",
+    "पानी": "paani", "गहराई": "gehraai", "वज़न": "wazan", "खतरा": "khatra", "असली": "asli", "सिग्नल": "signal",
+    "चमक": "chamak", "अजीब": "ajeeb", "नीचे": "neeche", "ऊपर": "oopar", "तक": "tak", "जा": "jaa",
+    "सकते": "sakte", "चुकी": "chuki", "टूट": "toot", "गई": "gayi", "गया": "gaya", "देखी": "dekhi",
+    "पिचक": "pichak", "भाप": "bhaap", "ज़िंदा": "zinda", "हज़ार": "hazaar", "हज़ारों": "hazaaron",
+    "पहुँच": "pahunch", "होता": "hota", "होती": "hoti", "भरा": "bhara",
+    "की": "ki", "का": "ka", "के": "ke", "को": "ko", "से": "se", "पर": "par", "तो": "toh", "और": "aur",
+    "सबमरीन": "submarine", "सबमरिन": "submarine", "चुनौती": "chunauti", "दबाव": "dabaav", "सुरक्षित": "surakshit",
+    "टाइटेनियम": "titanium", "टाइटनियम": "titanium", "टाइटैनिक": "Titanic", "एटीएम": "ATM",
+    "पैनल": "panel", "मिलीसेकंड": "millisecond", "मिली-सेकंड": "millisecond", "सेकंड": "second", "सेकंड्स": "seconds",
+    "समुद्र": "samudra", "सतह": "satah", "खोज": "khoj", "मीटर": "meter", "प्रेशर": "pressure",
+    "इम्प्लोज़न": "implosion", "बनावट": "banawat", "शक्ति": "shakti", "कल्पना": "kalpana",
+    "गहराई": "gehraai", "गलती": "galti", "अंजाम": "anjaam", "हाथियों": "hathiyon", "वजन": "wazan",
+    "क्रैक": "crack", "तुरंत": "turant", "कुचल": "kuchal", "खत्म": "khatam", "गायब": "gayab", "मलबा": "malba",
+    "फीट": "feet", "कितना": "kitna", "कुचलता": "kuchalta", "कमजोर": "kamzor", "कमज़ोर": "kamzor",
+    "मलबे": "malbe", "चीरता": "cheerta", "चीरथा": "cheerta", "बाहर": "baahar", "बाहر": "baahar", "पड़ता": "padta", "पड़ती": "padti",
+    "हैकर्स": "hackers", "ऑफ़लाइन": "offline", "ऑफलाइन": "offline", "जेनरेटर्स": "generators", "हर्ट्ज़": "Hertz",
+    "फ़्रीक्वेंसी": "frequency", "फ्रीक्वेंसी": "frequency", "ब्लैकआउट": "blackout", "ग्रिड": "grid", "साइबरअटैक": "cyberattack",
+    "यूक्रेन": "Ukraine", "फ़ाइनेंशियल": "financial", "हॉस्पिटल्स": "hospitals", "वोल्टेज": "voltage",
+    "ट्रांसफॉर्मर्स": "transformers", "सर्किट": "circuit", "कैस्केडिंग": "cascading", "फ़ेलियर": "failure",
+    "मॉडर्न": "modern", "लाइफ़": "life", "लाइफ़-सपोर्ट": "life-support", "सर्वर्स": "servers", "फ़ेल": "fail", "सिंक": "sync",
+    "हार्ट": "heart", "ब्रेन": "brain", "किडनी": "kidney", "किडनीज़": "kidneys", "लिवर": "liver", "लंग्स": "lungs",
+    "स्टमक": "stomach", "ग्लाइकोजन": "glycogen", "ग्लूकोज़": "glucose", "कीटोन्स": "ketones", "ऑटोफैजी": "autophagy",
+    "इलेक्ट्रोलाइट्स": "electrolytes", "सोडियम": "sodium", "पोटैशियम": "potassium", "मसल्स": "muscles",
+    "सेल्स": "cells", "ऑर्गन्स": "organs", "ब्लड": "blood", "ऑक्सीजन": "oxygen", "कैलोरीज़": "calories",
+    "डीहाइड्रेशन": "dehydration", "अनस्टेबल": "unstable", "रिसाइकल": "recycle", "रिज़र्व": "reserve",
+    "फ़ोकस": "focus", "फोकस": "focus", "फ़िल्टर": "filter", "स्टोर": "store", "स्टोर्ड": "stored",
+    "बॉडी": "body", "हेल्दी": "healthy", "नर्व्स": "nerves", "न्यूरॉन": "neuron", "न्यूरॉन्स": "neurons",
+    "डिज़ीनेस": "dizziness", "हार्टबीट": "heartbeat", "पंप": "pump", "फ्लश": "flush", "फैट": "fat",
+}
+
+_ARABIC_CLEANUP_MAP = str.maketrans({"ر": "र"})
+
+
+def _devanagari_word_to_roman(word: str) -> str:
+    """Transliterate one Devanagari word to crisp readable Roman Hinglish, preserving punctuation/English."""
+    if not word or not re.search(r"[\u0900-\u097f]", word):
+        return word
+    word = word.translate(_ARABIC_CLEANUP_MAP)
+    m = re.match(r"^([^\w\u0900-\u097f]*)(.*?)([^\w\u0900-\u097f]*)$", word)
+    if not m:
+        return word
+    pre, core, post = m.group(1), m.group(2).translate(_DEV_DIGITS), m.group(3)
+    if core in _DEV_WORDS_OVERRIDES:
+        return f"{pre}{_DEV_WORDS_OVERRIDES[core]}{post}"
+    if not re.search(r"[\u0900-\u097f]", core):
+        return f"{pre}{core}{post}"
+
+    out: list[str] = []
+    n = len(core)
+    i = 0
+    while i < n:
+        ch = core[i]
+        # Combine base + nukta if present
+        if i + 1 < n and core[i + 1] == "\u093c" and (ch + "\u093c") in _DEV_CONSONANTS:
+            ch = ch + "\u093c"
+            i += 1
+        if ch in _DEV_VOWELS:
+            out.append(_DEV_VOWELS[ch])
+        elif ch in _DEV_CONSONANTS:
+            out.append(_DEV_CONSONANTS[ch])
+            nxt = core[i + 1] if i + 1 < n else ""
+            if nxt in _DEV_MATRAS:
+                out.append(_DEV_MATRAS[nxt])
+                i += 1
+            elif i + 1 < n and core[i + 1] not in ("ं", "ँ", "ः"):
+                out.append("a")
+        elif ch in ("ं", "ँ"):
+            out.append("n")
+        elif ch == "ः":
+            out.append("h")
+        elif ch in _DEV_MATRAS:
+            out.append(_DEV_MATRAS[ch])
+        elif ch != "\u093c":
+            out.append(ch)
+        i += 1
+    roman = "".join(out).replace("।", "")
+    return f"{pre}{roman}{post}"
+
+
 def _is_usable_hindi_whisper(
     wh_words: list[WordTimestamp],
     expected_total: int,
@@ -469,6 +569,15 @@ class AudioAligner:
             _WHISPER_CACHE[self.model_size] = (self._model, False)
             return self._model
 
+    def unload(self) -> None:
+        """Release cached Whisper / CTranslate2 CUDA & CPU memory before downstream GPU stages."""
+        import gc
+
+        with _MODEL_LOCK:
+            self._model = None
+            _WHISPER_CACHE.clear()
+        gc.collect()
+
     @staticmethod
     def _load_audio_16k(audio_path: Path) -> np.ndarray:
         """Load WAV via soundfile and resample to 16kHz mono float32 (avoids PyAV metadata_errors)."""
@@ -700,19 +809,29 @@ class AudioAligner:
             b_end = round(max(b_start + 0.4, min(total_dur, b_end)), 3)
             b_dur = round(b_end - b_start, 3)
             cap_text = (getattr(b, "caption", "") or "").strip()
-            has_devanagari = bool(re.search(r"[\u0900-\u097f]", b.narration or ""))
-            use_caption_words = bool(
+            nar_wc = max(1, len((b.narration or "").split()))
+            cap_wc = len(cap_text.split())
+            cap_is_exact_1to1 = bool(
                 cap_text
-                and (
-                    has_devanagari
-                    or len(cap_text.split()) >= max(3, int(len((b.narration or "").split()) * 0.6))
+                and abs(cap_wc - nar_wc) <= 1
+                and cap_wc >= max(3, int(nar_wc * 0.85))
+                and not (
+                    lang_norm in ("hi", "hinglish")
+                    and bool(re.search(r"[\u0900-\u097f]", b.narration or ""))
+                    and len(re.findall(r"\b(?:the|is|are|was|were|and|this|that|depth|exceeded|threat|pressure)\b", cap_text.lower())) >= max(2, cap_wc // 2)
                 )
             )
-            display_words = (
-                _proportional_word_timestamps(cap_text, b_start, b_end)
-                if use_caption_words
-                else beat_words
-            )
+            if cap_is_exact_1to1:
+                cap_tokens = cap_text.split()
+                if len(cap_tokens) == len(beat_words) and beat_words:
+                    display_words = [
+                        WordTimestamp(word=ctok, start=bw.start, end=bw.end)
+                        for ctok, bw in zip(cap_tokens, beat_words, strict=True)
+                    ]
+                else:
+                    display_words = _proportional_word_timestamps(cap_text, b_start, b_end)
+            else:
+                display_words = beat_words
             resolved_cues = resolve_beat_cues(
                 b,
                 beat_words,
@@ -737,6 +856,25 @@ class AudioAligner:
             )
             time_cursor = b_end
 
+        # Sanity guard: if Whisper Devanagari/number drift collapsed any beat (<42% share) or stretched one (>195% share),
+        # re-partition all beats proportionally by spoken word count so pacing stays clean and synced.
+        if use_whisper and len(aligned_beats) >= 2 and total_dur >= 2.0:
+            total_wc = sum(max(1, len((x.narration or "").split())) for x in beats)
+            drifted = False
+            for b_obj, ab_obj in zip(beats, aligned_beats, strict=True):
+                wc = max(1, len((b_obj.narration or "").split()))
+                exp_dur = total_dur * (wc / max(1, total_wc))
+                if ab_obj.duration_sec < max(0.75, exp_dur * 0.42) or ab_obj.duration_sec > max(4.5, exp_dur * 1.95):
+                    drifted = True
+                    break
+            if drifted:
+                logger.warning(
+                    "Continuous alignment duration drift detected (beats=%d, dur=%.2fs); rebalancing proportionally.",
+                    len(aligned_beats),
+                    total_dur,
+                )
+                return self.align_continuous_narration(beats, narration_wav, use_whisper=False, language=language)
+
         return aligned_beats
 
 
@@ -758,10 +896,18 @@ def write_kinetic_ass_subtitles(
     aspect_ratio: AspectRatio = AspectRatio.SHORTS,
     words_per_chunk: int = 2,
     caption_colors: dict[str, str] | None = None,
+    language: str = "en",
 ) -> Path:
     """Generate viral 2-word ASS subtitles with bundled fonts, \\t pop scale, and Shorts safe zones."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    all_words = [w for b in aligned_beats for w in b.words]
+    raw_words = [w for b in aligned_beats for w in b.words]
+    if (language or "en").strip().lower() == "hinglish":
+        all_words = [
+            WordTimestamp(word=_devanagari_word_to_roman(w.word), start=w.start, end=w.end)
+            for w in raw_words
+        ]
+    else:
+        all_words = raw_words
     has_devanagari = any("\u0900" <= ch <= "\u097f" for w in all_words for ch in w.word)
     font_size = (88 if has_devanagari else 96) if aspect_ratio == AspectRatio.SHORTS else (50 if has_devanagari else 56)
     margin_v = 500 if aspect_ratio == AspectRatio.SHORTS else 95

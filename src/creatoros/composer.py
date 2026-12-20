@@ -20,7 +20,7 @@ class VideoComposer:
         self.ffmpeg = settings.resolve_ffmpeg()
 
     def _video_encoder_args(self) -> list[str]:
-        return h264_encoder_args(self.ffmpeg, cq=20)
+        return h264_encoder_args(self.ffmpeg, cq=15, target_bitrate="15M", maxrate="22M", bt709=True)
 
     def compose(
         self,
@@ -159,7 +159,13 @@ class VideoComposer:
             ass_escaped = escape_ffmpeg_filter_path(ass_path)
             fonts_dir = self.settings.resolve_fonts_dir()
             ass_opts = f":fontsdir='{escape_ffmpeg_filter_path(fonts_dir)}'" if fonts_dir else ""
-            v_chain = f"{pts_filter},ass='{ass_escaped}'{ass_opts}" if pts_filter else f"ass='{ass_escaped}'{ass_opts}"
+            # Light gradient deband prevents YouTube dark-blue macro-blocking + subtle crispness on 3D edges/HUD
+            prep = "deband=1thr=0.015:2thr=0.015:3thr=0.015:blur=1,unsharp=3:3:0.35:3:3:0.0"
+            v_chain = (
+                f"{pts_filter},{prep},ass='{ass_escaped}'{ass_opts}"
+                if pts_filter
+                else f"{prep},ass='{ass_escaped}'{ass_opts}"
+            )
             filter_parts.append(f"[0:v]{v_chain}[vout]")
             v_map = "[vout]"
             v_codec_args = self._video_encoder_args()

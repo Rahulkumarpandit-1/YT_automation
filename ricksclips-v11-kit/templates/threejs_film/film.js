@@ -45,11 +45,11 @@ function tweenedB(who, f) {
   const st = tweened0(who, f); if (!/^m:/.test(st.pose || '')) return st;
   const MC = (R.moveCh ||= {})[who] ||= (() => { const out = []; let prev; for (const r of R.perf[who]) { if (r.state.pose !== prev) { out.push(r.f0); prev = r.state.pose; } } return out; })();
   let f0 = 0; for (const x of MC) { if (x <= f) f0 = x; else break; }
-  const T = R.film.tween || {}, out = { ...st, tw: undefined, u: undefined, idle: undefined, mt: T.ones ? (f - f0) / R.fps : Math.round((f - f0) / R.fps * 15) / 15 };   // kit_patch: "ones" = a new pose every frame (STUDIO_MOTION rule 1)
+  const T = R.film.tween || {}, mt = st.frozen ? (st.freeze_mt ?? 0.36) : (T.ones ? (f - f0) / R.fps : Math.round((f - f0) / R.fps * 15) / 15), out = { ...st, tw: undefined, u: undefined, idle: undefined, mt };   // kit_patch: "ones" = a new pose every frame (frozen locks mt!)
   // kit_patch HANDS END ON THINGS: film.json "hand_at": [{ who, f0, f1, at: [x, y, z] plan metres }] -> st.tgt = that point on this frame's card, in move-rig px
   const ha = (R.film.hand_at || []).find(h => h.who === who && f >= fr(h.f0) && f <= fr(h.f1)); if (ha) out.tgt = handTarget(who, f, out.pos, ha.at);
-  // kit_patch HEAD WOBBLE: a 5 f head-size pop (peak +7 %) on every face change (CB_RULES s5)
-  const FC = (R.faceCh || {})[who]; if (FC && (R.film.tween || {}).pop !== 0) for (const c of FC) { const d = f - c.f0; if (d >= 0 && d < 5) { out.pop = Math.round(((R.film.tween || {}).pop ?? .07) * Math.sin(Math.PI * (d + 1) / 6) * 100) / 100; break; } }
+  // kit_patch HEAD WOBBLE: a 5 f head-size pop (peak +7 %) on every face change (CB_RULES s5; disabled when frozen)
+  const FC = (R.faceCh || {})[who]; if (!st.frozen && FC && (R.film.tween || {}).pop !== 0) for (const c of FC) { const d = f - c.f0; if (d >= 0 && d < 5) { out.pop = Math.round(((R.film.tween || {}).pop ?? .07) * Math.sin(Math.PI * (d + 1) / 6) * 100) / 100; break; } }
   return out;
 }
 function handTarget(who, f, posP, at) {
@@ -286,8 +286,8 @@ window.held3dAll = f => {   // every generic held prop on frame f in plan metres
 window.moveHand = (who, f, i = 1) => { const c = R.cards[who]; if (!c) return null; const st = tweened(who, f), h = moveHands(c.entry, st); if (!h) return null; const p = h.hands[i] || h.hands[0]; return { u: (p[0] - CARD.CX) * c.k, v: (CARD.GY - p[1]) * c.k, ang: h.ang, mirror: h.mirror }; };
 const NOPOP = fc => { const n = /^k:/.test(fc || '') ? fc.slice(2) : null; return !!(n && R.film.faces_ep && R.film.faces_ep[n] && R.film.faces_ep[n].nopop); };   // kit_patch: a blink face (faces_ep nopop) is not a face change: no head pop
 function tweened0(who, f) {
-  const runs = R.perf[who], st0 = perfAt(runs, f), T = R.film.tween; if (!T || !T.frames) return st0;
-  const st = T.idle && !/^walk/.test(st0.pose || '') ? { ...st0, idle: Math.round(8 * Math.sin(f / (R.fps * (T.idle_s || 2.6)) * 2 * Math.PI + who.length)) / 8 * T.idle } : st0;   // optional slow sway (sample C): head and body breathe on a ~2.6 s cycle
+  const runs = R.perf[who], st0 = perfAt(runs, f), T = R.film.tween; if (st0.frozen || !T || !T.frames) return st0;
+  const st = T.idle && !st0.frozen && !/^walk/.test(st0.pose || '') ? { ...st0, idle: Math.round(8 * Math.sin(f / (R.fps * (T.idle_s || 2.6)) * 2 * Math.PI + who.length)) / 8 * T.idle } : st0;   // optional slow sway (sample C): head and body breathe on a ~2.6 s cycle
   const C = (R.poseCh ||= {})[who] ||= (() => { const out = []; let prev = null; for (const r of runs) { const s = r.state, k = [s.pose, s.prop, s.hand, s.dir].join('|'); if (prev && k !== prev.k) out.push({ f0: r.f0, from: { pose: prev.s.pose, prop: prev.s.prop, hand: prev.s.hand } }); if (!prev || k !== prev.k) prev = { k, s }; } return out; })();
   // face: a change between two calm kit faces ("k:...") or from the standard face is eased over T.face_frames (brows slide, eyes and mouth swap half-way)
   const FC = (R.faceCh ||= {})[who] ||= (() => { const out = []; let prev = null; for (const r of runs) { const fc = r.state.face || 'standard'; if (prev !== null && fc !== prev && !(NOPOP(fc) || NOPOP(prev))) out.push({ f0: r.f0, from: prev }); prev = fc; } return out; })();

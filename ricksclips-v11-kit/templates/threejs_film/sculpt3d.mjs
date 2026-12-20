@@ -2131,9 +2131,273 @@ export function makeSculpt3d(THREE, scene, ctx) {
     return g;
   }
 
+  function submersible({ color = '#facc15', accent = '#38bdf8' } = {}) {
+    const g = new THREE.Group();
+    g.name = 'submersible';
+    const hullMat = toon(color);
+    const darkMat = toon('#1e293b');
+    const domeMat = new THREE.MeshStandardMaterial({ color: accent, emissive: accent, emissiveIntensity: 0.45, roughness: 0.15, metalness: 0.25, transparent: true, opacity: 0.84 });
+    const hull = new THREE.Mesh(new THREE.CapsuleGeometry(0.66, 1.45, 10, 20), hullMat);
+    hull.rotation.z = Math.PI / 2;
+    hull.position.set(0, 0.95, 0);
+    hull.castShadow = true;
+    const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.675, 0.675, 0.22, 20), darkMat);
+    stripe.rotation.z = Math.PI / 2;
+    stripe.position.set(-0.22, 0.95, 0);
+    const cabinDome = new THREE.Mesh(new THREE.SphereGeometry(0.54, 18, 14), domeMat);
+    cabinDome.position.set(0.78, 0.95, 0);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.075, 8, 22), darkMat);
+    ring.rotation.y = Math.PI / 2;
+    ring.position.set(0.70, 0.95, 0);
+    // Glowing cyan side porthole windows facing +Z (camera side) & -Z
+    const portGlow = new THREE.MeshStandardMaterial({ color: '#7dd3fc', emissive: '#38bdf8', emissiveIntensity: 0.85 });
+    for (const px of [-0.45, 0.0, 0.42]) {
+      for (const sgn of [1, -1]) {
+        const bezel = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.08, 16), darkMat);
+        bezel.rotation.x = Math.PI / 2;
+        bezel.position.set(px, 0.96, sgn * 0.63);
+        const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.10, 14), portGlow);
+        glass.rotation.x = Math.PI / 2;
+        glass.position.set(px, 0.96, sgn * 0.64);
+        g.add(bezel, glass);
+      }
+    }
+    const conning = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.32, 0.44, 16), darkMat);
+    conning.position.set(-0.08, 1.70, 0);
+    const radarMast = new THREE.Group();
+    radarMast.position.set(-0.08, 1.98, 0);
+    const mastPole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.24, 10), darkMat);
+    const mastBar = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.07, 0.08), toon('#94a3b8'));
+    mastBar.position.y = 0.12;
+    radarMast.add(mastPole, mastBar);
+    const skidL = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.10, 0.12), darkMat);
+    skidL.position.set(0, 0.18, 0.46);
+    const skidR = skidL.clone();
+    skidR.position.z = -0.46;
+    const propHub = new THREE.Group();
+    propHub.position.set(-1.35, 0.95, 0);
+    for (let i = 0; i < 4; i++) {
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.48, 0.12), toon('#94a3b8'));
+      blade.rotation.x = (i * Math.PI) / 2;
+      propHub.add(blade);
+    }
+    const beamMat = new THREE.MeshBasicMaterial({ color: '#fef08a', transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 1.05, 3.8, 16, 1, true), beamMat);
+    beam.rotation.z = -Math.PI / 2;
+    beam.position.set(2.85, 0.85, 0);
+    const headLight = new THREE.SpotLight('#fef08a', 4.5, 14, 0.52, 0.45);
+    headLight.position.set(1.18, 0.95, 0);
+    const hlTgt = new THREE.Object3D();
+    hlTgt.position.set(5.5, 0.65, 0);
+    g.add(hull, stripe, cabinDome, ring, conning, radarMast, skidL, skidR, propHub, beam, headLight, hlTgt);
+    headLight.target = hlTgt;
+    g.group = g;
+    g.animate = (t) => {
+      propHub.rotation.x = t * 14.0;
+      radarMast.rotation.y = t * 3.5;
+      g.position.y = Math.sin(t * 1.45) * 0.14;
+      g.rotation.z = Math.sin(t * 0.95) * 0.04;
+      g.rotation.y = Math.sin(t * 0.55) * 0.08;
+    };
+    return g;
+  }
+
+  function pressureCutaway({ title = '1100 ATM CRUSH', accent = '#38bdf8', warnColor = '#ef4444' } = {}) {
+    const g = new THREE.Group();
+    g.name = 'pressure_cutaway';
+    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.05, 0.22, 24), toon('#1e293b'));
+    plinth.position.set(0, 0.11, 0);
+    const outerGlass = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.88, 0.88, 1.55, 24, 1, true),
+      new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false })
+    );
+    outerGlass.position.set(0, 1.05, 0);
+    const hullMat = toon('#eab308');
+    const hullCore = new THREE.Mesh(new THREE.SphereGeometry(0.42, 20, 16), hullMat);
+    hullCore.position.set(0, 1.02, 0);
+    const seamRing = new THREE.Mesh(new THREE.TorusGeometry(0.43, 0.045, 8, 22), toon('#334155'));
+    seamRing.position.set(0, 1.02, 0);
+    const arrows = [];
+    const arrMat = new THREE.MeshBasicMaterial({ color: warnColor, toneMapped: false });
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2;
+      const ag = new THREE.Group();
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.34, 8), arrMat);
+      shaft.rotation.z = Math.PI / 2;
+      const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.0, 0.09, 0.18, 8), arrMat);
+      tip.rotation.z = -Math.PI / 2;
+      tip.position.x = 0.24;
+      ag.add(shaft, tip);
+      ag.position.set(Math.cos(ang) * 0.78, 1.02 + Math.sin(ang) * 0.78, 0.18);
+      ag.rotation.z = ang + Math.PI;
+      g.add(ag);
+      arrows.push({ g: ag, ang });
+    }
+    const hdr = kioskScreen({ width: 1.55, height: 0.36, title: String(title).slice(0, 22), lines: ['PRESSURE: 1,100 ATM', 'HULL STRESS CRITICAL'], accent, tall: 0 });
+    hdr.position.set(0, 2.02, 0.18);
+    g.add(plinth, outerGlass, hullCore, seamRing, hdr);
+    g.group = g;
+    g.animate = (t) => {
+      const squeeze = 0.16 * (0.5 + 0.5 * Math.sin(t * 4.2));
+      hullCore.scale.set(1.0 - squeeze * 0.85, 1.0 + squeeze * 0.35, 1.0 - squeeze * 0.85);
+      seamRing.scale.setScalar(1.0 - squeeze * 0.65);
+      for (const a of arrows) {
+        const rad = 0.86 - squeeze * 0.9;
+        a.g.position.set(Math.cos(a.ang) * rad, 1.02 + Math.sin(a.ang) * rad, 0.18);
+      }
+    };
+    return g;
+  }
+
+  function seaCreature({ color = '#1e293b', glow = '#22d3ee' } = {}) {
+    const g = new THREE.Group();
+    g.name = 'sea_creature';
+    const bodyMat = toon(color);
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.42, 16, 12), bodyMat);
+    body.scale.set(1.35, 1.0, 0.92);
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.62, 10), bodyMat);
+    tail.rotation.z = Math.PI / 2;
+    tail.position.set(-0.68, 0, 0);
+    const lureStem = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.02, 0.55, 8), toon('#475569'));
+    lureStem.position.set(0.48, 0.42, 0);
+    lureStem.rotation.z = -0.58;
+    const lureOrb = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 10), new THREE.MeshBasicMaterial({ color: glow, toneMapped: false }));
+    lureOrb.position.set(0.72, 0.62, 0);
+    const lureLight = new THREE.PointLight(glow, 1.6, 4.5, 1.5);
+    lureLight.position.copy(lureOrb.position);
+    const eyeMat = new THREE.MeshBasicMaterial({ color: '#facc15', toneMapped: false });
+    for (const sz of [0.22, -0.22]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 8), eyeMat);
+      eye.position.set(0.32, 0.14, sz);
+      g.add(eye);
+    }
+    g.add(body, tail, lureStem, lureOrb, lureLight);
+    g.group = g;
+    g.animate = (t) => {
+      tail.rotation.y = Math.sin(t * 5.4) * 0.35;
+      g.position.y += Math.sin(t * 1.9) * 0.002;
+      lureLight.intensity = 1.3 + 0.5 * Math.sin(t * 4.2);
+    };
+    return g;
+  }
+
+  function midAirSplash({ mugColor = '#f8fafc', liquidColor = '#6f4e37', glowColor = '#38bdf8' } = {}) {
+    const g = new THREE.Group();
+    g.name = 'mid_air_splash';
+    const ceramic = toon(mugColor);
+    const mug = new THREE.Group();
+    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.09, 0.21, 18), ceramic);
+    cup.castShadow = true;
+    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.062, 0.017, 8, 16, Math.PI), ceramic);
+    handle.position.set(0.105, 0.0, 0);
+    handle.rotation.z = -Math.PI / 2;
+    mug.add(cup, handle);
+    mug.position.set(0, 1.36, 0);
+    mug.rotation.set(0.18, 0.2, -0.78);
+    g.add(mug);
+
+    const coffeeMat = toon(liquidColor);
+    const curve = new THREE.QuadraticBezierCurve3(
+      new THREE.Vector3(0.08, 1.30, 0.0),
+      new THREE.Vector3(0.24, 1.15, 0.04),
+      new THREE.Vector3(0.32, 0.88, 0.06)
+    );
+    const stream = new THREE.Mesh(new THREE.TubeGeometry(curve, 16, 0.032, 10, false), coffeeMat);
+    stream.castShadow = true;
+    g.add(stream);
+    for (const [dx, dy, dz, r] of [
+      [0.18, 1.24, 0.05, 0.038], [0.27, 1.10, -0.04, 0.042], [0.35, 0.96, 0.08, 0.036],
+      [0.29, 0.80, -0.02, 0.030], [0.38, 0.68, 0.04, 0.028], [0.15, 1.44, -0.06, 0.024],
+      [0.42, 0.86, -0.05, 0.026], [0.22, 0.62, 0.03, 0.022],
+    ]) {
+      const drop = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 10), coffeeMat);
+      drop.position.set(dx, dy, dz);
+      drop.castShadow = true;
+      g.add(drop);
+    }
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.38, 0.014, 8, 36),
+      new THREE.MeshBasicMaterial({ color: glowColor, transparent: true, opacity: 0.75, toneMapped: false })
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(0.18, 1.12, 0);
+    g.add(ring);
+    g.group = g;
+    g.animate = (t) => { ring.scale.setScalar(1.0 + 0.04 * Math.sin(t * 2.5)); };
+    return g;
+  }
+
+  function photonField({ count = 24, color = '#fde047', accent = '#38bdf8' } = {}) {
+    const g = new THREE.Group();
+    g.name = 'photon_field';
+    const orbs = [];
+    for (let i = 0; i < count; i++) {
+      const col = i % 3 === 0 ? accent : color;
+      const mat = new THREE.MeshBasicMaterial({ color: col, toneMapped: false });
+      const orb = new THREE.Mesh(new THREE.SphereGeometry(i % 4 === 0 ? 0.075 : 0.052, 14, 12), mat);
+      const px = ((i * 73) % 100) / 100 * 3.4 - 1.7;
+      const py = 0.55 + ((i * 41) % 100) / 100 * 1.45;
+      const pz = ((i * 29) % 100) / 100 * 1.8 - 0.9;
+      orb.position.set(px, py, pz);
+      const streak = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.010, 0.024, 0.34, 8),
+        new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.45, toneMapped: false })
+      );
+      streak.rotation.z = Math.PI / 2;
+      streak.position.set(px - 0.18, py, pz);
+      g.add(orb, streak);
+      orbs.push({ orb, streak, x0: px });
+    }
+    g.group = g;
+    g.animate = (t, activeX = null) => {
+      for (let i = 0; i < orbs.length; i++) {
+        const { orb, streak, x0 } = orbs[i];
+        const near = activeX == null ? 1.0 : Math.max(0.22, 1.0 - Math.abs(x0 - activeX) * 0.55);
+        orb.material.opacity = near;
+        orb.scale.setScalar(0.85 + 0.35 * near);
+        streak.material.opacity = 0.25 + 0.45 * near;
+      }
+    };
+    return g;
+  }
+
+  function moleculeCloud({ count = 16, color = '#38bdf8', bondColor = '#e0f2fe' } = {}) {
+    const g = new THREE.Group();
+    g.name = 'molecule_cloud';
+    const atomMat = new THREE.MeshPhysicalMaterial({ color, roughness: 0.22, clearcoat: 0.85, emissive: color, emissiveIntensity: 0.28 });
+    const bondMat = toon(bondColor);
+    const items = [];
+    for (let i = 0; i < count; i++) {
+      const mol = new THREE.Group();
+      const a1 = new THREE.Mesh(new THREE.SphereGeometry(0.072, 14, 12), atomMat);
+      a1.position.x = -0.055;
+      const a2 = new THREE.Mesh(new THREE.SphereGeometry(0.072, 14, 12), atomMat);
+      a2.position.x = 0.055;
+      const bridge = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.11, 8), bondMat);
+      bridge.rotation.z = Math.PI / 2;
+      mol.add(a1, a2, bridge);
+      mol.position.set(((i * 61) % 100) / 100 * 2.2 - 1.1, 0.55 + ((i * 37) % 100) / 100 * 1.35, ((i * 19) % 100) / 100 * 0.9 - 0.45);
+      mol.rotation.set((i * 0.7) % 3.14, (i * 1.1) % 3.14, 0.3);
+      g.add(mol);
+      items.push(mol);
+    }
+    g.group = g;
+    g.animate = (t, frozen = true) => {
+      if (frozen) return;
+      for (let i = 0; i < items.length; i++) items[i].rotation.y += 0.015;
+    };
+    return g;
+  }
+
   return {
+    midAirSplash,
+    photonField,
+    moleculeCloud,
     trafficSignal,
     mechanismCutaway,
+    pressureCutaway,
+    submersible,
+    seaCreature,
     sedan,
     truck,
     cottage,

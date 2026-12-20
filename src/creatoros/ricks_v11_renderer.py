@@ -932,6 +932,7 @@ class RicksV11Renderer:
         vis_crit: dict[str, Any],
         *,
         job_name: str = "auto_v11",
+        visuals_dir: Path | None = None,
     ) -> dict[str, str]:
         """Re-author flagged V1.1 `sets/*.js` + patch `film.json` with Gemini Vision critique before full MP4 encode."""
         from creatoros.ricks_v11_architect import _preload_glbs_for_story, classify_v11_place, generate_v11_set_js
@@ -1006,7 +1007,7 @@ class RicksV11Renderer:
                 from creatoros.models import PropPrimitive
 
                 payload_tmp = script.model_dump()
-                resolve_and_cache_missing_assets(payload_tmp, self.settings)
+                resolve_and_cache_missing_assets(payload_tmp, self.settings, allow_remote=False)
                 for idx, sb in enumerate(script.beats):
                     if idx < len(payload_tmp.get("beats", [])):
                         raw_cps = payload_tmp["beats"][idx].get("custom_props") or []
@@ -1055,6 +1056,13 @@ class RicksV11Renderer:
                 continue
             rebuilt_keys.add(pkey)
             prev = repaired_sets.get(pkey, "")
+            crit_imgs: list[Path] = []
+            if visuals_dir and visuals_dir.exists():
+                for cand_nm in (f"{bid_str}_strip.jpg", f"{bid_str}_keyframe.jpg"):
+                    cp = visuals_dir / cand_nm
+                    if cp.is_file():
+                        crit_imgs.append(cp)
+                        break
             cand_js = generate_v11_set_js(
                 pkey,
                 pspec,
@@ -1064,6 +1072,7 @@ class RicksV11Renderer:
                 prev_js=prev,
                 error_feedback=crit_txt,
                 beat_timings=timings,
+                critique_image_paths=crit_imgs or None,
             )
             _tmp_chk = ep_dir / "sets" / f".__chk_{pkey}.mjs"
             _tmp_chk.parent.mkdir(parents=True, exist_ok=True)

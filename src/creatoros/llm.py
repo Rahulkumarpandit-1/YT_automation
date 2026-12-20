@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -62,11 +63,11 @@ class LLMRouter:
             dict.fromkeys(
                 [
                     self.settings.gemini_model,
-                    "gemini-3.1-flash-lite",
-                    "gemini-3-flash-preview",
-                    "gemini-3.5-flash",
                     "gemini-flash-lite-latest",
                     "gemini-flash-latest",
+                    "gemini-2.5-flash",
+                    "gemini-2.5-flash-lite",
+                    "gemini-3-flash-preview",
                 ]
             )
         )
@@ -190,13 +191,8 @@ class LLMRouter:
     def complete_json(self, system: str, prompt: str) -> tuple[dict[str, Any], str]:
         """Try configured cloud providers then local Ollama, returning (parsed_json, provider_name)."""
         errors: list[str] = []
-        # In live runs (real gsk_ Groq key and real AIza or unset Gemini key), prefer 120B Groq first over tiny flash-lite.
-        prefer_groq = (
-            bool(self.settings.groq_api_key)
-            and self.settings.groq_api_key.startswith("gsk_")
-            and (not self.settings.gemini_api_key or len(self.settings.gemini_api_key) >= 25)
-        )
-        order = ["groq", "gemini"] if prefer_groq else ["gemini", "groq"]
+        # Prefer Gemini first when GEMINI_API_KEY is configured (much cleaner Hinglish & JSON adherence), then Groq/OpenRouter.
+        order = ["gemini", "groq"] if (self.settings.gemini_api_key and len(self.settings.gemini_api_key) >= 25) else ["groq", "gemini"]
 
         for prov in order:
             if prov == "groq" and self.settings.groq_api_key:
@@ -273,6 +269,48 @@ class LLMRouter:
             errors.append(f"ollama: {exc}")
 
         raise RuntimeError("All LLM providers failed: " + " | ".join(errors))
+
+    def complete_text_with_images(
+        self,
+        system: str,
+        prompt: str,
+        image_paths: list[Path] | None = None,
+    ) -> tuple[str, str]:
+        """Generate text while letting Gemini inspect rendered JPEG frames alongside the prompt."""
+        import base64
+
+        imgs = [Path(p) for p in (image_paths or []) if Path(p).is_file()][:3]
+        if imgs and self.settings.gemini_api_key:
+            parts: list[dict[str, Any]] = []
+            for p in imgs:
+                try:
+                    b64 = base64.b64encode(p.read_bytes()).decode("ascii")
+                    mime = "image/png" if p.suffix.lower() == ".png" else "image/jpeg"
+                    parts.append({"inlineData": {"mimeType": mime, "data": b64}})
+                except Exception:
+                    continue
+            if parts:
+                parts.append({"text": prompt})
+                for mod in (self.settings.gemini_model, "gemini-2.5-flash", "gemini-flash-latest"):
+                    try:
+                        resp = self.client.post(
+                            f"https://generativelanguage.googleapis.com/v1beta/models/{mod}:generateContent",
+                            headers={"x-goog-api-key": self.settings.gemini_api_key},
+                            json={
+                                "system_instruction": {"parts": [{"text": system}]},
+                                "contents": [{"role": "user", "parts": parts}],
+                                "generationConfig": {"temperature": 0.35, "maxOutputTokens": 8192},
+                            },
+                            timeout=75.0,
+                        )
+                        if resp.status_code == 200:
+                            cands = resp.json().get("candidates") or []
+                            txt = "".join(pt.get("text", "") for pt in (((cands[0].get("content") or {}).get("parts")) or [])) if cands else ""
+                            if txt.strip():
+                                return txt, f"gemini-vision:{mod}"
+                    except Exception:
+                        continue
+        return self.complete_text(system, prompt)
 
 
 def _format_dossier_context(dossier: ResearchDossier) -> str:
@@ -1583,12 +1621,18 @@ def _sanitize_storyboard_payload(
             if toks & {"grocery", "supermarket", "checkout", "mart"}:
                 return "grocery_store"
         exact_known = {
-            "blacksmith_shop", "royal_tent", "medieval_bridge", "space_cosmos", "snowy_rails",
+            "blacksmith_shop", "royal_tent", "medieval_bridge", "space_cosmos", "deep_ocean",
+            "submersible_cockpit", "xray_cutaway", "control_room", "gaming_bedroom", "living_room", "shopping_mall",
+            "airport_terminal", "aircraft_cabin", "hospital_clinic", "snowy_rails",
             "train_car", "village_square", "cafe_street", "apartment_room", "office_desk",
             "workshop_lab", "courtroom", "vault_bank", "ocean_ship", "grand_hall", "outback_plains", "city_avenue",
         }
         if s in exact_known:
             return s
+        if toks & {"deep", "underwater", "mariana", "abyss", "trench", "submersible", "submarine", "seabed", "hydrothermal"}:
+            return "deep_ocean"
+        if toks & {"xray", "cutaway", "cross"}:
+            return "xray_cutaway"
         if toks & {"blacksmith", "forge", "anvil", "smithy"}:
             return "blacksmith_shop"
         if toks & {"tent", "pavilion", "campsite"}:
@@ -1933,11 +1977,30 @@ def _sanitize_storyboard_payload(
         beat["action_target"] = str(beat.get("action_target") or "")[:40]
         raw_biome = str(beat.get("biome") or "").strip().lower()
         valid_biomes = {
-            "", "town_street", "snow_mountain", "highway_road", "workshop_garage",
+            "", "deep_ocean", "submersible_cockpit", "space_cosmos", "xray_cutaway", "control_room",
+            "town_street", "snow_mountain", "highway_road", "workshop_garage",
             "office_interior", "police_precinct", "outback_open", "market_square",
+            "gaming_bedroom", "living_room", "diner_interior", "scholar_study",
+            "shopping_mall", "airport_terminal", "aircraft_cabin", "hospital_clinic",
         }
         if raw_biome not in valid_biomes:
-            if any(k in raw_biome for k in ("snow", "ice", "winter", "arctic", "mountain", "cold")):
+            if any(k in raw_biome for k in ("deep_ocean", "underwater", "mariana", "abyss", "trench", "ocean", "seabed", "submersible")):
+                raw_biome = "deep_ocean"
+            elif any(k in raw_biome for k in ("space", "cosmos", "galaxy", "planet", "nebula", "black_hole", "asteroid")):
+                raw_biome = "space_cosmos"
+            elif any(k in raw_biome for k in ("xray", "cutaway")):
+                raw_biome = "xray_cutaway"
+            elif any(k in raw_biome for k in ("control", "telemetry", "substation", "power_grid")):
+                raw_biome = "control_room"
+            elif any(k in raw_biome for k in ("aircraft", "cabin")):
+                raw_biome = "aircraft_cabin"
+            elif any(k in raw_biome for k in ("airport", "terminal", "runway")):
+                raw_biome = "airport_terminal"
+            elif any(k in raw_biome for k in ("mall", "shopping")):
+                raw_biome = "shopping_mall"
+            elif any(k in raw_biome for k in ("hospital", "clinic")):
+                raw_biome = "hospital_clinic"
+            elif any(k in raw_biome for k in ("snow", "ice", "winter", "arctic", "mountain", "cold")):
                 raw_biome = "snow_mountain"
             elif any(k in raw_biome for k in ("workshop", "garage", "weld", "repair", "lab")):
                 raw_biome = "workshop_garage"
@@ -1972,6 +2035,10 @@ def _sanitize_storyboard_payload(
             clean_objs.append(obj_s)
         if not clean_objs:
             auto_map = (
+                (("submersible", "submarine", "rov", "पनडुब्बी", "रोव"), "submersible"),
+                (("pressure", "crush", "atmosphere", "atm", "megapascal", "दबाव"), "pressure_hull"),
+                (("hydrothermal", "vent", "trench", "mariana", "abyss", "गहराई"), "hydrothermal_vent"),
+                (("sonar", "radar", "सोनार"), "sonar_screen"),
                 (("emu", "ostrich", "flock", "bird", "ईमू", "पक्षी"), "emu"),
                 (("farm", "wheat", "crop", "harvest", "field", "खेत", "फसल"), "wheat_crop"),
                 (("army", "soldier", "gun", "military", "truck", "jeep", "convoy", "आर्मी", "फौज"), "army_truck"),
@@ -1988,11 +2055,11 @@ def _sanitize_storyboard_payload(
                 (("bomb", "explos", "blast", "detonat", "बम", "धमाक"), "bomb_timer"),
                 (("crown", "king", "queen", "royal", "ताज", "राजा"), "crown"),
                 (("skull", "skeleton", "खोपड़ी", "कंकाल"), "skull_icon"),
-                (("car", "taxi", "sedan", "drive", "gaadi", "गाड़ी", "कार"), "car_sedan"),
+                (("car", "taxi", "sedan", "gaadi", "गाड़ी", "कार"), "car_sedan"),
                 (("helicopter", "chopper", "हेलीकॉप्टर"), "helicopter"),
                 (("plane", "jet", "flight", "aircraft", "हवाई"), "airplane"),
                 (("rocket", "space", "missile", "रॉकेट"), "rocket"),
-                (("boat", "ship", "ocean", "sea", "नाव", "जहाज"), "boat"),
+                (("boat", "ship", "yacht", "नाव", "जहाज"), "boat"),
                 (("chair", "sit", "seat", "कुर्सी"), "chair"),
                 (("sofa", "couch", "सोफा"), "sofa"),
                 (("desk", "office", "computer", "डेस्क"), "desk"),
@@ -2000,7 +2067,7 @@ def _sanitize_storyboard_payload(
                 (("door", "knock", "entrance", "दरवाजा"), "door"),
                 (("laptop", "macbook", "notebook", "लैपटॉप"), "laptop"),
                 (("vault", "safe", "bank", "तिजोरी"), "vault_safe"),
-                (("money", "paisa", "wealth", "gold", "treasur", "पैसा", "सोना", "खर्च", "invest"), "chest"),
+                (("treasure chest", "treasure", "gold coin", "संदूक"), "chest"),
                 (("cat", "kitten", "pet", "बिल्ली"), "cat"),
                 (("robot", "drone", "bot", "रोबोट", "ड्रोन"), "robot_drone"),
                 (("mic", "microphone", "podcast", "माइक"), "microphone"),
@@ -2015,7 +2082,11 @@ def _sanitize_storyboard_payload(
                 (("rating", "review", "stars", "feedback"), "rating_card"),
             )
             for kws, obj_name in auto_map:
-                if any(k in beat_only_ctx for k in kws) and obj_name not in clean_objs:
+                matched = any(
+                    bool(re.search(rf"(?<![\w\u0900-\u097F]){re.escape(k)}(?![\w\u0900-\u097F])", beat_only_ctx))
+                    for k in kws
+                )
+                if matched and obj_name not in clean_objs:
                     clean_objs.append(obj_name)
         beat["story_objects"] = clean_objs[:4]
         from creatoros.asset_library import sanitize_prop_part
@@ -2243,7 +2314,11 @@ def _sanitize_storyboard_payload(
             (("money", "cash", "billion", "dollar", "पैस", "रुपये", "करोड़"), "", "cash_stack"),
         ]
         for kws, so_name, p_name in obj_hints:
-            if any(k in n_low for k in kws):
+            matched_hint = any(
+                bool(re.search(rf"(?<![\w\u0900-\u097F]){re.escape(k)}(?![\w\u0900-\u097F])", n_low))
+                for k in kws
+            )
+            if matched_hint:
                 if so_name and so_name not in beat["story_objects"] and len(beat["story_objects"]) < 4:
                     beat["story_objects"].append(so_name)
                 if p_name and beat["prop"] == "none":
@@ -2998,10 +3073,12 @@ _ROMAN_HINDI_TOKENS_RE = re.compile(
 
 
 def _needs_devanagari_narration(text: str) -> bool:
-    """Return True when a Hindi/Hinglish narration line contains Romanized Hindi words or lacks Devanagari."""
+    """Return True when a Hindi/Hinglish narration line contains Romanized Hindi, mixed-script typos, or lacks Devanagari."""
     txt = str(text or "").strip()
     if not txt:
         return False
+    if re.search(r"[\u0900-\u097F][A-Za-z]+|[A-Za-z]+[\u0900-\u097F]", txt):
+        return True
     if len(_ROMAN_HINDI_TOKENS_RE.findall(txt)) >= 1:
         return True
     ascii_words = re.findall(r"[A-Za-z]{2,}", txt)
@@ -3217,7 +3294,7 @@ def generate_grounded_script(
             "- VISUAL SHOT-TABLE FIELDS (REQUIRED ON EVERY BEAT FOR CONCRETE 3D STAGING):\n"
             "  * `action_verb`: Pick ONE universal physics verb (`hold_tool|emit_at_tip|launch_and_hit|move_along_path|point_or_inspect|react|intercept_and_land`) matching the physical verb in `narration` (e.g. welding sparks -> `emit_at_tip`, truck stopping -> `move_along_path`, wheel hitting a person -> `launch_and_hit`, catching falling people -> `intercept_and_land`, drinking coffee/holding wrench -> `hold_tool`, checking car tire -> `point_or_inspect`).\n"
             "  * `action_target`: Exact tangible prop or actor name in `narration` (e.g. `truck`, `car_wheel`, `welding_torch`, `coffee_mug`, `snow_roof`, `falling_person`).\n"
-            "  * `biome`: Composable 3D zone (`town_street|snow_mountain|highway_road|workshop_garage|office_interior|police_precinct|outback_open|market_square`) matching THIS beat's setting.\n"
+            "  * `biome`: Composable 3D zone (`deep_ocean|submersible_cockpit|space_cosmos|xray_cutaway|control_room|town_street|snow_mountain|highway_road|workshop_garage|office_interior|police_precinct|outback_open|market_square|gaming_bedroom|living_room|shopping_mall|airport_terminal|aircraft_cabin|hospital_clinic`) matching THIS beat's setting.\n"
             "  * `weather_fx`: `none|snow|rain|dust|sparks|steam|embers` matching climate or tool action.\n"
             "- Give characters distinct silhouettes & costumes (`body_build`: slim|average|heavy|muscular, `hat`: none|cap|top_hat|bowler|beret|hard_hat|captain|detective|crown, `shirt_style`: hoodie|casual|suit|vest|lab_coat|overalls|uniform|tank_top|apron, `hair_style`: short|spiky|parted|curly|bun|hoodie|bald, `skin_tone`: warm|tan|fair|deep). Optionally for alternate/fantasy worlds set `scale` (0.2-2.2, default 1.0), `power_aura` (''|fire|electric|psychic|shadow|ice|gold|shield), `float_y` (0.0-2.5), and `badge_text` (overhead tag <=16 chars).\n"
             "- Use expressive choreographed physical `action` (`chop|dig|operate|inspect|read|phone|recoil|walk|run|sit|drive|open_door|throw|pour|hold_card|drag|talk|dance|sweat|lean_in|peek|drop|nod|shiver|sneak|film|water_plant|type|whisper|shush|point|celebrate|panic|facepalm`) & `camera` (`top_down|prop_zoom|establishing_crane|crane_pullback|desk_closeup|impact_shake|over_shoulder|two_shot|close_up|dramatic_zoom|reaction_cut|dutch_tilt|orbit_pan|tracking_shot|handheld_shake|low_angle|wide_shot`)! Never keep characters statically talking — make every beat show a physical task or reaction!\n"
@@ -3228,7 +3305,7 @@ def generate_grounded_script(
             "  Use `prop_fx` (`sparkle|flash|shake|speed_lines|web|nest|sweat|dust|glow`) for visual comedy/impact moments!\n"
             "- Pick `weather` matching scenario: `snow` (blizzard/winter), `rain` (storm), `night_stars` (outdoor night), `embers` (danger/fire), `clouds` (daytime outdoor sky only — NEVER clouds inside rooms!), `clear`, or `none`.\n"
             "- Pick `staging` matching what actually happens (SHOW, DON'T TELL): use `sky_flyover` (aerial flyovers/birds/sky objects), `vehicle_move` (moving cars/trucks/trains/ships), `crowd_march` (groups walking/marching), `chase` (running/fleeing), `dramatic_reveal` (center reveal), `center_object`, `spy_balcony`, `bed_danger`, `desk_work`, `money_harvest`, `hero_solo`, or `dialogue_pair` (ONLY when two characters converse!).\n"
-            "- Vary `setting` across **matching story locations** (`library_hall|earth_crust|desert_pipeline|airfield_sky|grocery_store|medieval_bridge|blacksmith_shop|royal_tent|train_car|snowy_rails|apartment_room|city_avenue|cafe_street|village_square|office_desk|grand_hall|courtroom|workshop_lab|outback_plains|ocean_ship|vault_bank|space_cosmos`) cleanly aligned to story progression! Include numeric `stat_value` + `stat_label` on key reveal beats (e.g. `12km`, `180°C`, `80 BAR`).\n"
+            "- Vary `setting` across **matching story locations** (`deep_ocean|space_cosmos|xray_cutaway|library_hall|earth_crust|desert_pipeline|airfield_sky|grocery_store|medieval_bridge|blacksmith_shop|royal_tent|train_car|snowy_rails|apartment_room|city_avenue|cafe_street|village_square|office_desk|grand_hall|courtroom|workshop_lab|outback_plains|ocean_ship|vault_bank`) cleanly aligned to story progression! Include numeric `stat_value` + `stat_label` on key reveal beats (e.g. `12km`, `180°C`, `80 BAR`).\n"
             "- NEVER repeat the exact same `camera` on two consecutive beats!\n"
             "- Vary `scene_palette` (warm_day|sunset_gold|noir_night|tension_red|royal_interior|ocean_breeze), `transition` (iris_pop|whip_left|whip_right|zoom_punch|fade_black|cut), `bg_crowd` (0 to 6), and `mood` (deadpan|smug|shocked|wide_eyed|sweating|worried|excited|scheming|embarrassed).\n"
             "Set `requires_citation`: false and `source_fact_ids`: [] on beats.\n"
@@ -3310,15 +3387,16 @@ def generate_grounded_script(
             "- Include 1-3 short quoted character dialogue lines (`speak_mode: 'dialogue'` with `active_speaker`) showing skeptics mocking or reacting!\n"
             "- STRICTLY BANNED PHRASES IN SPOKEN NARRATION: 'You see', 'Turns out', 'Actually', 'Comment', 'Subscribe', 'Like this', and robotic transliterations ('बट सड्डनली', 'टर्न्स आउट', 'थेन', 'सो पहला'). Put any discussion prompt ONLY in `pinned_comment` and end Beat Last cleanly on the outcome sentence.\n"
             "- Write clean natural language — NEVER glue English + Devanagari inside one word. When Hinglish: `caption` & `title_candidates` MUST be pure Roman Latin Hinglish (ZERO Devanagari characters!).\n"
-            "- Escalate sequentially (e.g. step 1 -> step 2 -> step 3 crisis) and reveal the logical cause-and-effect science/human trick before looping back to Beat 1.\n\n"
+            "- Escalate sequentially (e.g. step 1 -> step 2 -> step 3 crisis) and reveal the logical cause-and-effect science/human trick before looping back to Beat 1.\n"
+            "- VISCERAL PHYSICAL SCIENCE (CRITICAL FOR 'WHY/HOW/WHAT IF' EXPLAINERS): Lead with dramatic, visualizable forces and real-world comparisons (e.g. crushing 1,100 atm pressure flattening a submersible hull, 1,000m pitch-black zone swallowing sunlight, 0% GPS/radio signal penetration underwater, Mars mapped better than our own seabed) instead of dry 18th-century historical math! Alternate between explorer/scientist inside a pressurized cockpit/lab AND deep-world/X-ray cutaway visuals.\n\n"
             "VISUAL VARIETY & STORY-MATCHED SCENE RULES (CRITICAL — NEVER USE UNRELATED BACKDROPS OR PROPS!):\n"
-            "- STORY-MATCHED LOCATIONS & ZERO BORING OFFICE DETOURS: Pick exact `setting` matching THIS story (`library_hall|earth_crust|desert_pipeline|airfield_sky|grocery_store|medieval_bridge|blacksmith_shop|royal_tent|village_square|grand_hall|courtroom|train_car|snowy_rails|apartment_room|city_avenue|cafe_street|office_desk|workshop_lab|outback_plains|ocean_ship|vault_bank|space_cosmos`). Stay inside the real action location(s) (max 2-3 cohesive places) — NEVER invent random filler beats like 'accountant checks an invoice in an office' during outdoor/vehicle/science stories!\n"
+            "- STORY-MATCHED LOCATIONS & ZERO BORING OFFICE DETOURS: Pick exact `setting` matching THIS story (`deep_ocean|submersible_cockpit|space_cosmos|xray_cutaway|library_hall|earth_crust|desert_pipeline|airfield_sky|grocery_store|medieval_bridge|blacksmith_shop|royal_tent|village_square|grand_hall|courtroom|train_car|snowy_rails|apartment_room|city_avenue|cafe_street|office_desk|workshop_lab|outback_plains|ocean_ship|vault_bank`). Stay inside the real action location(s) (max 2-3 cohesive places) — NEVER invent random filler beats like 'accountant checks an invoice in an office' during outdoor/vehicle/science stories!\n"
             "- Set `stat_value` + `stat_label` on key numeric/temperature/pressure/depth beats (e.g. `stat_value: '180°C'`, `stat_label: 'CORE HEAT'`) AND specify clear 3D `story_objects` (gauges, open books, pipes, planes, thermometers, monitors) matching that beat!\n"
             "- Design a custom `world_spec` object whenever a beat takes place in a specific historical or indoor environment (`room_type`: enclosed_room|hallway_catwalk|shop_counter|outdoor_street|lab_stage, `wall_color`, `wall_pattern`: brick|tile|wood|concrete|plaster, `floor_color`, `floor_pattern`: cobble|wood|concrete|tile|grass|grid, `sign_text`) + `story_objects` matching the real items mentioned in that beat (e.g. `emu`, `wheat_crop`, `army_truck`, `stage`, `fountain`, `television`, `doorbell_camera`, `lottery_ticket`, `projector`, `delivery_bag`, `smartphone`, `document`, `desk`)!\n"
             "- NEVER use `cutaway_tag` or `cutaway_sign` flat posters! Use `shot_type: 'character_scene'` with live characters (`cast`) + 3D `story_objects` on every story beat (reserve `cutaway_newspaper` or `cutaway_document` strictly for at most 1 beat when reading an actual newspaper/order), and NEVER repeat the same `camera` on two consecutive beats.\n"
             "- On `character_scene` beats, keep `cast` names & outfits consistent across beats with 2 or 3 distinct characters wearing era-appropriate `hat` (none|top_hat|bowler|beret|hard_hat|captain|detective|crown), `outfit_color` (distinct vibrant hex), `shirt_style` (casual|suit|vest|stripes|lab_coat|overalls|apron|hoodie), and `accessory` (none|mustache|glasses|monocle|beard).\n"
             "- Set `speak_mode`: `'narrator'` for narrator storytelling lines and `'dialogue'` (+ `active_speaker` index) ONLY when a character speaks a quoted line out loud!\n"
-            "- VISUAL SHOT-TABLE FIELDS (REQUIRED ON EVERY BEAT): set `action_verb` (`hold_tool|emit_at_tip|launch_and_hit|move_along_path|point_or_inspect|react|intercept_and_land`), `action_target` (concrete object/actor), `biome` (`town_street|snow_mountain|highway_road|workshop_garage|office_interior|police_precinct|outback_open|market_square`), and `weather_fx` (`none|snow|rain|dust|sparks|steam|embers`) strictly matching what happens in `narration`!\n"
+            "- VISUAL SHOT-TABLE FIELDS (REQUIRED ON EVERY BEAT): set `action_verb` (`hold_tool|emit_at_tip|launch_and_hit|move_along_path|point_or_inspect|react|intercept_and_land`), `action_target` (concrete object/actor), `biome` (`deep_ocean|space_cosmos|xray_cutaway|control_room|town_street|snow_mountain|highway_road|workshop_garage|office_interior|police_precinct|outback_open|market_square`), and `weather_fx` (`none|snow|rain|dust|sparks|steam|embers`) strictly matching what happens in `narration`!\n"
             "- Add 1-2 word-synced `cues` per beat (`{\"trigger_phrase\": \"...\", \"actor\": 0, \"action\": \"...\", \"mood\": \"...\", \"camera\": \"...\", \"sfx\": \"pop\"}`).\n"
             "- ACTION FIDELITY: Match `action` (`talk|walk|run|dance|whisper|shush|point|celebrate|panic|facepalm|stamp|recoil|sweat|lean_in|nod|film|type`) strictly to what happens in that beat's narration (use `dance` whenever characters dance!). Vary `scene_palette`, `camera`, `transition`, and `bg_crowd` (0 to 6) to match the story crowd.\n"
             "`prop` (none|phone|coffee|microphone|money_bag|cash_stack|blueprint|document|trophy|wrench|magnifying_glass|megaphone|crown|briefcase).\n"
@@ -3692,7 +3770,7 @@ def generate_grounded_script(
             payload["fact_check_notes"] = notes_list
         from creatoros.asset_library import resolve_and_cache_missing_assets
 
-        resolve_and_cache_missing_assets(payload, settings, router=router)
+        resolve_and_cache_missing_assets(payload, settings, router=router, allow_remote=(visual_style != "ricks_v11"))
         lang_low = str(language or "").strip().lower()
         if lang_low in ("hi", "hinglish"):
             ensure_devanagari_hindi_narration(payload, router)
@@ -3700,6 +3778,7 @@ def generate_grounded_script(
             _ensure_roman_hinglish_captions(payload, router)
 
         _ensure_min_storyboard_beats(payload)
+        payload.setdefault("topic", dossier.topic)
         script_out = VideoScript.model_validate(payload)
         return apply_style_profile_to_script(script_out, active_profile)
     except Exception:

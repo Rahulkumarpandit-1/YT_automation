@@ -189,7 +189,10 @@ export function makeZones3d(THREE, scene, ctx) {
     label = String(label || '').replace(/^(?:PLACE|ZONE|ROOM|SCENE)[_\s]+/i, '').trim();
     const rawZ = String(zone || 'town_street').toLowerCase();
     const knownTokens = [
+      [/submersible_cockpit|sub_cockpit|submarine_interior|submarine_cabin|research_deck/, 'submersible_cockpit'],
       [/xray_cutaway|xray|cutaway/, 'xray_cutaway'],
+      [/deep_ocean|underwater|abyss|mariana|trench|submersible|submarine|ocean_floor|seabed|coral|kelp|bathysphere/, 'deep_ocean'],
+      [/space_cosmos|black_hole|supernova|galaxy|nebula|cosmos|astronaut|space_station|asteroid|lunar|mars_surface/, 'space_cosmos'],
       [/aircraft_cabin|cabin/, 'aircraft_cabin'],
       [/workshop|garage|repair|weld/, 'workshop_garage'],
       [/game_world|arcade_world|virtual|cyberspace|into_game|inside_screen/, 'game_world'],
@@ -580,10 +583,207 @@ export function makeZones3d(THREE, scene, ctx) {
       rimRing.position.set(0, 0.085, -1.8);
       scene.add(dome, studioFloor, stageDisc, rimRing);
       anchors.cutaway_stage = [0.0, 1.8, 0.08];
+    } else if (z === 'submersible_cockpit') {
+      // Pressurized deep-sea submersible interior: curved bulkhead steel walls + panoramic porthole
+      // looking out at glowing abyssal blue ocean & bubbles + pilot chair & sonar telemetry console.
+      const subBg = new THREE.Mesh(new THREE.PlaneGeometry(24, 14), new THREE.MeshBasicMaterial({ color: '#03254c', toneMapped: false }));
+      subBg.position.set(0, 3.0, -9.5);
+      subBg.userData.noExport = true;
+      scene.add(subBg);
+      addGround('#334155');
+      // Pressurized wall frames with centered panoramic open viewport
+      const wallL = new THREE.Mesh(new THREE.BoxGeometry(5.6, 5.8, 0.36), toon('#1e293b'));
+      wallL.position.set(-4.6, 2.9, -4.5);
+      const wallR = new THREE.Mesh(new THREE.BoxGeometry(5.6, 5.8, 0.36), toon('#1e293b'));
+      wallR.position.set(4.6, 2.9, -4.5);
+      const wallBot = new THREE.Mesh(new THREE.BoxGeometry(4.0, 1.35, 0.36), toon('#334155'));
+      wallBot.position.set(0, 0.675, -4.5);
+      const wallTop = new THREE.Mesh(new THREE.BoxGeometry(4.0, 1.35, 0.36), toon('#334155'));
+      wallTop.position.set(0, 5.125, -4.5);
+      const ceil = new THREE.Mesh(new THREE.BoxGeometry(15.5, 0.24, 11.0), toon('#1e293b'));
+      ceil.position.set(0, 5.8, -0.2);
+      const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.35, 5.8, 11.0), toon('#273444'));
+      sideL.position.set(-7.2, 2.9, 0.0);
+      const sideR = new THREE.Mesh(new THREE.BoxGeometry(0.35, 5.8, 11.0), toon('#273444'));
+      sideR.position.set(7.2, 2.9, 0.0);
+      const portRing = new THREE.Mesh(new THREE.TorusGeometry(1.78, 0.14, 12, 32), pbr.metal('steel'));
+      portRing.position.set(0, 2.95, -4.35);
+      const portGlass = new THREE.Mesh(
+        new THREE.CircleGeometry(1.72, 32),
+        new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.26, depthWrite: false, toneMapped: false })
+      );
+      portGlass.position.set(0, 2.95, -4.42);
+      // Animated deep-sea creature & bubbles visible OUTSIDE the glass porthole (z = -6.8)
+      const extFish = sculpt.seaCreature ? sculpt.seaCreature({ color: '#0f172a', glow: '#22d3ee' }) : null;
+      if (extFish) {
+        extFish.group.position.set(-1.1, 2.75, -6.9);
+        extFish.group.scale.setScalar(0.85);
+        scene.add(extFish.group);
+      }
+      const conDesk = sculpt.desk({ width: 2.35, depth: 0.78, height: 0.76, topColor: '#334155', bodyColor: '#0f172a' });
+      conDesk.position.set(1.05, 0, -1.95);
+      const sonarK = sculpt.kioskScreen({ width: 1.55, height: 0.92, title: label || 'DEPTH SONAR', lines: ['DEPTH: 4,200 M', 'EXT PRESSURE: HIGH'], accent: '#38bdf8' });
+      sonarK.position.set(1.15, 1.38, -2.25);
+      const pilotChair = sculpt.chair({ seatColor: '#2563eb' });
+      pilotChair.group.position.set(0.08, 0, -1.05);
+      pilotChair.group.rotation.y = 0.22;
+      const domeLight = new THREE.PointLight('#bae6fd', 2.8, 16, 1.0);
+      domeLight.position.set(0.0, 4.2, -0.5);
+      const portGlow = new THREE.PointLight('#38bdf8', 2.2, 12, 1.2);
+      portGlow.position.set(0.0, 2.8, -3.5);
+      scene.add(wallL, wallR, wallBot, wallTop, ceil, sideL, sideR, portRing, portGlass, conDesk, sonarK, pilotChair.group, domeLight, portGlow);
+      anchors.desk_center = [1.05, 1.95, 0.76];
+      anchors.sonar_screen = [1.15, 2.25, 1.38];
+      anchors.chair_seat = [0.08, 1.05, 0.46];
+      zoneUpdaters.push((f, t) => {
+        if (extFish) {
+          extFish.group.position.x = Math.sin(t * 0.45) * 1.4;
+          if (extFish.animate) extFish.animate(t);
+        }
+      });
+    } else if (z === 'deep_ocean') {
+      // Abyssal underwater trench biome: deep cyan-to-navy water dome, sculpted seabed ridges,
+      // hydrothermal black-smoker vents, volumetric light shafts, glowing marine snow & submersible beam.
+      const es = envSpec && typeof envSpec === 'object' ? envSpec : {};
+      const deepColor = es.deepColor || '#020b1c';
+      const topColor = es.topColor || '#0b4f7a';
+      const domeGeo = new THREE.SphereGeometry(56, 32, 20);
+      const dPos = domeGeo.attributes.position;
+      const dCols = new Float32Array(dPos.count * 3);
+      const cBot = new THREE.Color(deepColor);
+      const cMid = new THREE.Color('#072c4d');
+      const cTop = new THREE.Color(topColor);
+      for (let i = 0; i < dPos.count; i++) {
+        const yNorm = Math.max(0, Math.min(1, (dPos.getY(i) + 12) / 68));
+        const col = yNorm < 0.45 ? cBot.clone().lerp(cMid, yNorm / 0.45) : cMid.clone().lerp(cTop, (yNorm - 0.45) / 0.55);
+        dCols[i * 3] = col.r; dCols[i * 3 + 1] = col.g; dCols[i * 3 + 2] = col.b;
+      }
+      domeGeo.setAttribute('color', new THREE.BufferAttribute(dCols, 3));
+      const domeMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false });
+      const oceanDome = new THREE.Mesh(domeGeo, domeMat);
+      oceanDome.userData.noExport = true;
+      scene.add(oceanDome);
+      scene.fog = new THREE.Fog('#05203b', 9, 44);
+
+      // Textured ocean seabed terrain with subtle canyon trough in center
+      const seaGeo = new THREE.PlaneGeometry(54, 54, 48, 48);
+      seaGeo.rotateX(-Math.PI / 2);
+      const sPos = seaGeo.attributes.position;
+      for (let i = 0; i < sPos.count; i++) {
+        const sx = sPos.getX(i);
+        const sz = sPos.getZ(i);
+        const ridge = Math.sin(sx * 0.28) * 0.25 + Math.cos(sz * 0.24) * 0.22;
+        const rim = Math.max(0, (Math.abs(sx) - 3.6) * 0.28);
+        sPos.setY(i, Math.max(-0.25, ridge * 0.4 + rim * 0.45));
+      }
+      seaGeo.computeVertexNormals();
+      const seabed = new THREE.Mesh(seaGeo, toon(es.floorColor || '#1e3547'));
+      seabed.receiveShadow = true;
+      seabed.name = 'ocean_seabed';
+      scene.add(seabed);
+
+      addMountainRange({ zBack: -19, yBase: -0.2, spanW: 72, depthD: 20, peakH: 9.2, lowCol: '#0f2942', highCol: '#081b2e', ridgeCol: '#164e63', seed: 19 });
+
+      // Volumetric sun-shaft rays filtering from upper water surface
+      for (const [rx, rz, rotZ] of [[-2.4, -5.2, 0.16], [0.4, -6.5, 0.11], [3.2, -5.8, 0.14]]) {
+        const rayMat = new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+        const ray = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 2.2, 18.0, 14, 1, true), rayMat);
+        ray.position.set(rx, 8.6, rz);
+        ray.rotation.z = rotZ;
+        ray.userData.noExport = true;
+        scene.add(ray);
+      }
+
+      // Hydrothermal vents & bioluminescent rock clusters along canyon edges (clear of center corridor)
+      const vents = [];
+      for (const [vx, vz, vh, vcol] of [[-3.1, -3.5, 2.2, '#f97316'], [3.3, -4.1, 2.7, '#fb923c'], [-4.5, -6.2, 3.1, '#22d3ee']]) {
+        const vg = new THREE.Group();
+        const chimney = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.72, vh, 10), toon('#273444'));
+        chimney.position.y = vh * 0.5;
+        chimney.castShadow = true;
+        const glowRim = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.08, 8, 16), new THREE.MeshBasicMaterial({ color: vcol, toneMapped: false }));
+        glowRim.rotation.x = Math.PI / 2;
+        glowRim.position.y = vh;
+        const glowPt = new THREE.PointLight(vcol, 1.8, 7, 1.4);
+        glowPt.position.set(0, vh + 0.35, 0);
+        vg.add(chimney, glowRim, glowPt);
+        vg.position.set(vx, 0, vz);
+        scene.add(vg);
+        vents.push({ x: vx, y: vh, z: vz, col: vcol, light: glowPt });
+      }
+      anchors.hydrothermal_vent = [-3.1, 3.5, 1.8];
+      anchors.abyss_floor = [0.0, 2.0, 0.0];
+
+      // Ambient underwater lighting so hero submersibles / creatures read crisply without murky darkness
+      const waterKey = new THREE.DirectionalLight('#67e8f9', 1.45);
+      waterKey.position.set(-4, 14, 6);
+      scene.add(waterKey);
+      const waterHemi = new THREE.HemisphereLight('#38bdf8', '#082f49', 1.15);
+      scene.add(waterHemi);
+
+      // Rising bubbles & glowing marine snow particles
+      const bubGrp = new THREE.Group();
+      bubGrp.userData.noExport = true;
+      const bubs = [];
+      for (let i = 0; i < 65; i++) {
+        const isBio = i % 4 === 0;
+        const bm = new THREE.Mesh(
+          new THREE.SphereGeometry(isBio ? 0.038 : 0.028 + hash01(i) * 0.03, 7, 7),
+          new THREE.MeshBasicMaterial({ color: isBio ? '#22d3ee' : '#bae6fd', transparent: true, opacity: isBio ? 0.82 : 0.52, toneMapped: false }),
+        );
+        const bx = (hash01(i * 11 + 1) - 0.5) * 11.5;
+        const by = hash01(i * 11 + 2) * 7.5;
+        const bz = (hash01(i * 11 + 3) - 0.5) * 9.0 - 1.5;
+        bm.position.set(bx, by, bz);
+        bubGrp.add(bm);
+        bubs.push({ m: bm, x0: bx, y0: by, z0: bz, spd: 0.35 + hash01(i + 19) * 0.75, ph: hash01(i + 23) * 6.28 });
+      }
+      scene.add(bubGrp);
+      zoneUpdaters.push((f, t) => {
+        for (const b of bubs) {
+          const yy = (b.y0 + t * b.spd) % 7.8;
+          b.m.position.set(b.x0 + Math.sin(t * 1.5 + b.ph) * 0.18, yy, b.z0);
+        }
+        for (const v of vents) {
+          v.light.intensity = 1.5 + 0.5 * Math.sin(t * 3.1 + v.x);
+        }
+      });
+    } else if (z === 'space_cosmos') {
+      // Cosmic / orbital environment: star dome, glowing nebula backdrop, cratered horizon
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(58, 28, 18), new THREE.MeshBasicMaterial({ color: '#040714', side: THREE.BackSide, fog: false }));
+      dome.userData.noExport = true;
+      scene.add(dome);
+      addGround('#334155');
+      addMountainRange({ zBack: -21, yBase: -0.2, spanW: 72, depthD: 20, peakH: 6.5, lowCol: '#1e293b', highCol: '#475569', ridgeCol: '#94a3b8', seed: 31 });
+      const stars = [];
+      const starGrp = new THREE.Group();
+      starGrp.userData.noExport = true;
+      for (let i = 0; i < 140; i++) {
+        const sm = new THREE.Mesh(new THREE.SphereGeometry(0.06 + hash01(i) * 0.08, 6, 6), new THREE.MeshBasicMaterial({ color: i % 5 === 0 ? '#93c5fd' : '#f8fafc', toneMapped: false }));
+        const th = hash01(i * 7 + 1) * Math.PI * 2;
+        const ph = hash01(i * 7 + 2) * Math.PI * 0.45 + 0.15;
+        const r = 36 + hash01(i * 7 + 3) * 8;
+        sm.position.set(Math.cos(th) * Math.cos(ph) * r, Math.sin(ph) * r + 2, Math.sin(th) * Math.cos(ph) * r - 6);
+        starGrp.add(sm);
+        stars.push({ m: sm, ph: hash01(i + 3) * 6.28 });
+      }
+      scene.add(starGrp);
+      const planet = new THREE.Mesh(new THREE.SphereGeometry(4.2, 24, 18), toon('#38bdf8'));
+      planet.position.set(-7.5, 9.2, -24);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(6.4, 0.25, 8, 40), new THREE.MeshBasicMaterial({ color: '#bae6fd', transparent: true, opacity: 0.65 }));
+      ring.rotation.set(1.22, 0.25, 0.15);
+      ring.position.copy(planet.position);
+      scene.add(planet, ring);
+      zoneUpdaters.push((f, t) => {
+        planet.rotation.y = t * 0.06;
+        for (const s of stars) {
+          s.m.scale.setScalar(0.8 + 0.35 * Math.sin(t * 2.2 + s.ph));
+        }
+      });
     } else if (z === 'auto_environment') {
       const es = envSpec && typeof envSpec === 'object' ? envSpec : {};
       const isIndoor = es.indoor != null ? Boolean(es.indoor) : /(museum|gym|bank|bakery|cinema|theater|hotel|restaurant|salon|classroom|school|library|temple|lab|hall|studio|room|interior|inside|store|shop|subway|metro|station)/i.test(rawZ);
-      const cleanLbl = label || rawZ.replace(/_/g, ' ').toUpperCase().slice(0, 16) || 'STORY SET';
+      const cleanLbl = label || rawZ.replace(/_/g, ' ').toUpperCase().slice(0, 16) || 'SCENE STAGE';
       if (isIndoor) {
         addGround(es.floorColor || '#cbd5e1');
         addEnclosingRoom({ width: 16.0, height: 5.8, depth: 11.5, zBack: -4.6, color: es.wallColor || '#f1f5f9', trimColor: es.trimColor || '#1e293b', ceilColor: '#ffffff', signText: cleanLbl, windowView: true });
@@ -594,19 +794,24 @@ export function makeZones3d(THREE, scene, ctx) {
           anchors.desk_center = [1.25, 2.15, 0.80];
         }
         if (sculpt.kioskScreen) {
-          const info = sculpt.kioskScreen({ width: 1.45, height: 0.92, title: cleanLbl, lines: ['SYSTEM READOUT', 'ACTIVE'], accent: es.accentColor || '#0ea5e9' });
+          const info = sculpt.kioskScreen({ width: 1.45, height: 0.92, title: cleanLbl, lines: ['LIVE MONITOR', 'ACTIVE'], accent: es.accentColor || '#0ea5e9' });
           info.position.set(-2.1, 1.45, -3.45);
           scene.add(info);
         }
       } else {
-        addGround(es.floorColor || '#64748b');
-        const mainSign = sculpt.signBoard ? sculpt.signBoard({ title: cleanLbl, lines: ['STORY ZONE'], accent: es.accentColor || '#0ea5e9', standHeight: 1.9 }) : sculpt.crate({ label: cleanLbl });
-        mainSign.position.set(-3.4, 0, -3.9);
-        const structL = sculpt.streetShop ? sculpt.streetShop({ width: 3.4, height: 3.6, depth: 2.5, wallColor: es.wallColor || '#f1f5f9', roofColor: es.accentColor || '#2563eb', signText: cleanLbl.slice(0, 14) }) : sculpt.crate({ label: cleanLbl });
-        structL.position.set(-0.4, 0, -5.6);
-        const trR = sculpt.pineTree ? sculpt.pineTree({ scale: 1.05 }) : sculpt.crate({ label: 'TREE' });
-        trR.position.set(3.9, 0, -4.5);
-        scene.add(mainSign, structL, trR);
+        // Universal natural / organic open terrain instead of dumping suburban street shops on arbitrary stories
+        addGround(es.floorColor || '#475569');
+        addMountainRange({
+          zBack: -21,
+          yBase: -0.15,
+          spanW: 76,
+          depthD: 22,
+          peakH: 7.4,
+          lowCol: es.terrainLow || '#334155',
+          highCol: es.terrainHigh || '#1e293b',
+          ridgeCol: es.accentColor || '#475569',
+          seed: 11,
+        });
       }
       if (Array.isArray(es.customParts) && es.customParts.length && sculpt.fromParts) {
         const autoProp = sculpt.fromParts(es.customParts, { name: 'auto_env_prop' });

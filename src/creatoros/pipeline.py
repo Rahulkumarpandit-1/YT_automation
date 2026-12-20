@@ -44,6 +44,7 @@ from creatoros.models import (
 from creatoros.qa import (
     QualityAssurance,
     check_first_line_hook,
+    evaluate_documentary_production_review,
     evaluate_production_readiness,
     evaluate_rendered_keyframes,
     evaluate_script_and_animation,
@@ -242,6 +243,283 @@ class VideoFactoryPipeline:
         self.settings = settings or Settings()
         self.store = JobStore(self.settings.db_path)
         self.intel_store = IntelStore(self.settings.db_path)
+
+    def _render_documentary_pro(
+        self,
+        *,
+        script: VideoScript,
+        dossier: ResearchDossier,
+        aligned_beats: list[AlignedBeat],
+        narration_wav: Path,
+        final_mp4: Path,
+        work_dir: Path,
+        aligned_path: Path,
+        ass_path: Path,
+        aspect_ratio: AspectRatio,
+        emit: Callable[[str, int, str], None],
+        use_vision: bool = True,
+        preview_only: bool = False,
+    ) -> tuple[VideoScript, list[AlignedBeat], dict]:
+        """Render a Documentary Pro video via VisualRouter + MotionGraphicsEngine + EditingEngine + Gates 3/4/6."""
+        from PIL import Image
+        from creatoros.animation_editor import render_and_assemble_scenes
+        from creatoros.motion_graphics import render_motion_graphics_shot
+        from creatoros.qa import evaluate_animation_motion_qa, evaluate_final_video_gate6
+        from creatoros.sfx import ensure_documentary_music_beds
+        from creatoros.visual_router import VisualRouter
+
+        assets_dir = work_dir / "assets_pro"
+        vis_dir = work_dir / "visuals"
+        vis_dir.mkdir(parents=True, exist_ok=True)
+        w_out, h_out = (1080, 1920) if aspect_ratio == AspectRatio.SHORTS else (1920, 1080)
+
+        emit("assets", 44, f"Routing scenes ({len(script.beats)} beats) across AI 2.5D, MotionGFX & Footage...")
+        router = VisualRouter(self.settings)
+        manifest = router.route_script(
+            script,
+            dossier,
+            assets_dir,
+            aspect_ratio=aspect_ratio,
+            use_vision_qa=use_vision,
+            max_retries=2,
+        )
+
+        # Build fast Web Studio keyframe previews for every beat (Gate 5 inspection)
+        ffmpeg_bin = self.settings.resolve_ffmpeg()
+        subprocess_mod = __import__("subprocess")
+        asset_by_id = {a["beat_id"]: a for a in manifest.get("assets", [])}
+        per_beat_vis: list[dict] = []
+        for idx, ab in enumerate(aligned_beats):
+            a = asset_by_id.get(ab.beat_id) or {}
+            kf_jpg = vis_dir / f"{ab.beat_id}_kf.jpg"
+            img_p = Path(a["image_path"]) if a.get("image_path") else None
+            if img_p and img_p.exists() and not kf_jpg.exists():
+                with Image.open(img_p) as im:
+                    im.convert("RGB").save(kf_jpg, "JPEG", quality=90)
+            elif not kf_jpg.exists():
+                # Render fast 0.6s sample frame of motion_gfx so preview inspector shows real diagram!
+                sample_mp4 = assets_dir / f"{ab.beat_id}_preview.mp4"
+                try:
+                    render_motion_graphics_shot(
+                        template=a.get("motion_template") or "physics_diagram",
+                        motion_params=a.get("motion_params") or {},
+                        style_bible=manifest.get("style_bible") or {},
+                        out_mp4=sample_mp4,
+                        duration_sec=0.8,
+                        width=720 if aspect_ratio == AspectRatio.SHORTS else 1280,
+                        height=1280 if aspect_ratio == AspectRatio.SHORTS else 720,
+                        fps=15,
+                        visual_objective=a.get("visual_objective") or "",
+                        settings=self.settings,
+                    )
+                    subprocess_mod.run(
+                        [str(ffmpeg_bin), "-y", "-loglevel", "error", "-ss", "0.45", "-i", str(sample_mp4), "-frames:v", "1", str(kf_jpg)],
+                        check=False,
+                    )
+                except Exception:
+                    pass
+                finally:
+                    sample_mp4.unlink(missing_ok=True)
+            if kf_jpg.exists():
+                ab.visual_path = str(kf_jpg)
+            per_beat_vis.append(
+                {
+                    "beat_id": ab.beat_id,
+                    "medium": a.get("chosen_medium", "motion_gfx"),
+                    "qa_passed": a.get("qa_passed", True),
+                    "qa_score": a.get("qa_score", 95),
+                    "file": f"{ab.beat_id}_kf.jpg" if kf_jpg.exists() else "",
+                }
+            )
+
+        vis_crit = {
+            "overall_visual_score": int(sum(x["qa_score"] for x in per_beat_vis) / max(1, len(per_beat_vis))),
+            "passed": bool(manifest.get("gate3_passed", True)),
+            "flagged_beats": [{"beat_id": bid, "issue": "Gate 3 asset QA failed"} for bid in manifest.get("failed_beats", [])],
+            "per_beat": per_beat_vis,
+        }
+        (work_dir / "visual_critique.json").write_text(json.dumps(vis_crit, indent=2), encoding="utf-8")
+
+        if preview_only:
+            aligned_path.write_text(json.dumps([ab.model_dump() for ab in aligned_beats], indent=2), encoding="utf-8")
+            return script, aligned_beats, vis_crit
+
+        ensure_documentary_music_beds(self.settings.cache_dir / "music")
+        from creatoros.spatial_qa import attach_word_sync_to_manifest
+
+        attach_word_sync_to_manifest(manifest, aligned_beats)
+        stitched_mp4, clip_records = render_and_assemble_scenes(
+            script,
+            aligned_beats,
+            manifest,
+            work_dir,
+            aspect_ratio=aspect_ratio,
+            settings=self.settings,
+            xfade_sec=0.12,
+            reuse_existing=(not (work_dir / "stitched_pro.mp4").exists()) or ((work_dir / "stitched_pro.mp4").stat().st_size < 4096),
+            on_progress=emit,
+        )
+
+        # Gate 4 Animation Motion QA (bounded repair: max 2 passes, retains highest score)
+        g4 = evaluate_animation_motion_qa(clip_records, aligned_beats, settings=self.settings)
+        best_g4, best_stitched, best_records = g4, stitched_mp4, clip_records
+        for _g4_try in range(2):
+            if g4.get("passed"):
+                break
+            bad_bids = {str(p.get("beat_id")) for p in (g4.get("per_clip") or []) if not p.get("passed")}
+            if not bad_bids:
+                break
+            for ast in manifest.get("assets") or []:
+                if str(ast.get("beat_id")) in bad_bids:
+                    ast["camera"] = "dolly_push"
+                    mp = dict(ast.get("motion_params") or {})
+                    mp["impact_u"] = 0.25 if _g4_try == 0 else 0.50
+                    ast["motion_params"] = mp
+                    cp_old = work_dir / "clips_pro" / f"{ast['beat_id']}.mp4"
+                    cp_old.unlink(missing_ok=True)
+            emit("qa", 84, f"Gate 4 repair pass {_g4_try + 1}/2 on {', '.join(sorted(bad_bids))}...")
+            cand_mp4, cand_records = render_and_assemble_scenes(
+                script,
+                aligned_beats,
+                manifest,
+                work_dir,
+                aspect_ratio=aspect_ratio,
+                settings=self.settings,
+                xfade_sec=0.12,
+                reuse_existing=True,
+                on_progress=emit,
+            )
+            g4 = evaluate_animation_motion_qa(cand_records, aligned_beats, settings=self.settings)
+            if int(g4.get("score", 0)) >= int(best_g4.get("score", 0)):
+                best_g4, best_stitched, best_records = g4, cand_mp4, cand_records
+        g4, stitched_mp4, clip_records = best_g4, best_stitched, best_records
+        (work_dir / "gate4_animation_qa.json").write_text(json.dumps(g4, indent=2), encoding="utf-8")
+        emit("qa", 86, f"Gate 4 Animation QA: {g4['score']}/100 ({'PASS' if g4['passed'] else 'WARN'})")
+
+        emit("compose", 90, "Mixing voice, documentary music bed, SFX & kinetic subtitles...")
+        from creatoros.models import SFXType as _SFXType
+
+        if aligned_beats and aligned_beats[0].sfx in (_SFXType.NONE, _SFXType.WHOOSH):
+            aligned_beats[0].sfx = _SFXType.IMPACT
+        VideoComposer(self.settings).compose(
+            script=script,
+            aligned_beats=aligned_beats,
+            narration_wav=narration_wav,
+            ass_path=ass_path,
+            out_video_path=final_mp4,
+            work_dir=work_dir,
+            stitched_video_override=stitched_mp4,
+            burn_subtitles=True,
+        )
+        if stitched_mp4 != final_mp4:
+            stitched_mp4.unlink(missing_ok=True)
+
+        # Gate 6 Final MP4 QA
+        g6 = evaluate_final_video_gate6(final_mp4, aligned_beats, ass_path, settings=self.settings)
+        (work_dir / "gate6_final_qa.json").write_text(json.dumps(g6, indent=2), encoding="utf-8")
+
+        thumb_png = work_dir / "thumbnail.png"
+        subprocess_mod.run(
+            [str(ffmpeg_bin), "-y", "-loglevel", "error", "-ss", "1.2", "-i", str(final_mp4), "-frames:v", "1", str(thumb_png)],
+            check=False,
+        )
+        aligned_path.write_text(json.dumps([ab.model_dump() for ab in aligned_beats], indent=2), encoding="utf-8")
+        return script, aligned_beats, vis_crit
+
+    def _render_hybrid_cinema(
+        self,
+        *,
+        script: VideoScript,
+        aligned_beats: list[AlignedBeat],
+        narration_wav: Path,
+        final_mp4: Path,
+        work_dir: Path,
+        script_path: Path,
+        aligned_path: Path,
+        ass_path: Path,
+        aspect_ratio: AspectRatio,
+        effective_lang: str,
+        emit: Callable[[str, int, str], None],
+        use_vision: bool = True,
+    ) -> tuple[VideoScript, list[AlignedBeat], dict | None]:
+        """Render Hybrid 3D Blender EEVEE + 2.5D Depth-Parallax video + SFX + ASS captions."""
+        from creatoros.blender_cinema import render_hybrid_cinema_video
+        from creatoros.hybrid_director import build_hybrid_shot_plan
+        from creatoros.ricks_checker import evaluate_ricks_style
+
+        width, height = self.settings.dimensions(aspect_ratio.value)
+        emit("render_3d", 52, "Planning Hybrid 3D Simulation + 2.5D Depth-Parallax shots...")
+        shot_plan = build_hybrid_shot_plan(script, aligned_beats, self.settings)
+        (work_dir / "hybrid_shot_plan.json").write_text(json.dumps(shot_plan, indent=2), encoding="utf-8")
+
+        hybrid_raw_mp4 = work_dir / "hybrid_cinema_raw.mp4"
+        res = render_hybrid_cinema_video(
+            shot_plan,
+            work_dir,
+            hybrid_raw_mp4,
+            width=width,
+            height=height,
+            fps=30,
+            eevee_samples=12,
+            settings=self.settings,
+            progress_cb=lambda done, tot, msg: emit("render_3d", min(82, 55 + int(27 * done / max(1, tot))), msg),
+        )
+
+        # Export per-beat contact strips & assign visual_path for Frame Inspector / QA
+        visuals_dir = work_dir / "visuals"
+        visuals_dir.mkdir(parents=True, exist_ok=True)
+        ffmpeg_bin = str(self.settings.resolve_ffmpeg())
+        shots_by_beat = {s["beat_id"]: s for s in (res.get("shots") or [])}
+        for ab in aligned_beats:
+            s_info = shots_by_beat.get(ab.beat_id)
+            if s_info and s_info.get("clip_mp4"):
+                ab.visual_path = str(s_info["clip_mp4"])
+                strip_jpg = visuals_dir / f"{ab.beat_id}_strip.jpg"
+                dur = max(0.5, float(s_info.get("duration", ab.duration_sec)))
+                subprocess_mod = __import__("subprocess")
+                subprocess_mod.run(
+                    [
+                        ffmpeg_bin,
+                        "-y",
+                        "-v",
+                        "error",
+                        "-i",
+                        str(s_info["clip_mp4"]),
+                        "-vf",
+                        f"fps=3/{dur:.2f},scale=360:640,tile=3x1",
+                        "-frames:v",
+                        "1",
+                        str(strip_jpg),
+                    ],
+                    capture_output=True,
+                    check=False,
+                )
+
+        emit("compose", 88, "Mastering narration, SFX, ambient music, -14 LUFS & kinetic subtitles...")
+        composer = VideoComposer(self.settings)
+        composer.compose(
+            script=script,
+            aligned_beats=aligned_beats,
+            narration_wav=narration_wav,
+            ass_path=ass_path,
+            out_video_path=final_mp4,
+            work_dir=work_dir,
+            stitched_video_override=hybrid_raw_mp4,
+        )
+        try:
+            words_json = work_dir / "audio" / "words.json"
+            w_list = json.loads(words_json.read_text(encoding="utf-8")) if words_json.exists() else None
+            rc_rep = evaluate_ricks_style(
+                final_mp4,
+                words_list=w_list,
+                settings=self.settings,
+                out_json_path=work_dir / "ricks_check.json",
+                language=effective_lang,
+            )
+            emit("qa", 93, f"Style Benchmark: {rc_rep['score']}/100")
+        except Exception:
+            pass
+        return script, aligned_beats, None
 
     def _render_remotion_kit(
         self,
@@ -476,7 +754,7 @@ class VideoFactoryPipeline:
             return sc_i, f_txt, s_map, dict(vis_crit), script.model_copy(deep=True)
 
         best_score, best_film, best_sets, best_crit, best_script = _snap_ep()
-        for _judge_round in ([] if has_approved_preview else range(2)):
+        for _judge_round in ([] if has_approved_preview else range(3)):
             repairs = _apply_visual_critique_fixes(
                 script,
                 aligned_beats,
@@ -491,12 +769,22 @@ class VideoFactoryPipeline:
                 break
             emit("render_3d", 48 + _judge_round, f"AI Engine Tester Repair Loop (round {_judge_round + 1}/3, score={vis_crit.get('overall_visual_score')}): fixing environment/physics/objects...")
             script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
-            repaired_sets = v11.repair_sets_from_critique(script, aligned_beats, vis_crit, job_name=ep_job_name)
+            repaired_sets = v11.repair_sets_from_critique(script, aligned_beats, vis_crit, job_name=ep_job_name, visuals_dir=vis_dir)
+            # Drop stale place/set overrides if Vision QA switched beats to a different biome (e.g. control_room -> deep_ocean)
+            changed_biomes = {
+                str(fb.get("recommended_setting") or "").strip().lower()
+                for fb in (vis_crit.get("flagged_beats") or [])
+                if isinstance(fb, dict) and fb.get("recommended_setting")
+            }
+            filtered_overrides = {
+                k: v for k, v in (repaired_sets or {}).items()
+                if not changed_biomes or any(cb in k.lower() or cb in v.lower() for cb in changed_biomes)
+            }
             v11.prepare_project(
                 script,
                 aligned_beats,
                 job_name=ep_job_name,
-                set_overrides=repaired_sets,
+                set_overrides=filtered_overrides or None,
                 reuse_film_plan=False,
             )
             # Re-apply critique fixes directly to film.json after prepare_project so new HUDs/poses aren't wiped by re-plan
@@ -742,6 +1030,7 @@ class VideoFactoryPipeline:
         min_publish_score: int = 76,
         style_profile: str | None = None,
         preview_only: bool = False,
+        target_duration_sec: int | None = None,
         progress_cb: Callable[[str, int, str], None] | None = None,
     ) -> tuple[JobRecord, VideoScript, QAReport]:
         def _emit(stage: str, pct: int, detail: str) -> None:
@@ -779,7 +1068,7 @@ class VideoFactoryPipeline:
                 effective_style = VisualStyle.RICKS_V11
         else:
             effective_style = VisualStyle.RICKS_V11 if job.aspect_ratio == AspectRatio.SHORTS else VisualStyle.DOCUMENTARY
-        is_story_anim = effective_style in (VisualStyle.CARTOON, VisualStyle.REMOTION_KIT, VisualStyle.RICKS_V11)
+        is_story_anim = effective_style in (VisualStyle.CARTOON, VisualStyle.REMOTION_KIT, VisualStyle.RICKS_V11, VisualStyle.HYBRID_CINEMA, VisualStyle.DOCUMENTARY_PRO)
         has_custom_script = bool(custom_script and custom_script.strip())
         use_exact_custom_lines = has_custom_script and preserve_exact_script
 
@@ -821,7 +1110,11 @@ class VideoFactoryPipeline:
             # Stage 1: Research & Media Download (fast text lookup for movie_series; instant for original fiction)
             if not dossier_path.exists():
                 _emit("research", 8, f"Preparing premise & context ({effective_story_mode})...")
-                if effective_story_mode == "movie_series":
+                if effective_style == VisualStyle.DOCUMENTARY_PRO:
+                    researcher = TopicResearcher(pexels_api_key=self.settings.pexels_api_key)
+                    dossier = researcher.research(job.topic)
+                    researcher.download_media(dossier.media_candidates, work_dir / "media", max_assets=6, min_width=480)
+                elif effective_story_mode == "movie_series":
                     try:
                         researcher = TopicResearcher(pexels_api_key="")
                         dossier = researcher.research(job.topic)
@@ -870,6 +1163,46 @@ class VideoFactoryPipeline:
                         preserve_exact_words=preserve_exact_script,
                         use_llm_director=use_llm_director,
                     )
+                elif effective_style == VisualStyle.DOCUMENTARY_PRO:
+                    from creatoros.story_architect import build_documentary_script_and_storyboard, evaluate_documentary_script_qa
+
+                    target_dur = int(
+                        max(20, min(180, target_duration_sec or saved_meta.get("target_duration_sec") or (36 if job.aspect_ratio == AspectRatio.SHORTS else 90)))
+                    )
+                    script = build_documentary_script_and_storyboard(
+                        dossier,
+                        self.settings,
+                        aspect_ratio=job.aspect_ratio,
+                        language=effective_lang,
+                        target_duration_sec=target_dur,
+                        custom_hook=(
+                            custom_script.strip()
+                            if (has_custom_script and not preserve_exact_script and len(custom_script.split()) <= 16)
+                            else None
+                        ),
+                    )
+                    sqa = evaluate_documentary_script_qa(script, dossier, target_duration_sec=target_dur)
+                    _has_user_hook = bool(has_custom_script and not preserve_exact_script and len((custom_script or "").split()) <= 12)
+                    if (
+                        job.aspect_ratio == AspectRatio.SHORTS
+                        and script.beats
+                        and not _has_user_hook
+                        and (not sqa.get("passed", True) or len((script.beats[0].narration or "").split()) > 10)
+                        and (self.settings.gemini_api_key or self.settings.groq_api_key or self.settings.openrouter_api_key)
+                    ):
+                        _emit("script", 20, "Upgrading opening hook & pacing for <3s scroll-stop retention...")
+                        try:
+                            script = regenerate_opening_hook_beat0(
+                                script,
+                                self.settings,
+                                genre="documentary",
+                                language=effective_lang,
+                                context=dossier.summary,
+                            )
+                            sqa = evaluate_documentary_script_qa(script, dossier, target_duration_sec=target_dur)
+                        except Exception:
+                            pass
+                    (work_dir / "script_qa.json").write_text(json.dumps(sqa, indent=2, ensure_ascii=False), encoding="utf-8")
                 else:
                     patterns = self.intel_store.list_patterns(limit=4)
                     guidance = [f"{p.title}: {p.guidance}" for p in patterns]
@@ -890,6 +1223,7 @@ class VideoFactoryPipeline:
                 if (
                     not use_exact_custom_lines
                     and is_story_anim
+                    and effective_style != VisualStyle.DOCUMENTARY_PRO
                     and job.aspect_ratio == AspectRatio.SHORTS
                     and (self.settings.gemini_api_key or self.settings.groq_api_key or self.settings.openrouter_api_key)
                 ):
@@ -959,62 +1293,82 @@ class VideoFactoryPipeline:
 
             audience_path = work_dir / "audience_report.json"
             if not audience_path.exists():
-                critique = evaluate_script_and_animation(
-                    script,
-                    niche=job.topic,
-                    story_mode=effective_story_mode,
-                    language=effective_lang,
-                    use_llm=False,
-                )
-                pre_director = evaluate_production_readiness(
-                    script,
-                    None,
-                    work_dir / "visuals",
-                    settings=self.settings,
-                    niche=job.topic,
-                    language=effective_lang,
-                    min_publish_score=min_publish_score,
-                    use_vision=False,
-                )
-                needs_pre_polish = (not critique.passed) or (not pre_director.approved_for_publish)
-                if (
-                    needs_pre_polish
-                    and not use_exact_custom_lines
-                    and (self.settings.gemini_api_key or self.settings.groq_api_key or self.settings.openrouter_api_key)
-                ):
-                    _emit(
-                        "script",
-                        22,
-                        f"Pre-production director ({pre_director.overall_score}/100) upgrading hook, acting & pacing before render...",
-                    )
-                    try:
-                        combined_fixes = list(
-                            dict.fromkeys(
-                                pre_director.blockers
-                                + critique.issues
-                                + critique.suggested_fixes
-                            )
-                        )
-                        fix_prompt = (
-                            "Upgrade this storyboard BEFORE 3D production: make Beat 1 under 13 words (<4s hook), "
-                            "switch spoken quotes to speak_mode='dialogue', vary scenes/cameras, and fix all blockers: "
-                            + "; ".join(combined_fixes[:5])
-                        )
-                        script = rewrite_existing_script(script, fix_prompt, self.settings, language=effective_lang)
-                        script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
-                        critique = evaluate_script_and_animation(
-                            script,
-                            niche=job.topic,
-                            story_mode=effective_story_mode,
-                            language=effective_lang,
-                            use_llm=False,
-                        )
-                    except Exception:
-                        pass
-                audience_path.write_text(critique.model_dump_json(indent=2), encoding="utf-8")
+                if effective_style == VisualStyle.DOCUMENTARY_PRO:
+                    from creatoros.models import AudienceCritiqueReport
+                    from creatoros.story_architect import evaluate_documentary_script_qa
 
-            # Ensure every beat has a non-talk visible action + concrete visual target before 3D staging
-            if is_story_anim and script.beats:
+                    sqa_rep = evaluate_documentary_script_qa(script, dossier, target_duration_sec=36 if job.aspect_ratio == AspectRatio.SHORTS else 90)
+                    critique = AudienceCritiqueReport(
+                        overall_score=int(sqa_rep.get("structural_score", 90)),
+                        passed=bool(sqa_rep.get("passed", True)),
+                        verdict="AUDIENCE_HIT" if sqa_rep.get("passed", True) else "NEEDS_IMPROVEMENT",
+                        will_audience_like=str(sqa_rep.get("note") or "Documentary storyboard structural QA."),
+                        hook_score=100 if not any("Beat 1" in x for x in sqa_rep.get("issues", [])) else 70,
+                        story_flow_score=int(sqa_rep.get("structural_score", 90)),
+                        animation_score=95 if len(sqa_rep.get("media_mix", [])) >= 2 else 75,
+                        voice_fit_score=95,
+                        strengths=[f"Mixed {len(sqa_rep.get('media_mix', []))} documentary visual mediums ({', '.join(sqa_rep.get('media_mix', []))})."],
+                        issues=list(sqa_rep.get("issues") or []),
+                        suggested_fixes=list(sqa_rep.get("warnings") or []),
+                    )
+                    audience_path.write_text(critique.model_dump_json(indent=2), encoding="utf-8")
+                else:
+                    critique = evaluate_script_and_animation(
+                        script,
+                        niche=job.topic,
+                        story_mode=effective_story_mode,
+                        language=effective_lang,
+                        use_llm=False,
+                    )
+                    pre_director = evaluate_production_readiness(
+                        script,
+                        None,
+                        work_dir / "visuals",
+                        settings=self.settings,
+                        niche=job.topic,
+                        language=effective_lang,
+                        min_publish_score=min_publish_score,
+                        use_vision=False,
+                    )
+                    needs_pre_polish = (not critique.passed) or (not pre_director.approved_for_publish)
+                    if (
+                        needs_pre_polish
+                        and not use_exact_custom_lines
+                        and (self.settings.gemini_api_key or self.settings.groq_api_key or self.settings.openrouter_api_key)
+                    ):
+                        _emit(
+                            "script",
+                            22,
+                            f"Pre-production director ({pre_director.overall_score}/100) upgrading hook, acting & pacing before render...",
+                        )
+                        try:
+                            combined_fixes = list(
+                                dict.fromkeys(
+                                    pre_director.blockers
+                                    + critique.issues
+                                    + critique.suggested_fixes
+                                )
+                            )
+                            fix_prompt = (
+                                "Upgrade this storyboard BEFORE 3D production: make Beat 1 under 13 words (<4s hook), "
+                                "switch spoken quotes to speak_mode='dialogue', vary scenes/cameras, and fix all blockers: "
+                                + "; ".join(combined_fixes[:5])
+                            )
+                            script = rewrite_existing_script(script, fix_prompt, self.settings, language=effective_lang)
+                            script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
+                            critique = evaluate_script_and_animation(
+                                script,
+                                niche=job.topic,
+                                story_mode=effective_story_mode,
+                                language=effective_lang,
+                                use_llm=False,
+                            )
+                        except Exception:
+                            pass
+                    audience_path.write_text(critique.model_dump_json(indent=2), encoding="utf-8")
+
+            # Ensure every beat has a non-talk visible action + concrete visual target before 3D staging (Cartoon/V11 only)
+            if is_story_anim and effective_style != VisualStyle.DOCUMENTARY_PRO and script.beats:
                 patched_viz = False
                 for _bi, _sb in enumerate(script.beats):
                     if str(getattr(_sb, "action", "talk") or "talk").strip().lower() in ("", "talk", "idle", "stand", "speak"):
@@ -1166,7 +1520,14 @@ class VideoFactoryPipeline:
                         aspect_ratio=job.aspect_ratio,
                         words_per_chunk=2,
                         caption_colors=resolved_profile.caption_colors,
+                        language=effective_lang,
                     )
+                    aligned_path.write_text(
+                        json.dumps([ab.model_dump() for ab in aligned_beats], indent=2),
+                        encoding="utf-8",
+                    )
+                    # Free parent CUDA/CTranslate2 Whisper memory before spawning D:\AIStudio SDXL worker on 6GB GPU
+                    aligner.unload()
                     if effective_style == VisualStyle.RICKS_V11:
                         script, aligned_beats, _vis_crit = self._render_ricks_v11(
                             script=script,
@@ -1194,12 +1555,71 @@ class VideoFactoryPipeline:
                                 job,
                                 script,
                                 QAReport(
+                                    video_path="",
                                     passed=False,
                                     checks=[],
                                     integrated_lufs=None,
                                     duration_sec=round(sum(b.duration_sec for b in aligned_beats), 2),
+                                    width=width,
+                                    height=height,
                                 ),
                             )
+                        job = self.store.update_status(
+                            job.job_id,
+                            JobStatus.RENDERED,
+                            output_video_path=str(final_mp4),
+                        )
+                    elif effective_style == VisualStyle.DOCUMENTARY_PRO:
+                        script, aligned_beats, _vis_crit = self._render_documentary_pro(
+                            script=script,
+                            dossier=dossier,
+                            aligned_beats=aligned_beats,
+                            narration_wav=narration_wav,
+                            final_mp4=final_mp4,
+                            work_dir=work_dir,
+                            aligned_path=aligned_path,
+                            ass_path=ass_path,
+                            aspect_ratio=job.aspect_ratio,
+                            emit=_emit,
+                            use_vision=bool(self.settings.gemini_api_key),
+                            preview_only=preview_only,
+                        )
+                        if preview_only:
+                            job = self.store.update_status(job.job_id, JobStatus.ASSETS_READY)
+                            _emit("preview_ready", 100, "Gate 5 Preview Ready — inspect script, voice, storyboard & scenes, then Approve & Render Full MP4.")
+                            return (
+                                job,
+                                script,
+                                QAReport(
+                                    video_path="",
+                                    passed=False,
+                                    checks=[],
+                                    integrated_lufs=None,
+                                    duration_sec=round(sum(b.duration_sec for b in aligned_beats), 2),
+                                    width=width,
+                                    height=height,
+                                ),
+                            )
+                        job = self.store.update_status(
+                            job.job_id,
+                            JobStatus.RENDERED,
+                            output_video_path=str(final_mp4),
+                        )
+                    elif effective_style == VisualStyle.HYBRID_CINEMA:
+                        script, aligned_beats, _vis_crit = self._render_hybrid_cinema(
+                            script=script,
+                            aligned_beats=aligned_beats,
+                            narration_wav=narration_wav,
+                            final_mp4=final_mp4,
+                            work_dir=work_dir,
+                            script_path=script_path,
+                            aligned_path=aligned_path,
+                            ass_path=ass_path,
+                            aspect_ratio=job.aspect_ratio,
+                            effective_lang=effective_lang,
+                            emit=_emit,
+                            use_vision=bool(self.settings.gemini_api_key),
+                        )
                         job = self.store.update_status(
                             job.job_id,
                             JobStatus.RENDERED,
@@ -1342,6 +1762,7 @@ class VideoFactoryPipeline:
                         height=height,
                         aspect_ratio=job.aspect_ratio,
                         caption_colors=resolved_profile.caption_colors,
+                        language=effective_lang,
                     )
                     _emit("render_3d", 46, f"Rendering visual clips ({len(aligned_beats)} scenes)...")
                     renderer = VisualRenderer(self.settings)
@@ -1369,10 +1790,47 @@ class VideoFactoryPipeline:
                         aspect_ratio=job.aspect_ratio,
                         words_per_chunk=2 if (effective_style == VisualStyle.CARTOON and job.aspect_ratio == AspectRatio.SHORTS) else 3,
                         caption_colors=resolved_profile.caption_colors,
+                        language=effective_lang,
                     )
-                if is_story_anim and job.aspect_ratio == AspectRatio.SHORTS:
+                if is_story_anim and (job.aspect_ratio == AspectRatio.SHORTS or effective_style == VisualStyle.DOCUMENTARY_PRO):
                     missing_vis = any(not ab.visual_path or not Path(ab.visual_path).exists() for ab in aligned_beats)
-                    if missing_vis:
+                    if effective_style == VisualStyle.DOCUMENTARY_PRO and (missing_vis or (not preview_only and not final_mp4.exists())):
+                        script, aligned_beats, _ = self._render_documentary_pro(
+                            script=script,
+                            dossier=dossier,
+                            aligned_beats=aligned_beats,
+                            narration_wav=narration_wav,
+                            final_mp4=final_mp4,
+                            work_dir=work_dir,
+                            aligned_path=aligned_path,
+                            ass_path=ass_path,
+                            aspect_ratio=job.aspect_ratio,
+                            emit=_emit,
+                            use_vision=bool(self.settings.gemini_api_key),
+                            preview_only=preview_only,
+                        )
+                        if preview_only:
+                            job = self.store.update_status(job.job_id, JobStatus.ASSETS_READY)
+                            _emit("preview_ready", 100, "Gate 5 Preview Ready — inspect script, voice, storyboard & scenes, then Approve & Render Full MP4.")
+                            return (
+                                job,
+                                script,
+                                QAReport(
+                                    video_path="",
+                                    passed=False,
+                                    checks=[],
+                                    integrated_lufs=None,
+                                    duration_sec=round(sum(b.duration_sec for b in aligned_beats), 2),
+                                    width=width,
+                                    height=height,
+                                ),
+                            )
+                        job = self.store.update_status(
+                            job.job_id,
+                            JobStatus.RENDERED,
+                            output_video_path=str(final_mp4),
+                        )
+                    elif missing_vis:
                         if effective_style == VisualStyle.RICKS_V11:
                             script, aligned_beats, _ = self._render_ricks_v11(
                                 script=script,
@@ -1402,6 +1860,21 @@ class VideoFactoryPipeline:
                                         duration_sec=round(sum(b.duration_sec for b in aligned_beats), 2),
                                     ),
                                 )
+                        elif effective_style == VisualStyle.HYBRID_CINEMA:
+                            script, aligned_beats, _ = self._render_hybrid_cinema(
+                                script=script,
+                                aligned_beats=aligned_beats,
+                                narration_wav=narration_wav,
+                                final_mp4=final_mp4,
+                                work_dir=work_dir,
+                                script_path=script_path,
+                                aligned_path=aligned_path,
+                                ass_path=ass_path,
+                                aspect_ratio=job.aspect_ratio,
+                                effective_lang=effective_lang,
+                                emit=_emit,
+                                use_vision=bool(self.settings.gemini_api_key),
+                            )
                         elif effective_style == VisualStyle.REMOTION_KIT:
                             script, aligned_beats, _ = self._render_remotion_kit(
                                 script=script,
@@ -1476,24 +1949,45 @@ class VideoFactoryPipeline:
                 aspect_ratio=job.aspect_ratio,
                 aligned_beats=aligned_beats,
             )
+            for _gate_file, _gate_name in (("gate4_animation_qa.json", "gate4_animation_motion"), ("gate6_final_qa.json", "gate6_final_integrity")):
+                _gp = work_dir / _gate_file
+                if _gp.exists():
+                    try:
+                        _gobj = json.loads(_gp.read_text(encoding="utf-8"))
+                        _gok = bool(_gobj.get("passed", True))
+                        _gissues = "; ".join(_gobj.get("issues") or []) or "passed"
+                        qa.checks.append(QACheck(name=_gate_name, passed=_gok, detail=_gissues[:180]))
+                    except Exception:
+                        pass
+            qa.passed = all(c.passed for c in qa.checks)
             qa_path.write_text(qa.model_dump_json(indent=2), encoding="utf-8")
 
             # Stage 6: Human-Level Pre-Publish Director Audit + Optional Auto-Upgrade Re-Render
             prod_path = work_dir / "production_review.json"
             improvements: list[str] = []
-            prod_review = evaluate_production_readiness(
-                script,
-                aligned_beats,
-                work_dir / "visuals",
-                qa_report=qa,
-                settings=self.settings,
-                niche=job.topic,
-                language=effective_lang,
-                min_publish_score=min_publish_score,
-                use_vision=bool(auto_polish_for_publish and self.settings.gemini_api_key and (work_dir / "visuals").exists()),
-            )
+            if effective_style == VisualStyle.DOCUMENTARY_PRO:
+                prod_review = evaluate_documentary_production_review(
+                    script,
+                    aligned_beats,
+                    work_dir,
+                    qa_report=qa,
+                    min_publish_score=min_publish_score,
+                )
+            else:
+                prod_review = evaluate_production_readiness(
+                    script,
+                    aligned_beats,
+                    work_dir / "visuals",
+                    qa_report=qa,
+                    settings=self.settings,
+                    niche=job.topic,
+                    language=effective_lang,
+                    min_publish_score=min_publish_score,
+                    use_vision=bool(auto_polish_for_publish and self.settings.gemini_api_key and (work_dir / "visuals").exists()),
+                )
             if (
                 auto_polish_for_publish
+                and effective_style != VisualStyle.DOCUMENTARY_PRO
                 and not prod_review.approved_for_publish
                 and not use_exact_custom_lines
                 and (self.settings.gemini_api_key or self.settings.groq_api_key or self.settings.openrouter_api_key)
@@ -1537,9 +2031,25 @@ class VideoFactoryPipeline:
                             aspect_ratio=job.aspect_ratio,
                             words_per_chunk=2,
                             caption_colors=resolved_profile.caption_colors,
+                            language=effective_lang,
                         )
                         if effective_style == VisualStyle.RICKS_V11:
                             script, aligned_beats, _ = self._render_ricks_v11(
+                                script=script,
+                                aligned_beats=aligned_beats,
+                                narration_wav=narration_wav,
+                                final_mp4=final_mp4,
+                                work_dir=work_dir,
+                                script_path=script_path,
+                                aligned_path=aligned_path,
+                                ass_path=ass_path,
+                                aspect_ratio=job.aspect_ratio,
+                                effective_lang=effective_lang,
+                                emit=_emit,
+                                use_vision=False,
+                            )
+                        elif effective_style == VisualStyle.HYBRID_CINEMA:
+                            script, aligned_beats, _ = self._render_hybrid_cinema(
                                 script=script,
                                 aligned_beats=aligned_beats,
                                 narration_wav=narration_wav,
@@ -1574,10 +2084,10 @@ class VideoFactoryPipeline:
                         tts2 = KokoroVoiceEngine(self.settings)
                         aligned_beats, narration_wav = tts2.synthesize_script(script, work_dir / "audio")
                         aligned_beats = aligner2.align_script_beats(script.beats, aligned_beats)
-                        write_kinetic_ass_subtitles(aligned_beats, ass_path, width=width, height=height, aspect_ratio=job.aspect_ratio)
+                        write_kinetic_ass_subtitles(aligned_beats, ass_path, width=width, height=height, aspect_ratio=job.aspect_ratio, language=effective_lang)
                         aligned_beats = VisualRenderer(self.settings).render_beats(script, aligned_beats, dossier.media_candidates, work_dir / "visuals", aspect_ratio=job.aspect_ratio)
 
-                    if not (effective_style in (VisualStyle.REMOTION_KIT, VisualStyle.RICKS_V11) and final_mp4.exists()):
+                    if not (effective_style in (VisualStyle.REMOTION_KIT, VisualStyle.RICKS_V11, VisualStyle.HYBRID_CINEMA) and final_mp4.exists()):
                         aligned_path.write_text(json.dumps([ab.model_dump() for ab in aligned_beats], indent=2), encoding="utf-8")
                         composer2 = VideoComposer(self.settings)
                         composer2.compose(script=script, aligned_beats=aligned_beats, narration_wav=narration_wav, ass_path=ass_path, out_video_path=final_mp4, work_dir=work_dir)
@@ -1699,6 +2209,7 @@ class VideoFactoryPipeline:
             (
                 p
                 for p in (
+                    work_dir / "hybrid_cinema_raw.mp4",
                     work_dir / "ricks_v11_raw.mp4",
                     work_dir / "remotion_raw.mp4",
                     work_dir / "stitched_silent.mp4",
@@ -1729,7 +2240,7 @@ class VideoFactoryPipeline:
 
         width, height = self.settings.dimensions(job.aspect_ratio.value)
         ass_path = work_dir / "subtitles.ass"
-        is_story_anim = effective_style in (VisualStyle.CARTOON, VisualStyle.REMOTION_KIT, VisualStyle.RICKS_V11)
+        is_story_anim = effective_style in (VisualStyle.CARTOON, VisualStyle.REMOTION_KIT, VisualStyle.RICKS_V11, VisualStyle.HYBRID_CINEMA, VisualStyle.DOCUMENTARY_PRO)
         _emit("tts", 28, f"Swapping voice to {effective_voice} ({effective_lang.upper()}) without re-rendering video...")
 
         aligner = AudioAligner(self.settings.whisper_model_size)
@@ -1797,6 +2308,7 @@ class VideoFactoryPipeline:
             aspect_ratio=job.aspect_ratio,
             words_per_chunk=2,
             caption_colors=resolved_profile.caption_colors,
+            language=effective_lang,
         )
 
         _emit("compose", 74, "Muxing new voice, SFX & ambient audio onto existing rendered video...")
