@@ -41,11 +41,31 @@ def supports_nvenc(ffmpeg: Path) -> bool:
     return probe.returncode == 0
 
 
-def h264_encoder_args(ffmpeg: Path, *, cq: int = 20) -> list[str]:
+def h264_encoder_args(
+    ffmpeg: Path,
+    *,
+    cq: int = 20,
+    target_bitrate: str | None = None,
+    maxrate: str | None = None,
+    bt709: bool = False,
+) -> list[str]:
     """Return NVENC arguments when usable at runtime, otherwise safe libx264 args."""
+    color_flags = (
+        ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
+        if bt709
+        else []
+    )
     if supports_nvenc(ffmpeg):
-        return ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", str(cq), "-pix_fmt", "yuv420p"]
-    return ["-c:v", "libx264", "-preset", "fast", "-crf", str(cq), "-pix_fmt", "yuv420p"]
+        args = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", str(cq)]
+        if target_bitrate:
+            args.extend(["-rc", "vbr", "-b:v", str(target_bitrate), "-spatial-aq", "1", "-temporal-aq", "1"])
+        if maxrate:
+            args.extend(["-maxrate", str(maxrate), "-bufsize", "32M"])
+        return [*args, "-pix_fmt", "yuv420p", *color_flags]
+    args = ["-c:v", "libx264", "-preset", "medium" if bt709 else "fast", "-crf", str(cq)]
+    if maxrate:
+        args.extend(["-maxrate", str(maxrate), "-bufsize", "32M"])
+    return [*args, "-pix_fmt", "yuv420p", *color_flags]
 
 
 def probe_media_duration(ffprobe: Path, media_path: Path) -> float | None:

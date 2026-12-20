@@ -480,3 +480,23 @@ def test_viral_topic_filter_and_script_logic_doctor(tmp_path: Path, monkeypatch)
     assert upgraded is True
     assert post_rep["passed"] is True and post_rep["score"] >= 88
     assert repaired["beats"][0]["setting"] == "shopping_mall"
+
+    # 4. Real-world explainer questions route to factual true_story, while flat Beat-1 / Hinglish transliteration fillers fail logic audit
+    from creatoros.llm import classify_story_mode
+
+    assert classify_story_mode("Jab city ki power grid 3 sec ke liye blackout ho, traffic lights kaise react karte?", "auto") == "true_story"
+    assert classify_story_mode("Why do airplane windows have a tiny pinhole so cabins survive?", "auto") == "true_story"
+    assert classify_story_mode("What if traffic lights stayed green forever?", "auto") == "whatif"
+
+    weak_hi = {
+        "topic": "Power grid blackout",
+        "beats": [
+            {"beat_id": "beat_1", "narration": "तीन सेकंड का ब्लैकआउट, फिर हर सिग्नल लाल हो गया।", "setting": "town_street"},
+            {"beat_id": "beat_2", "narration": "बट सड्डनली लाइट बदल गई और गाड़ी रुक गई।", "setting": "town_street"},
+            {"beat_id": "beat_3", "narration": "टर्न्स आउट सब सुरक्षित बच गए।", "setting": "town_street"},
+        ],
+    }
+    hi_rep = evaluate_script_logic(weak_hi, language="hinglish")
+    assert hi_rep["passed"] is False
+    assert hi_rep["hook_issues"]
+    assert hi_rep["cliche_hits"]

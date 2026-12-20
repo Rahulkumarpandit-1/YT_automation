@@ -291,7 +291,7 @@ def bake_performance(F):
         mine = [a for a in acts if a["who"] == who]
         if not mine: continue
         f0 = fr(F, mine[0]["at"]) if mine[0].get("enter") else 0
-        st = dict(view="front", dir=1, pose="stand", face="standard", prop=None, hand=None, pos=list(mine[0].get("pos", [0, 0, 0])), visible=True, look=None, look_full=False, walk_pose=None, cling=None)
+        st = dict(view="front", dir=1, pose="stand", face="standard", prop=None, hand=None, pos=list(mine[0].get("pos", [0, 0, 0])), visible=True, look=None, look_full=False, walk_pose=None, cling=None, frozen=False)
         frames = [None] * end; talk = [False] * end; punch = [False] * end; swaps = []
         keys = []                                                                # (frame, field changes)
         for a in mine:
@@ -301,7 +301,7 @@ def bake_performance(F):
             if "face" in a:
                 keys.append((tf, dict(face=a["face"])))
                 if not first: swaps.append(tf)
-            body = {k: a[k] for k in ("view", "dir", "pose", "prop", "hand", "visible", "look", "look_full", "walk_pose", "cling") if k in a}
+            body = {k: a[k] for k in ("view", "dir", "pose", "prop", "hand", "visible", "look", "look_full", "walk_pose", "cling", "frozen") if k in a}
             if body: keys.append((tf + (1 if "face" in a and not first else 0), body))   # the body follows one frame later
             if "pos" in a and not first: keys.append((tf + 1, dict(_move=(list(a["pos"]), a.get("walk", False), int(round(a.get("move_s", 0.5) * fps)), bool(a.get("linear"))))))
             if a.get("exit"): keys.append((tf, dict(visible=False)))
@@ -333,20 +333,21 @@ def bake_performance(F):
                 if u >= 1: st["pos"] = pos = list(b_); move = None
                 else:
                     pos = vlerp(a_, b_, u if (walk or lin) else fast_in(u)); step = int((f - m0) / (fps * 0.27)) % 2 if walk else None    # walk: a step every ~8 f (Rick stride 1.07 head widths)
-            frames[f] = dict(view=st["view"], dir=st["dir"], pose=st["pose"] if step is None else "%s%d" % (st.get("walk_pose") or "walk", step), face=st["face"], mouth=mouth if talk[f] else None,
+            frames[f] = dict(view=st["view"], dir=st["dir"], pose=st["pose"] if (step is None or st.get("frozen")) else "%s%d" % (st.get("walk_pose") or "walk", step), face=st["face"], mouth=mouth if (talk[f] and not st.get("frozen")) else None,
                              blink=None, prop=st["prop"], hand=st["hand"], pos=[round(v, 4) for v in pos], visible=st["visible"] and f >= f0)
-            walking = bool(move and move[4] and F.get("auto_view"))
-            look = list(move[3]) if walking else st.get("look")                                              # a walker faces where it walks to
+            walking = bool(move and move[4] and F.get("auto_view") and not st.get("frozen"))
+            look = list(move[3]) if walking else (None if st.get("frozen") else st.get("look"))                                              # a walker faces where it walks to
             if look is not None:
                 frames[f]["look"] = look
                 if walking or st.get("look_full"): frames[f]["look_full"] = True
             if st.get("cling"): frames[f]["cling"] = st["cling"]
+            if st.get("frozen"): frames[f]["frozen"] = True
         # blinks: one covering each face swap, then every 0.5-2.3 s; 4 frames; never while talking or in a punch hold
         marks = sorted(set(max(0, s - 1) for s in swaps)); f = int(rnd((who, "b0"), 0.5, 2.3) * fps)
         while f < end: marks.append(f); f += int(rnd((who, f), 0.5, 2.3) * fps)
         last = -99
         for m in sorted(marks):
-            if m - last < 8 or m + 4 > end or any(talk[m:m + 4]) or (any(punch[m:m + 4]) and m + 1 not in swaps): continue
+            if m - last < 8 or m + 4 > end or any(talk[m:m + 4]) or (any(punch[m:m + 4]) and m + 1 not in swaps) or any(frames[m + k] and frames[m + k].get("frozen") for k in range(4)): continue
             for k, b in enumerate(("half", "closed", "closed", "half")): frames[m + k]["blink"] = b
             last = m
         runs = []
@@ -646,6 +647,7 @@ def check(F, cam=None, perf=None):
         for r in runs:
             s = r["state"]
             if not s["visible"]: prev = None; last_change = None; continue
+            if s.get("frozen"): prev = (s["pose"], s["face"], s["view"], s["dir"], True); last_change = r["f1"]; continue
             key = ("walk" if s["pose"].startswith("walk") else s["pose"], s["face"], s["view"], s["dir"])
             if prev is not None and key != prev: changes += 1
             if prev is not None and (key != prev or s["pose"].startswith("walk") or s["mouth"]): last_change = r["f0"]

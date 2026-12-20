@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import shutil
+import subprocess
 import threading
 import time
 import uuid
@@ -38,7 +39,11 @@ from creatoros.models import (
     VisualStyle,
 )
 from creatoros.pipeline import VideoFactoryPipeline
-from creatoros.qa import evaluate_production_readiness, evaluate_script_and_animation
+from creatoros.qa import (
+    evaluate_documentary_production_review,
+    evaluate_production_readiness,
+    evaluate_script_and_animation,
+)
 from creatoros.scheduler import (
     BackgroundSchedulerThread,
     DailyAutomationRunner,
@@ -55,10 +60,13 @@ from creatoros.tts import ExpressiveVoiceEngine
 from creatoros.youtube_publisher import (
     YouTubePublisher,
     build_youtube_metadata_payload,
+    cleanup_job_media,
     disconnect_youtube,
     get_connected_channel_info,
+    get_storage_summary,
     load_youtube_credentials,
     oauth_status,
+    purge_all_uploaded_media,
     save_client_secrets_json,
     start_web_oauth_flow,
 )
@@ -75,6 +83,8 @@ class CreateJobRequest(BaseModel):
     custom_script: str | None = Field(default=None, max_length=6000)
     preserve_exact_script: bool = True
     use_llm_director: bool = True
+    preview_only: bool = False
+    target_duration_sec: int | None = Field(default=None, ge=15, le=180)
     topic_id: str | None = None
     client_token: str | None = Field(default=None, max_length=64)
 
@@ -157,6 +167,16 @@ class UploadJobRequest(BaseModel):
 
 class EditSceneRequest(BaseModel):
     instruction: str = Field(min_length=2, max_length=1200)
+    rerender: bool = True
+
+
+class RetentionFeedbackRequest(BaseModel):
+    avg_view_duration_sec: float = Field(gt=0.0, le=3600.0)
+    video_duration_sec: float = Field(gt=1.0, le=3600.0)
+    viewed_vs_swiped_away_pct: float | None = Field(default=None, ge=0.0, le=100.0)
+    completion_rate_pct: float | None = Field(default=None, ge=0.0, le=100.0)
+    likes: int = Field(default=0, ge=0)
+    comments: int = Field(default=0, ge=0)
     rerender: bool = True
 
 
@@ -308,6 +328,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         use_llm_director: bool,
         topic_id: str | None,
         style_profile: str | None = None,
+        preview_only: bool = False,
+        target_duration_sec: int | None = None,
     ) -> None:
         with active_lock:
             if job_id in render_states:
@@ -339,6 +361,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 use_llm_director=use_llm_director,
                 job_id=job_id,
                 style_profile=style_profile,
+                preview_only=preview_only,
+                target_duration_sec=target_duration_sec,
                 progress_cb=_on_progress,
             )
             if topic_id and qa.passed:
@@ -435,6 +459,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         topic_id: str | None,
         style_profile: str | None = None,
         signature: str = "",
+        preview_only: bool = False,
+        target_duration_sec: int | None = None,
     ) -> int:
         with active_lock:
             if job_id in render_states:
@@ -466,6 +492,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             use_llm_director,
             topic_id,
             style_profile,
+            preview_only,
+            target_duration_sec,
         )
         return pos
 
@@ -504,7 +532,196 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "running_jobs": running_ids,
             "active_render": active_item,
             "render_queue": queued_items,
+            "storage": get_storage_summary(cfg),
+            "realistic_3d": _realistic_3d_status_safe(),
         }
+
+    def _realistic_3d_status_safe() -> dict:
+        try:
+            from creatoros.realistic_3d_bridge import is_realistic_3d_ready
+
+            return is_realistic_3d_ready()
+        except Exception as exc:
+            return {"ready": False, "error": str(exc)[:160]}
+
+    r3d_tasks: dict[str, dict] = {}
+    r3d_lock = threading.Lock()
+
+    class Realistic3DGenerateReq(BaseModel):
+        title: str = Field(..., min_length=3, max_length=140)
+        template: Literal["starter", "microwave", "wifi"] = "starter"
+        voice: str = "hi-IN-MadhurNeural"
+        rate: str = "+5%"
+        script_lines: list[str] = Field(default_factory=list)
+        vertical: bool = True
+
+    def _run_r3d_background(job_id: str, req: Realistic3DGenerateReq, proj_dir: Path) -> None:
+        from creatoros.realistic_3d_bridge import (
+            create_realistic_3d_project,
+            render_and_deliver_realistic_3d,
+            synthesize_synced_voice,
+        )
+        import sqlite3
+
+        def _set(stage: str, msg: str, ok: bool | None = None) -> None:
+            with r3d_lock:
+                r3d_tasks[job_id] = {
+                    "job_id": job_id,
+                    "title": req.title,
+                    "template": req.template,
+                    "stage": stage,
+                    "message": msg,
+                    "ok": ok,
+                    "project_dir": str(proj_dir),
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                }
+
+        try:
+            _set("SCAFFOLD", f"Creating 3D project from '{req.template}' template...")
+            create_realistic_3d_project(proj_dir, title=req.title, template=req.template, vertical=req.vertical, force=True)
+            lines = [ln.strip() for ln in req.script_lines if ln.strip()]
+            if not lines:
+                lines = [
+                    req.title,
+                    "Chaliye iske andar dekh kar samajhte hain ki yeh asliyat mein kaise kaam karta hai.",
+                    "Har layer aur signal ek saath milkar yeh result banate hain.",
+                    "Ab aap jaan chuke hain iske peeche ka real science!",
+                ]
+            _set("VOICE", f"Synthesizing voice ({req.voice}) + word timestamps...")
+            synthesize_synced_voice(proj_dir, lines, voice=req.voice, rate=req.rate)
+            _set("RENDER", "Rendering Three.js 3D frames + mixing audio (-14 LUFS)...")
+            res = render_and_deliver_realistic_3d(proj_dir, scale=1.0)
+            final_mp4 = Path(res["final_mp4"])
+            if not final_mp4.exists():
+                raise RuntimeError("Render finished without final.mp4")
+
+            out_dir = cfg.output_dir / job_id
+            out_dir.mkdir(parents=True, exist_ok=True)
+            dest_mp4 = out_dir / "final_video.mp4"
+            shutil.copy2(final_mp4, dest_mp4)
+            thumb_jpg = out_dir / "thumbnail.png"
+            ff = cfg.resolve_ffmpeg()
+            subprocess.run(
+                [str(ff), "-y", "-loglevel", "error", "-ss", "2.0", "-i", str(dest_mp4), "-frames:v", "1", str(thumb_jpg)],
+                check=False, timeout=20,
+            )
+            now_iso = datetime.now(timezone.utc).isoformat()
+            aspect = "9:16" if req.vertical else "16:9"
+            conn = sqlite3.connect(str(cfg.db_path))
+            try:
+                conn.execute(
+                    """INSERT OR REPLACE INTO jobs
+                    (job_id, topic, aspect_ratio, status, work_dir, output_video_path, error_message, retry_count, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, NULL, 0, ?, ?)""",
+                    (job_id, req.title, aspect, "QA_PASSED", str(out_dir), str(dest_mp4), now_iso, now_iso),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+            _set("DONE", "3D Explainer ready in Videos Library!", ok=True)
+        except Exception as exc:
+            _set("FAILED", str(exc)[:300], ok=False)
+
+    @app.get("/api/realistic3d/status")
+    def realistic_3d_status() -> dict:
+        from creatoros.realistic_3d_bridge import DEFAULT_PROJECTS_DIR, is_realistic_3d_ready, read_project_summary
+
+        st = is_realistic_3d_ready()
+        projects: list[dict] = []
+        if DEFAULT_PROJECTS_DIR.exists():
+            for d in sorted(DEFAULT_PROJECTS_DIR.iterdir()):
+                if d.is_dir() and (d / "shot.html").exists():
+                    projects.append(read_project_summary(d))
+        with r3d_lock:
+            tasks = list(r3d_tasks.values())
+        return {**st, "projects_dir": str(DEFAULT_PROJECTS_DIR), "projects": projects, "active_tasks": tasks}
+
+    @app.get("/api/realistic3d/tasks")
+    def realistic_3d_tasks() -> list[dict]:
+        with r3d_lock:
+            return list(r3d_tasks.values())
+
+    @app.post("/api/realistic3d/generate")
+    def realistic_3d_generate(req: Realistic3DGenerateReq) -> dict:
+        from creatoros.realistic_3d_bridge import DEFAULT_PROJECTS_DIR, is_realistic_3d_ready
+        import re as _re
+
+        st = is_realistic_3d_ready()
+        if not st.get("ready"):
+            raise HTTPException(status_code=503, detail="realistic-3d-explainers engine is not ready on this machine")
+        slug = _re.sub(r"[^a-z0-9]+", "-", req.title.lower()).strip("-")[:36] or "explainer"
+        job_id = f"r3d-{slug}-{uuid.uuid4().hex[:6]}"
+        proj_dir = DEFAULT_PROJECTS_DIR / job_id
+        with r3d_lock:
+            r3d_tasks[job_id] = {
+                "job_id": job_id,
+                "title": req.title,
+                "template": req.template,
+                "stage": "QUEUED",
+                "message": "Starting 3D Explainer build...",
+                "ok": None,
+                "project_dir": str(proj_dir),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }
+        threading.Thread(target=_run_r3d_background, args=(job_id, req, proj_dir), daemon=True).start()
+        return {"job_id": job_id, "project_dir": str(proj_dir), "status": "started"}
+
+    @app.get("/api/jobs/{job_id}/filmstrip")
+    def job_filmstrip(job_id: str, count: int = 6) -> dict:
+        store = JobStore(cfg.db_path)
+        job = store.get_job(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found")
+        work_dir = Path(job.work_dir)
+        vid = work_dir / "final_video.mp4"
+        if not vid.exists():
+            return {"frames": [], "duration_sec": 0.0}
+        n = max(3, min(10, int(count)))
+        fs_dir = work_dir / "visuals"
+        fs_dir.mkdir(parents=True, exist_ok=True)
+        ff = cfg.resolve_ffmpeg()
+        fp = cfg.resolve_ffprobe()
+        dur_res = subprocess.run(
+            [str(fp), "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(vid)],
+            capture_output=True, text=True, check=False, timeout=15,
+        )
+        try:
+            dur = max(0.5, float((dur_res.stdout or "0").strip()))
+        except ValueError:
+            dur = 10.0
+        frames: list[dict] = []
+        for idx in range(n):
+            t = round(dur * ((idx + 0.5) / n), 2)
+            jpg = fs_dir / f"fs_{idx}.jpg"
+            if not jpg.exists() or jpg.stat().st_size < 512:
+                subprocess.run(
+                    [str(ff), "-y", "-loglevel", "error", "-ss", f"{t:.2f}", "-i", str(vid), "-vf", "scale=160:-1", "-frames:v", "1", "-q:v", "5", str(jpg)],
+                    check=False, timeout=15,
+                )
+            if jpg.exists() and jpg.stat().st_size >= 512:
+                frames.append({"idx": idx, "t": t, "url": f"/api/jobs/{job_id}/filmstrip/{idx}"})
+        return {"frames": frames, "duration_sec": round(dur, 2)}
+
+    @app.get("/api/jobs/{job_id}/filmstrip/{idx}")
+    def job_filmstrip_image(job_id: str, idx: int) -> FileResponse:
+        store = JobStore(cfg.db_path)
+        job = store.get_job(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found")
+        jpg = Path(job.work_dir) / "visuals" / f"fs_{idx}.jpg"
+        if not jpg.exists():
+            raise HTTPException(status_code=404, detail="Keyframe not found")
+        return FileResponse(jpg, media_type="image/jpeg")
+
+    @app.get("/api/storage")
+    def storage_status() -> dict:
+        return get_storage_summary(cfg)
+
+    @app.post("/api/storage/purge-uploaded")
+    def purge_uploaded_storage() -> dict:
+        res = purge_all_uploaded_media(cfg)
+        res["storage"] = get_storage_summary(cfg)
+        return res
 
     @app.get("/api/settings/voice")
     def get_default_voice_setting() -> dict:
@@ -547,6 +764,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         for j in store.list_jobs(limit=50):
             row = j.model_dump(mode="json")
             row["render_progress"] = _job_render_info(j.job_id, j.status)
+            wd = Path(j.work_dir)
+            row["has_thumbnail"] = (wd / "thumbnail.png").exists()
             out.append(row)
         return out
 
@@ -604,6 +823,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 frame_audit_data = json.loads((work_dir / "frame_audit.json").read_text(encoding="utf-8"))
             except Exception:
                 frame_audit_data = None
+        voice_audit_data = None
+        if (work_dir / "voice_audit.json").exists():
+            try:
+                voice_audit_data = json.loads((work_dir / "voice_audit.json").read_text(encoding="utf-8"))
+            except Exception:
+                voice_audit_data = None
+        fallbacks_data = None
+        if (work_dir / "fallbacks.json").exists():
+            try:
+                fallbacks_data = json.loads((work_dir / "fallbacks.json").read_text(encoding="utf-8"))
+            except Exception:
+                fallbacks_data = None
         return {
             "job": job.model_dump(mode="json"),
             "render_progress": _job_render_info(job.job_id, job.status),
@@ -616,6 +847,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "visual_critique": vis_data,
             "production_review": prod_data,
             "frame_audit": frame_audit_data,
+            "voice_audit": voice_audit_data,
+            "fallbacks": fallbacks_data,
             "published": pub_rec.model_dump(mode="json") if pub_rec else None,
             "in_publish_queue": PublishStore(cfg.db_path).is_queued(job.job_id),
         }
@@ -694,6 +927,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "language": req.language.value,
                     "visual_style": effective_req_style.value,
                     "style_profile": (req.style_profile or "").strip() or None,
+                    "target_duration_sec": req.target_duration_sec,
                 }
             ),
             encoding="utf-8",
@@ -716,6 +950,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             topic_id=req.topic_id,
             style_profile=(req.style_profile or "").strip() or None,
             signature=sig,
+            preview_only=req.preview_only,
+            target_duration_sec=req.target_duration_sec,
         )
         with active_lock:
             if req.client_token:
@@ -873,6 +1109,44 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             preserve_exact_script=True,
             use_llm_director=True,
             topic_id=None,
+        )
+        return {"job": job.model_dump(mode="json"), "queued": True, "queue_position": pos}
+
+    @app.post("/api/jobs/{job_id}/finalize-video")
+    def finalize_job_video(job_id: str) -> dict:
+        """Render final 1080x1920 30fps MP4 from an inspected/approved ASSETS_READY keyframe preview."""
+        store = JobStore(cfg.db_path)
+        job = store.get_job(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found")
+        with active_lock:
+            if job_id in render_states:
+                return {"job": job.model_dump(mode="json"), "queued": False, "already_running": True}
+        work_dir = Path(job.work_dir)
+        (work_dir / "final_video.mp4").unlink(missing_ok=True)
+        saved_meta = _read_job_meta(work_dir)
+        try:
+            saved_mode = StoryMode(saved_meta.get("story_mode", StoryMode.AUTO.value))
+        except ValueError:
+            saved_mode = StoryMode.AUTO
+        try:
+            saved_lang = Language(saved_meta.get("language", Language.HINGLISH.value))
+        except ValueError:
+            saved_lang = Language.HINGLISH
+        saved_style = _resolve_studio_style(saved_meta.get("visual_style"), job.aspect_ratio)
+        pos = _enqueue_job(
+            job_id=job.job_id,
+            topic=job.topic,
+            aspect=job.aspect_ratio,
+            visual_style=saved_style,
+            story_mode=saved_mode,
+            language=saved_lang,
+            voice=str(saved_meta.get("voice") or "Puck"),
+            custom_script=None,
+            preserve_exact_script=True,
+            use_llm_director=True,
+            topic_id=None,
+            preview_only=False,
         )
         return {"job": job.model_dump(mode="json"), "queued": True, "queue_position": pos}
 
@@ -1055,6 +1329,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             except Exception:
                 qa_obj = None
 
+        is_doc_pro = (
+            saved_meta.get("visual_style") == VisualStyle.DOCUMENTARY_PRO.value
+            or (work_dir / "assets_pro" / "assets_manifest.json").exists()
+        )
+        if is_doc_pro:
+            review = evaluate_documentary_production_review(
+                script_obj,
+                aligned_list,
+                work_dir,
+                qa_report=qa_obj,
+                min_publish_score=req.min_publish_score,
+            )
+            (work_dir / "production_review.json").write_text(review.model_dump_json(indent=2), encoding="utf-8")
+            return {
+                "review": review.model_dump(mode="json"),
+                "upgraded": False,
+                "rerendering": False,
+                "script": script_obj.model_dump(mode="json"),
+            }
+
         review = evaluate_production_readiness(
             script_obj,
             aligned_list,
@@ -1134,11 +1428,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         removed = store.delete_job(job_id)
         if not removed:
             raise HTTPException(status_code=404, detail="Job not found")
-        work_dir = Path(removed.work_dir).resolve()
-        out_root = cfg.output_dir.resolve()
-        if out_root in work_dir.parents and work_dir.exists():
-            shutil.rmtree(work_dir, ignore_errors=True)
-        return {"deleted": job_id}
+        freed_bytes = cleanup_job_media(job_id, Path(removed.work_dir), settings=cfg, keep_meta=False)
+        return {"deleted": job_id, "freed_mb": round(freed_bytes / (1024 * 1024), 2)}
 
     @app.get("/api/jobs/{job_id}/video")
     def get_job_video(job_id: str) -> FileResponse:
@@ -1341,6 +1632,46 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail="Render assets not ready yet (missing script.json or aligned_beats.json)")
         script = VideoScript.model_validate_json(script_path.read_text(encoding="utf-8"))
         aligned_beats = [AlignedBeat.model_validate(x) for x in json.loads(aligned_path.read_text(encoding="utf-8"))]
+        saved_meta = _read_job_meta(work_dir)
+        is_doc_pro = (
+            saved_meta.get("visual_style") == VisualStyle.DOCUMENTARY_PRO.value
+            or (work_dir / "assets_pro" / "assets_manifest.json").exists()
+        )
+        if is_doc_pro:
+            target_b = next((b for b in script.beats if b.beat_id == beat_id), None)
+            if target_b is None:
+                raise HTTPException(status_code=404, detail=f"Beat not found: {beat_id}")
+            target_b.image_prompt = f"{target_b.image_prompt or target_b.visual_objective}. {req.instruction.strip()}".strip()
+            target_b.visual_objective = f"{target_b.visual_objective} ({req.instruction.strip()[:120]})".strip()
+            script_path.write_text(script.model_dump_json(indent=2), encoding="utf-8")
+            for p in (
+                work_dir / "assets_pro" / f"{beat_id}_plate.png",
+                work_dir / "assets_pro" / f"{beat_id}_depth.png",
+                work_dir / "visuals" / f"{beat_id}_kf.jpg",
+                work_dir / "clips_pro" / f"{beat_id}.mp4",
+                work_dir / "stitched_pro.mp4",
+                work_dir / "final_video.mp4",
+            ):
+                p.unlink(missing_ok=True)
+            patch_info = {"beat_id": beat_id, "engine": "documentary_pro", "updated_prompt": target_b.image_prompt}
+            if req.rerender:
+                pos = _enqueue_job(
+                    job_id=job.job_id,
+                    topic=job.topic,
+                    aspect=job.aspect_ratio,
+                    visual_style=VisualStyle.DOCUMENTARY_PRO,
+                    story_mode=StoryMode.AUTO,
+                    language=Language(str(saved_meta.get("language") or "hinglish")),
+                    voice=str(saved_meta.get("voice") or "Puck"),
+                    custom_script=None,
+                    preserve_exact_script=True,
+                    use_llm_director=True,
+                    topic_id=None,
+                    preview_only=False,
+                )
+                return {"patched": patch_info, "rerendering": True, "queue_position": pos}
+            return {"patched": patch_info, "rerendering": False}
+
         ep_job_name = _re.sub(r"[^a-zA-Z0-9_-]", "_", work_dir.name) or "auto_v11"
         v11 = RicksV11Renderer(settings=cfg)
         ep_dir = v11.kit_dir / "episodes" / ep_job_name
@@ -1471,6 +1802,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             check=True,
         )
         return {"captured": True, "t": t}
+
+    @app.post("/api/jobs/{job_id}/retention-feedback")
+    def submit_retention_feedback(job_id: str, req: RetentionFeedbackRequest) -> dict:
+        """Record real YouTube performance feedback for future StoryArchitect improvement."""
+        from creatoros.models import AlignedBeat
+        from creatoros.story_architect import analyze_retention_feedback
+
+        job = JobStore(cfg.db_path).get_job(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found")
+        aligned_path = Path(job.work_dir) / "aligned_beats.json"
+        aligned = (
+            [AlignedBeat.model_validate(x) for x in json.loads(aligned_path.read_text(encoding="utf-8"))]
+            if aligned_path.exists()
+            else []
+        )
+        rep = analyze_retention_feedback(
+            cfg,
+            job_id=job_id,
+            topic=job.topic,
+            aligned_beats=aligned,
+            avg_view_duration_sec=req.avg_view_duration_sec,
+            video_duration_sec=req.video_duration_sec,
+            viewed_vs_swiped_away_pct=req.viewed_vs_swiped_away_pct,
+            completion_rate_pct=req.completion_rate_pct,
+            likes=req.likes,
+            comments=req.comments,
+        )
+        (Path(job.work_dir) / "retention_feedback.json").write_text(json.dumps(rep, indent=2), encoding="utf-8")
+        return rep
 
     @app.get("/api/jobs/{job_id}/youtube-metadata")
     def get_job_youtube_metadata(job_id: str) -> dict:
@@ -2010,32 +2371,127 @@ STUDIO_HTML = """<!DOCTYPE html>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
 <style>
   :root {
-    --bg: #050507; --surface: #0b0b0f; --surface-2: #121218; --surface-3: #1b1b24;
-    --line: rgba(255,255,255,0.08); --line-strong: rgba(255,255,255,0.16);
-    --text: #fafafa; --muted: #a1a1aa; --dim: #71717a;
-    --blue: #38bdf8; --indigo: #6366f1; --amber: #f59e0b; --emerald: #10b981; --green: #10b981; --rose: #ef4444; --red: #ef4444;
+    --bg: #f6f7f9; --surface: #ffffff; --surface-2: #f1f3f7; --surface-3: #e9edf5;
+    --line: #e5e7eb; --line-strong: #d1d5db;
+    --text: #111827; --muted: #4b5563; --dim: #6b7280;
+    --blue: #4f46e5; --indigo: #4f46e5; --amber: #d97706; --emerald: #0d9488; --green: #0d9488; --rose: #e11d48; --red: #e11d48;
+    --shadow-card: 0 4px 20px rgba(15,23,42,0.05), 0 1px 2px rgba(15,23,42,0.04);
     --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
     --font-head: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
   }
+  html[data-theme="dark"] {
+    --bg: #09090b; --surface: #111114; --surface-2: #18181c; --surface-3: #222228;
+    --line: #27272a; --line-strong: #3f3f46;
+    --text: #f8fafc; --muted: #a1a1aa; --dim: #71717a;
+    --blue: #22d3ee; --indigo: #818cf8; --amber: #f59e0b; --emerald: #10b981; --green: #10b981; --rose: #f43f5e; --red: #f43f5e;
+    --shadow-card: 0 10px 30px rgba(0,0,0,0.35);
+  }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   ::-webkit-scrollbar { width: 7px; height: 7px; }
-  ::-webkit-scrollbar-track { background: #050507; }
-  ::-webkit-scrollbar-thumb { background: #262630; border-radius: 999px; }
-  ::-webkit-scrollbar-thumb:hover { background: #3f3f4e; }
+  ::-webkit-scrollbar-track { background: var(--bg); }
+  ::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 999px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--muted); }
   body {
-    font-family: var(--font-ui); background: var(--bg); color: var(--text);
+    font-family: var(--font-ui);
+    background: var(--bg);
+    color: var(--text);
     min-height: 100vh; line-height: 1.48; -webkit-font-smoothing: antialiased;
+    transition: background 0.18s ease, color 0.18s ease;
   }
   h1, h2, h3, .brand { font-family: var(--font-head); }
   code, .mono { font-family: var(--font-mono); }
 
-  /* Sticky Pro NLE Studio Topbar */
+  /* Floating Daylight Bento / Obsidian Dark Header */
   header.topbar {
-    position: sticky; top: 0; z-index: 40; height: 56px; padding: 0 22px;
-    display: flex; align-items: center; justify-content: space-between; gap: 14px;
-    background: rgba(5,5,7,0.92); backdrop-filter: blur(16px);
-    border-bottom: 1px solid var(--line);
+    position: sticky; top: 0; z-index: 40; min-height: 58px; padding: 8px 20px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    background: color-mix(in srgb, var(--surface) 90%, transparent); backdrop-filter: blur(18px);
+    border-bottom: 1px solid var(--line); box-shadow: 0 1px 12px rgba(15,23,42,0.04);
+  }
+  .theme-toggle {
+    display: inline-flex; align-items: center; gap: 5px; padding: 5px 11px; border-radius: 999px;
+    background: var(--surface-2); border: 1px solid var(--line-strong); color: var(--text);
+    font-size: 11.5px; font-weight: 600; cursor: pointer; font-family: var(--font-ui); transition: all 0.15s;
+  }
+  .theme-toggle:hover { border-color: var(--indigo); color: var(--indigo); }
+  .filmstrip-wrap {
+    margin-top: 10px; padding: 8px; border-radius: 12px; background: var(--surface-2);
+    border: 1px solid var(--line);
+  }
+  .filmstrip-head {
+    display: flex; align-items: center; justify-content: space-between; font-size: 11px;
+    font-weight: 700; color: var(--muted); margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.04em;
+  }
+  .filmstrip-track-wrap { position: relative; }
+  .filmstrip-track {
+    display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; align-items: stretch;
+  }
+  .filmstrip-playhead {
+    position: absolute; top: -3px; bottom: -3px; width: 2.5px; border-radius: 2px;
+    background: var(--amber); box-shadow: 0 0 8px rgba(245,158,11,0.8);
+    pointer-events: none; left: 0%; z-index: 4; transition: left 0.08s linear;
+  }
+  .kbd-strip {
+    display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap;
+    margin-top: 7px; font-size: 10.5px; color: var(--dim);
+  }
+  .kbd-strip kbd {
+    padding: 1px 6px; border-radius: 5px; font-family: var(--font-mono); font-size: 10px; font-weight: 700;
+    background: var(--surface); border: 1px solid var(--line-strong); color: var(--text);
+  }
+  /* Bento KPI Strip */
+  .bento-kpi-row {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px;
+  }
+  @media (max-width: 900px) { .bento-kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .kpi-card {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+    padding: 12px 15px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    box-shadow: var(--shadow-card); cursor: pointer; transition: transform 0.14s ease, border-color 0.14s ease;
+    text-align: left; font-family: var(--font-ui);
+  }
+  .kpi-card:hover { transform: translateY(-2px); border-color: var(--indigo); }
+  .kpi-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--dim); }
+  .kpi-val { font-size: 20px; font-weight: 800; color: var(--text); font-family: var(--font-head); line-height: 1.15; margin-top: 2px; }
+  .kpi-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .kpi-ico {
+    width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center;
+    font-size: 18px; flex-shrink: 0; background: var(--surface-2); border: 1px solid var(--line);
+  }
+  /* Mode Switcher */
+  .mode-switch {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 11px;
+    background: var(--surface-2); border: 1px solid var(--line); margin-bottom: 12px;
+  }
+  .mode-btn {
+    border: none; background: transparent; color: var(--muted); padding: 7px 8px; border-radius: 8px;
+    font-size: 12px; font-weight: 700; cursor: pointer; font-family: var(--font-ui); transition: all 0.14s;
+  }
+  .mode-btn.active {
+    background: var(--surface); color: var(--indigo);
+    box-shadow: 0 2px 8px rgba(15,23,42,0.08);
+  }
+  html[data-theme="dark"] .mode-btn.active { color: var(--blue); box-shadow: 0 2px 10px rgba(0,0,0,0.45); }
+  /* Library Cards with Mini Thumbnail */
+  .job-row-flex { display: flex; gap: 10px; align-items: flex-start; }
+  .job-thumb {
+    width: 40px; height: 58px; border-radius: 7px; object-fit: cover; flex-shrink: 0;
+    background: #000; border: 1px solid var(--line);
+  }
+  .job-item { transition: transform 0.13s ease, border-color 0.13s ease, box-shadow 0.13s ease; }
+  .job-item:hover { transform: translateY(-1px); border-color: var(--indigo); box-shadow: 0 4px 12px rgba(15,23,42,0.06); }
+  .kf-tile {
+    position: relative; border-radius: 7px; overflow: hidden; cursor: pointer; padding: 0;
+    border: 2px solid transparent; background: #000; aspect-ratio: 9 / 14; transition: transform 0.12s, border-color 0.12s;
+  }
+  .kf-tile:hover { transform: translateY(-2px); border-color: var(--indigo); }
+  .kf-tile.active { border-color: var(--indigo); box-shadow: 0 0 0 2px color-mix(in srgb, var(--indigo) 30%, transparent); }
+  .kf-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .kf-time {
+    position: absolute; left: 0; right: 0; bottom: 0; padding: 2px 4px;
+    font-size: 9.5px; font-weight: 700; font-family: var(--font-mono); color: #fff;
+    background: linear-gradient(transparent, rgba(0,0,0,0.82)); text-align: center;
   }
   .brand-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; }
   .logo-mark {
@@ -2055,16 +2511,18 @@ STUDIO_HTML = """<!DOCTYPE html>
   .tab:hover { color: var(--text); }
   .tab.active { background: var(--surface-3); color: var(--text); box-shadow: inset 0 1px 0 rgba(255,255,255,0.06); }
 
-  .badges { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .badges { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   .badge {
-    display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px;
-    background: var(--surface); border: 1px solid var(--line); color: var(--muted); font-size: 12px; font-weight: 600;
+    display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 999px;
+    background: var(--surface); border: 1px solid var(--line); color: var(--muted); font-size: 11px; font-weight: 600;
   }
-  .badge.ok { color: #a7f3d0; border-color: rgba(16,185,129,0.28); background: rgba(16,185,129,0.08); }
+  .badge.ok { color: #0f766e; border-color: rgba(13,148,136,0.32); background: rgba(13,148,136,0.10); }
+  html[data-theme="dark"] .badge.ok { color: #a7f3d0; border-color: rgba(16,185,129,0.28); background: rgba(16,185,129,0.08); }
   .badge.live-pill {
-    cursor: pointer; color: #fde68a; border-color: rgba(245,158,11,0.45);
+    cursor: pointer; color: #b45309; border-color: rgba(217,119,6,0.45);
     background: rgba(245,158,11,0.14); transition: transform 0.12s;
   }
+  html[data-theme="dark"] .badge.live-pill { color: #fde68a; }
   .badge.live-pill:hover { transform: translateY(-1px); background: rgba(245,158,11,0.22); }
   .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--emerald); display: inline-block; }
   .dot.spin {
@@ -2093,11 +2551,13 @@ STUDIO_HTML = """<!DOCTYPE html>
   .stepper { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
   @media (max-width: 820px) { .stepper { grid-template-columns: repeat(3, 1fr); } }
   .step-box {
-    padding: 6px 9px; border-radius: 8px; background: #07070a; border: 1px solid var(--line);
+    padding: 6px 9px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line);
     font-size: 11px; font-weight: 600; color: var(--dim); display: flex; align-items: center; gap: 6px;
   }
-  .step-box.done { color: #86efac; border-color: rgba(16,185,129,0.28); background: rgba(16,185,129,0.07); }
-  .step-box.curr { color: #f8fafc; border-color: rgba(56,189,248,0.5); background: rgba(56,189,248,0.12); }
+  .step-box.done { color: #0f766e; border-color: rgba(13,148,136,0.32); background: rgba(13,148,136,0.09); }
+  .step-box.curr { color: var(--indigo); border-color: rgba(79,70,229,0.45); background: rgba(79,70,229,0.10); }
+  html[data-theme="dark"] .step-box.done { color: #86efac; border-color: rgba(16,185,129,0.28); background: rgba(16,185,129,0.07); }
+  html[data-theme="dark"] .step-box.curr { color: #f8fafc; border-color: rgba(56,189,248,0.5); background: rgba(56,189,248,0.12); }
 
   /* Two-Column Pro Studio Workspace */
   .grid { display: grid; grid-template-columns: 370px minmax(0, 1fr); gap: 16px; align-items: start; }
@@ -2105,7 +2565,7 @@ STUDIO_HTML = """<!DOCTYPE html>
   @media (max-width: 1060px) { .grid { grid-template-columns: 1fr; } }
   .card {
     background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
-    padding: 16px; margin-bottom: 14px; box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+    padding: 16px; margin-bottom: 14px; box-shadow: var(--shadow-card);
   }
   .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
   .card-head h2, h2.sec-h { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 700; margin: 0; }
@@ -2114,7 +2574,7 @@ STUDIO_HTML = """<!DOCTYPE html>
   label { display: block; font-size: 11.5px; font-weight: 500; color: var(--muted); margin-bottom: 4px; }
   input, select, textarea {
     width: 100%; padding: 8px 11px; border-radius: 8px; border: 1px solid var(--line-strong);
-    background: #07070b; color: var(--text); font-size: 12.5px; margin-bottom: 9px;
+    background: var(--surface-2); color: var(--text); font-size: 12.5px; margin-bottom: 9px;
     font-family: var(--font-ui); transition: border-color 0.14s, box-shadow 0.14s;
   }
   input:focus, select:focus, textarea:focus {
@@ -2145,7 +2605,7 @@ STUDIO_HTML = """<!DOCTYPE html>
   }
   .chip:hover, .chip.active { color: var(--text); border-color: var(--blue); background: rgba(56,189,248,0.14); }
 
-  .seg-wrap { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; background: #080c16; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 10px; }
+  .seg-wrap { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 10px; }
   .seg-btn { border: none; background: transparent; color: var(--muted); padding: 7px 10px; border-radius: 7px; font-size: 12px; font-weight: 600; cursor: pointer; font-family: var(--font-ui); }
   .seg-btn.active { background: var(--surface-3); color: var(--text); }
 
@@ -2160,14 +2620,22 @@ STUDIO_HTML = """<!DOCTYPE html>
   .job-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 5px; }
   .job-title { font-size: 13px; font-weight: 600; color: var(--text); line-height: 1.35; word-break: break-word; }
 
-  .pill { font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: rgba(56,189,248,0.14); color: #7dd3fc; white-space: nowrap; }
-  .pill.QA_PASSED, .pill.ready { background: rgba(16,185,129,0.16); color: #6ee7b7; }
-  .pill.FAILED, .pill.QA_FAILED { background: rgba(239,68,68,0.16); color: #fca5a5; }
-  .pill.running { background: rgba(245,158,11,0.18); color: #fde047; }
-  .pill.queued { background: rgba(99,102,241,0.20); color: #c7d2fe; }
-  .pill.paused { background: rgba(148,163,184,0.16); color: #cbd5e1; }
-  .pill.narrator { background: rgba(139,92,246,0.16); color: #ddd6fe; }
-  .pill.dialogue { background: rgba(245,158,11,0.18); color: #fde68a; }
+  .pill { font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: rgba(79,70,229,0.12); color: #4338ca; white-space: nowrap; }
+  .pill.QA_PASSED, .pill.ready { background: rgba(13,148,136,0.13); color: #0f766e; }
+  .pill.FAILED, .pill.QA_FAILED { background: rgba(225,29,72,0.12); color: #be123c; }
+  .pill.running { background: rgba(217,119,6,0.14); color: #b45309; }
+  .pill.queued { background: rgba(79,70,229,0.14); color: #4338ca; }
+  .pill.paused { background: rgba(100,116,139,0.14); color: #475569; }
+  .pill.narrator { background: rgba(124,58,237,0.12); color: #6d28d9; }
+  .pill.dialogue { background: rgba(217,119,6,0.14); color: #b45309; }
+  html[data-theme="dark"] .pill { background: rgba(56,189,248,0.14); color: #7dd3fc; }
+  html[data-theme="dark"] .pill.QA_PASSED, html[data-theme="dark"] .pill.ready { background: rgba(16,185,129,0.16); color: #6ee7b7; }
+  html[data-theme="dark"] .pill.FAILED, html[data-theme="dark"] .pill.QA_FAILED { background: rgba(239,68,68,0.16); color: #fca5a5; }
+  html[data-theme="dark"] .pill.running { background: rgba(245,158,11,0.18); color: #fde047; }
+  html[data-theme="dark"] .pill.queued { background: rgba(99,102,241,0.20); color: #c7d2fe; }
+  html[data-theme="dark"] .pill.paused { background: rgba(148,163,184,0.16); color: #cbd5e1; }
+  html[data-theme="dark"] .pill.narrator { background: rgba(139,92,246,0.16); color: #ddd6fe; }
+  html[data-theme="dark"] .pill.dialogue { background: rgba(245,158,11,0.18); color: #fde68a; }
 
   .preview-wrap { display: grid; grid-template-columns: 310px minmax(0, 1fr); gap: 18px; align-items: start; }
   @media (max-width: 900px) { .preview-wrap { grid-template-columns: 1fr; } }
@@ -2196,7 +2664,7 @@ STUDIO_HTML = """<!DOCTYPE html>
     font-size: 9.5px; font-weight: 700; color: rgba(252,165,165,0.9);
   }
   .nle-transport {
-    margin-top: 8px; padding: 7px 9px; border-radius: 9px; background: #09090d; border: 1px solid var(--line);
+    margin-top: 8px; padding: 7px 9px; border-radius: 9px; background: var(--surface-2); border: 1px solid var(--line);
     display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
   }
   .t-btn {
@@ -2205,14 +2673,14 @@ STUDIO_HTML = """<!DOCTYPE html>
   }
   .t-btn:hover, .t-btn.active { border-color: var(--blue); background: rgba(56,189,248,0.16); color: #fff; }
   .nle-timeline {
-    margin-top: 0; margin-bottom: 14px; padding: 12px; border-radius: 10px; background: #07070a; border: 1px solid var(--line);
+    margin-top: 0; margin-bottom: 14px; padding: 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line);
   }
   .tl-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
   .tl-track-label { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; color: var(--dim); text-transform: uppercase; width: 64px; flex-shrink: 0; }
   .tl-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
   .tl-lane {
     position: relative; flex: 1; display: flex; gap: 3px; min-height: 36px; padding: 3px;
-    border-radius: 7px; background: #0d0d13; border: 1px solid rgba(255,255,255,0.05); overflow-x: auto;
+    border-radius: 7px; background: var(--surface-2); border: 1px solid var(--line); overflow-x: auto;
   }
   .tl-block {
     flex: 1 0 74px; padding: 4px 7px; border-radius: 5px; cursor: pointer;
@@ -2225,7 +2693,7 @@ STUDIO_HTML = """<!DOCTYPE html>
   .tl-block.fail { border-bottom: 2px solid var(--red); }
   .tl-block.pass { border-bottom: 2px solid var(--green); }
   .tl-inspector {
-    margin-top: 10px; padding: 11px 12px; border-radius: 9px; background: #0b0b10; border: 1px solid var(--line-strong);
+    margin-top: 10px; padding: 11px 12px; border-radius: 9px; background: var(--surface-2); border: 1px solid var(--line-strong);
   }
 
   .subtabs { display: flex; gap: 6px; border-bottom: 1px solid var(--line); padding-bottom: 10px; margin-bottom: 14px; flex-wrap: wrap; }
@@ -2235,7 +2703,7 @@ STUDIO_HTML = """<!DOCTYPE html>
   }
   .subtab.active { background: var(--surface-3); border-color: var(--blue); color: var(--text); }
 
-  .beat-card { padding: 13px; border-radius: 10px; background: #08080c; border: 1px solid var(--line); margin-bottom: 10px; }
+  .beat-card { padding: 13px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); margin-bottom: 10px; }
   .beat-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
   .beat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 6px; }
   @media (max-width: 680px) { .beat-grid { grid-template-columns: 1fr 1fr; } }
@@ -2244,7 +2712,7 @@ STUDIO_HTML = """<!DOCTYPE html>
   .swatch { width: 9px; height: 9px; border-radius: 50%; display: inline-block; border: 1px solid rgba(255,255,255,0.4); }
 
   .meta-box { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-bottom: 16px; }
-  .stat-mini { padding: 11px 13px; border-radius: 11px; background: #090d17; border: 1px solid var(--line); }
+  .stat-mini { padding: 11px 13px; border-radius: 11px; background: var(--surface-2); border: 1px solid var(--line); }
   .stat-mini .k { font-size: 11px; color: var(--dim); text-transform: uppercase; font-weight: 700; letter-spacing: 0.04em; }
   .stat-mini .v { font-size: 15px; font-weight: 700; color: var(--text); margin-top: 3px; }
 
@@ -2278,20 +2746,81 @@ STUDIO_HTML = """<!DOCTYPE html>
     <button class="tab" onclick="switchTab('intel', this)">Intelligence</button>
     <button class="tab" onclick="switchTab('publish', this)">Publish &amp; Automation</button>
   </div>
-  <div class="badges" id="health-badges"></div>
+  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+    <button type="button" id="theme-toggle-btn" class="theme-toggle" onclick="toggleStudioTheme()" title="Switch Light / Dark mode">&#9790; Dark</button>
+    <div class="badges" id="health-badges"></div>
+  </div>
 </header>
 
 <main>
   <!-- Live Render & Queue Monitor (Always visible when active or queued!) -->
   <div id="render-monitor" class="monitor-card hidden"></div>
 
-  <section id="tab-studio" class="grid">
+  <section id="tab-studio">
+    <div class="bento-kpi-row">
+      <button type="button" class="kpi-card" onclick="setJobFilter('QA_PASSED', document.querySelectorAll('#job-filters .chip')[1])">
+        <div><div class="kpi-label">Ready Shorts</div><div class="kpi-val" id="kpi-ready">0</div><div class="kpi-sub" id="kpi-total">0 total in library</div></div>
+        <div class="kpi-ico">&#9989;</div>
+      </button>
+      <button type="button" class="kpi-card" onclick="setJobFilter('ACTIVE', document.querySelectorAll('#job-filters .chip')[2])">
+        <div><div class="kpi-label">Active Renders</div><div class="kpi-val" id="kpi-active">0</div><div class="kpi-sub" id="kpi-active-sub">GPU idle</div></div>
+        <div class="kpi-ico">&#9881;&#65039;</div>
+      </button>
+      <button type="button" class="kpi-card" onclick="setGenMode('r3d'); document.getElementById('r3d-title-input')?.focus()">
+        <div><div class="kpi-label">3D Explainer</div><div class="kpi-val" id="kpi-r3d">Ready</div><div class="kpi-sub">Three.js GPU &bull; 9:16</div></div>
+        <div class="kpi-ico">&#9889;</div>
+      </button>
+      <button type="button" class="kpi-card" onclick="switchTab('publish', document.querySelectorAll('.nav-pills .tab')[2])">
+        <div><div class="kpi-label">Disk &amp; Vault</div><div class="kpi-val" id="kpi-disk">--</div><div class="kpi-sub" id="kpi-vault">Loading assets...</div></div>
+        <div class="kpi-ico">&#128190;</div>
+      </button>
+    </div>
+
+    <div class="grid">
     <div>
       <div class="card">
         <div class="card-head">
           <h2>New Video Production</h2>
-          <span class="pill ready" title="Three.js 3D Engine runs 100% locally">$0 3D Engine</span>
+          <span class="pill ready" title="Zero-cost local 3D engine">$0 Local GPU</span>
         </div>
+
+        <div class="mode-switch">
+          <button type="button" class="mode-btn" id="mode-btn-r3d" onclick="setGenMode('r3d')">&#9889; 3D Explainer</button>
+          <button type="button" class="mode-btn active" id="mode-btn-full" onclick="setGenMode('full')">&#127916; Full Pipeline</button>
+        </div>
+
+        <div id="panel-r3d" class="hidden">
+          <div style="font-size:12px;color:var(--muted);margin-bottom:9px;line-height:1.4;">
+            Fast vertical <strong>9:16</strong> Three.js cutaway explainer with synced voice, procedural SFX &amp; <strong>-14 LUFS</strong> mastering. Runs locally on your RTX 3050.
+          </div>
+          <label>Video Title / Topic</label>
+          <input id="r3d-title-input" placeholder="e.g. Wi-Fi Signal Deewar Ke Paar Kaise Jaata Hai?" />
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <div>
+              <label>3D Scene Template</label>
+              <select id="r3d-template-input">
+                <option value="microwave">Microwave (Cutaway)</option>
+                <option value="wifi">Wi-Fi Waves (Room)</option>
+                <option value="starter">Starter (Blank 3D)</option>
+              </select>
+            </div>
+            <div>
+              <label>Voice (Free Edge TTS)</label>
+              <select id="r3d-voice-input">
+                <option value="hi-IN-MadhurNeural">Hindi — Madhur</option>
+                <option value="hi-IN-SwaraNeural">Hindi — Swara</option>
+                <option value="en-US-AndrewNeural">English — Andrew</option>
+                <option value="en-US-BrianNeural">English — Brian</option>
+              </select>
+            </div>
+          </div>
+          <label>Script Lines (1 sentence per line)</label>
+          <textarea id="r3d-script-input" rows="4" placeholder="Bina kisi aag ke microwave khana garam kaise karta hai?&#10;Andar ek magnetron invisible waves chhodta hai..."></textarea>
+          <button type="button" class="btn primary" id="btn-r3d-generate" style="width:100%;" onclick="submitR3dJob()">&#9889; Build 3D Explainer Short</button>
+          <div id="r3d-status-box" class="hidden" style="margin-top:9px;padding:9px 11px;border-radius:10px;background:var(--surface-2);border:1px solid var(--line);font-size:12px;"></div>
+        </div>
+
+        <div id="panel-full">
 
         <div class="sub-h"><span>1. Genre &amp; Premise</span><span class="pill" id="genre-pill">Smart Mix</span></div>
         <select id="story-mode-input" onchange="document.getElementById('genre-pill').textContent=this.options[this.selectedIndex].text.split('(')[0].trim()">
@@ -2377,15 +2906,17 @@ STUDIO_HTML = """<!DOCTYPE html>
             </div>
           </div>
         </div>
-        <div id="voice-preview-bar" class="hidden" style="margin:2px 0 10px 0;padding:8px 10px;border-radius:10px;background:#080c16;border:1px solid var(--line);">
+        <div id="voice-preview-bar" class="hidden" style="margin:2px 0 10px 0;padding:8px 10px;border-radius:10px;background:var(--surface-2);border:1px solid var(--line);">
           <div id="voice-preview-meta" class="muted" style="font-size:11px;margin-bottom:5px;"></div>
           <audio id="voice-preview-audio" controls style="width:100%;height:32px;border-radius:8px;"></audio>
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
           <div>
             <label>Engine / Style</label>
             <select id="style-input">
-              <option value="ricks_v11" selected>RicksClips V1.1 (PBR + Ink + Look3D)</option>
+              <option value="documentary_pro" selected>Documentary Pro (Blender 3D Auto + SDXL 2.5D + MotionGFX)</option>
+              <option value="hybrid_cinema">Hybrid 3D + 2.5D Cinema (Blender EEVEE)</option>
+              <option value="ricks_v11">RicksClips V1.1 (PBR + Ink + Look3D)</option>
               <option value="remotion_kit">Cartoon 3D Pro (Remotion + Style Bible)</option>
               <option value="documentary">Documentary</option>
             </select>
@@ -2397,6 +2928,17 @@ STUDIO_HTML = """<!DOCTYPE html>
               <option value="16:9">16:9 Wide</option>
             </select>
           </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px;">
+          <div>
+            <label>Target Length</label>
+            <select id="duration-input">
+              <option value="">Auto (36s Short / 90s Wide)</option>
+              <option value="30">~30s (Fast Viral Loop)</option>
+              <option value="55">~55s (Mini-Documentary)</option>
+              <option value="90">~90s (Deep Dive)</option>
+            </select>
+          </div>
           <div>
             <label>Director</label>
             <select id="ai-director-input">
@@ -2405,11 +2947,16 @@ STUDIO_HTML = """<!DOCTYPE html>
             </select>
           </div>
         </div>
+        <label style="display:flex;align-items:center;gap:7px;margin:4px 0 8px 0;font-size:12px;color:var(--text);cursor:pointer;text-transform:none;letter-spacing:0;">
+          <input type="checkbox" id="preview-only-input" style="width:auto;margin:0;accent-color:var(--amber);" />
+          Preview Keyframes First (fast check before full 30fps MP4)
+        </label>
         <div style="display:grid;grid-template-columns:1fr auto;gap:8px;margin-top:4px;">
           <button class="btn primary" id="btn-generate" onclick="submitJob()">&#10024; Generate Video</button>
           <button class="btn secondary" id="btn-random" onclick="submitJob('auto')">&#127922; Random</button>
         </div>
         <div id="queue-busy-note" class="notice hidden"></div>
+        </div>
       </div>
 
       <div class="card">
@@ -2432,6 +2979,7 @@ STUDIO_HTML = """<!DOCTYPE html>
     <div class="card" id="job-detail">
       <div class="card-head"><h2>Studio Workbench</h2></div>
       <p style="color:var(--muted);font-size:14px;">Select a project on the left or create a new story to start rendering.</p>
+    </div>
     </div>
   </section>
 
@@ -2461,7 +3009,7 @@ STUDIO_HTML = """<!DOCTYPE html>
             </div>
             <button class="btn primary" onclick="analyzeNiche()">&#128640; Analyze Niche &amp; Generate Ideas</button>
           </div>
-          <div id="niche-report-box" class="hidden" style="margin-top:12px;padding:12px;border-radius:12px;background:#080c16;border:1px solid var(--line);"></div>
+          <div id="niche-report-box" class="hidden" style="margin-top:12px;padding:12px;border-radius:12px;background:var(--surface-2);border:1px solid var(--line);"></div>
         </div>
         <div class="card">
           <div class="card-head"><h2>Add &amp; Sync Benchmark Channel</h2></div>
@@ -2500,7 +3048,7 @@ STUDIO_HTML = """<!DOCTYPE html>
             <span class="pill" id="yt-conn-pill">Checking...</span>
           </div>
           <div id="oauth-status" style="font-size:13px;line-height:1.6;color:var(--muted)">Loading...</div>
-          <div id="yt-setup-box" class="hidden" style="margin-top:12px;padding:12px;border-radius:12px;background:#080c16;border:1px solid var(--line);">
+          <div id="yt-setup-box" class="hidden" style="margin-top:12px;padding:12px;border-radius:12px;background:var(--surface-2);border:1px solid var(--line);">
             <div style="font-size:12px;color:var(--text);font-weight:700;margin-bottom:6px;">Connect Your YouTube Channel in 2 Steps</div>
             <div style="font-size:11.5px;color:var(--muted);line-height:1.5;margin-bottom:8px;">
               1. In Google Cloud Console &rarr; APIs &amp; Services &rarr; Credentials, create an <strong>OAuth Client ID (Desktop App)</strong> and download the JSON.<br/>
@@ -2534,7 +3082,7 @@ STUDIO_HTML = """<!DOCTYPE html>
             <h2>Autopilot Cycles &amp; Background Service</h2>
             <span class="pill" id="auto-status-pill">OFF</span>
           </div>
-          <div id="bg-service-box" style="margin-bottom:12px;padding:10px 12px;border-radius:10px;background:#080c16;border:1px solid var(--line);font-size:12px;"></div>
+          <div id="bg-service-box" style="margin-bottom:12px;padding:10px 12px;border-radius:10px;background:var(--surface-2);border:1px solid var(--line);font-size:12px;"></div>
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
             <span style="font-size:12px;font-weight:700;color:var(--text);">Saved Automation Cycles</span>
             <button type="button" class="btn secondary" style="padding:4px 10px;font-size:11px;" onclick="startNewCycle()">+ New Cycle</button>
@@ -2544,7 +3092,7 @@ STUDIO_HTML = """<!DOCTYPE html>
           <div id="auto-next-run" class="muted" style="font-size:12px;margin-bottom:10px;"></div>
           <label>Cycle Name</label>
           <input id="auto-cycle-name" placeholder="e.g. Evening Viral Shorts Cycle" />
-          <div id="auto-live-box" class="hidden" style="margin-bottom:12px;padding:10px 12px;border-radius:10px;background:#080c16;border:1px solid rgba(56,189,248,0.3);">
+          <div id="auto-live-box" class="hidden" style="margin-bottom:12px;padding:10px 12px;border-radius:10px;background:var(--surface-2);border:1px solid rgba(56,189,248,0.3);">
             <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px;">
               <strong id="auto-live-detail" style="color:var(--blue)">Running...</strong>
               <span class="mono" id="auto-live-pct">0%</span>
@@ -2665,7 +3213,9 @@ STUDIO_HTML = """<!DOCTYPE html>
             <div>
               <label>Engine / Style</label>
               <select id="auto-style">
-                <option value="ricks_v11" selected>RicksClips V1.1 (PBR + Ink + Look3D)</option>
+                <option value="documentary_pro" selected>Documentary Pro (Blender 3D Auto + SDXL 2.5D + MotionGFX)</option>
+                <option value="hybrid_cinema">Hybrid 3D + 2.5D Cinema (Blender EEVEE)</option>
+                <option value="ricks_v11">RicksClips V1.1 (PBR + Ink + Look3D)</option>
                 <option value="remotion_kit">Cartoon 3D Pro (Remotion + Style Bible)</option>
                 <option value="documentary">Documentary</option>
               </select>
@@ -2738,7 +3288,7 @@ STUDIO_HTML = """<!DOCTYPE html>
           <div id="pub-analytics-notice" class="notice hidden" style="margin:0 0 12px 0;"></div>
           <div id="pub-kpi-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px;margin-bottom:12px;"></div>
           <div id="pub-trends-box" class="hidden" style="display:grid;grid-template-columns:1.2fr 0.8fr;gap:10px;margin-bottom:14px;"></div>
-          <div id="pub-retention-box" class="hidden" style="margin-bottom:14px;padding:10px 12px;border-radius:10px;background:#080c16;border:1px solid var(--line);"></div>
+          <div id="pub-retention-box" class="hidden" style="margin-bottom:14px;padding:10px 12px;border-radius:10px;background:var(--surface-2);border:1px solid var(--line);"></div>
           <div id="pub-table" style="overflow-x:auto;"></div>
         </div>
 
@@ -2956,6 +3506,18 @@ function onNleTimeUpdate() {
   document.querySelectorAll('.tl-block').forEach(el => {
     el.classList.toggle('active', Boolean(active && el.dataset.beat === active.beat_id));
   });
+  // Sync Keyframe Filmstrip playhead + active tile
+  const dur = v.duration || 0;
+  const ph = document.getElementById('nle-fs-playhead');
+  if (ph && dur > 0) {
+    const pct = Math.max(0, Math.min(100, (cur / dur) * 100));
+    ph.style.left = pct + '%';
+  }
+  const tiles = document.querySelectorAll('#nle-fs-track .kf-tile');
+  if (tiles.length && dur > 0) {
+    const activeIdx = Math.max(0, Math.min(tiles.length - 1, Math.floor((cur / dur) * tiles.length)));
+    tiles.forEach((el, i) => el.classList.toggle('active', i === activeIdx));
+  }
 }
 function selectNleBeat(jobId, beatId, seekSec) {
   window._nleSelectedBeatId = beatId;
@@ -3135,8 +3697,12 @@ async function loadHealth() {
   const statusPill = act
     ? `<span class="badge live-pill" onclick="selectJob('${esc(act.job_id)}')" title="Click to inspect live render"><span class="dot spin"></span> Rendering ${esc(act.topic.slice(0, 22))} &bull; ${act.percent}%${qLen ? ` (+${qLen})` : ''}</span>`
     : `<span class="badge ok"><span class="dot"></span> Studio Idle</span>`;
+  const st = h.storage || {};
+  const dFree = st.drives_free_gb ? (st.drives_free_gb.D ?? st.drives_free_gb.C ?? '?') : '?';
+  const vCnt = st.vault_assets || 0;
   document.getElementById('health-badges').innerHTML = [
     statusPill,
+    `<span class="badge ok" onclick="purgeUploadedMedia()" style="cursor:pointer" title="Click to purge heavy MP4/clip cache from already-uploaded videos (Output: ${st.output_mb ?? 0} MB)">Vault: ${vCnt} &bull; D: ${dFree} GB free</span>`,
     `<span class="badge ${h.youtube_connected ? 'ok' : ''}" onclick="switchTab('publish', document.querySelectorAll('.tab')[2])" style="cursor:pointer" title="Open Publish & Automation">YT: ${h.youtube_connected ? 'Connected' : 'Not Linked'}</span>`,
     `<span class="badge ${h.automation_enabled ? 'ok' : ''}" onclick="switchTab('publish', document.querySelectorAll('.tab')[2])" style="cursor:pointer" title="Open Daily Autopilot">Auto: ${h.automation_running ? 'Running' : (h.automation_enabled ? 'ON' : 'OFF')}</span>`,
     `<span class="badge ${h.ffmpeg ? 'ok' : ''}">FFmpeg: ${h.ffmpeg ? 'Ready' : 'Missing'}</span>`,
@@ -3146,9 +3712,23 @@ async function loadHealth() {
   scheduleNextPoll(Boolean(act || qLen || h.automation_running));
 }
 
+async function purgeUploadedMedia() {
+  if (!confirm('Purge heavy MP4 & render cache for all already-uploaded YouTube videos? (Metadata & thumbnails stay intact.)')) return;
+  const res = await fetch('/api/storage/purge-uploaded', {method: 'POST'});
+  if (res.ok) {
+    const d = await res.json();
+    showToast(`Freed ${d.freed_mb ?? 0} MB across ${d.purged_count ?? 0} uploaded video(s).`);
+    await loadHealth();
+  }
+}
+
 function scheduleNextPoll(busy) {
   clearTimeout(pollTimer);
   pollTimer = setTimeout(async () => {
+    if (document.hidden) {
+      scheduleNextPoll(false);
+      return;
+    }
     const pubOpen = !document.getElementById('tab-publish').classList.contains('hidden');
     try {
       await Promise.all([loadHealth(), loadJobs(), pubOpen ? loadPublishAndAutomation() : Promise.resolve()]);
@@ -3157,7 +3737,7 @@ function scheduleNextPoll(busy) {
       renderMonitorBanner();
       scheduleNextPoll(false);
     }
-  }, busy ? 1800 : 6000);
+  }, busy ? 2200 : 12000);
 }
 
 function setJobFilter(f, el) {
@@ -3190,21 +3770,33 @@ function renderJobsList() {
     if (jobStatusFilter === 'PAUSED') return isPaused;
     return j.status === 'FAILED' || j.status === 'QA_FAILED';
   });
+  const readyCount = cachedJobs.filter(j => j.status === 'QA_PASSED' || j.status === 'UPLOADED').length;
+  const activeCount = cachedJobs.filter(j => j.render_progress && (j.render_progress.state === 'running' || j.render_progress.state === 'queued')).length;
+  const kr = document.getElementById('kpi-ready'); if (kr) kr.textContent = String(readyCount);
+  const kt = document.getElementById('kpi-total'); if (kt) kt.textContent = `${cachedJobs.length} total in library`;
+  const ka = document.getElementById('kpi-active'); if (ka) ka.textContent = String(activeCount);
+  const kas = document.getElementById('kpi-active-sub'); if (kas) kas.textContent = activeCount > 0 ? 'Rendering now' : 'GPU idle';
   document.getElementById('jobs-count').textContent = `${filtered.length}/${cachedJobs.length}`;
   if (!filtered.length) { list.innerHTML = '<p style="color:var(--muted);font-size:13px;">No videos match this filter.</p>'; return; }
   list.innerHTML = filtered.map(j => {
     const rp = j.render_progress;
     const isBusy = rp && (rp.state === 'running' || rp.state === 'queued');
+    const miniThumb = j.has_thumbnail ? `<img class="job-thumb" src="/api/jobs/${esc(j.job_id)}/thumbnail" alt="" loading="lazy" />` : '';
     return `
     <div class="job-item ${j.job_id === selectedJobId ? 'selected' : ''}" onclick="selectJob('${esc(j.job_id)}')">
-      <div class="job-top">
-        <div class="job-title">${esc(j.topic)}</div>
-        ${jobVisualBadge(j)}
-      </div>
-      ${rp && rp.state === 'running' ? `<div class="bar-track" style="height:5px;margin:6px 0;"><div class="bar-fill" style="width:${Math.max(5, rp.percent)}%"></div></div><div style="font-size:11px;color:var(--blue);margin-bottom:4px;">${esc(rp.detail)}</div>` : ''}
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-        <span class="mono" style="font-size:11px;color:var(--dim);">${esc(j.job_id)} &bull; ${esc(j.aspect_ratio)}</span>
-        ${!isBusy ? `<button class="danger-sm" title="Delete job" onclick="event.stopPropagation(); deleteJob('${esc(j.job_id)}')">Delete</button>` : ''}
+      <div class="job-row-flex">
+        ${miniThumb}
+        <div style="min-width:0;flex:1;">
+          <div class="job-top">
+            <div class="job-title">${esc(j.topic)}</div>
+            ${jobVisualBadge(j)}
+          </div>
+          ${rp && rp.state === 'running' ? `<div class="bar-track" style="height:5px;margin:6px 0;"><div class="bar-fill" style="width:${Math.max(5, rp.percent)}%"></div></div><div style="font-size:11px;color:var(--blue);margin-bottom:4px;">${esc(rp.detail)}</div>` : ''}
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+            <span class="mono" style="font-size:10.5px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(j.aspect_ratio)} &bull; ${esc(j.job_id)}</span>
+            ${!isBusy ? `<button class="danger-sm" title="Delete job" onclick="event.stopPropagation(); deleteJob('${esc(j.job_id)}')">Delete</button>` : ''}
+          </div>
+        </div>
       </div>
     </div>`;
   }).join('');
@@ -3239,9 +3831,10 @@ async function deleteJob(id) {
   if (!confirm(`Delete "${id}" and its files?`)) return;
   const res = await fetch(`/api/jobs/${id}`, {method: 'DELETE'});
   if (res.ok) {
-    showToast(`Deleted ${id}`);
+    const delD = await res.json().catch(() => ({}));
+    showToast(`Deleted ${id}${delD.freed_mb ? ` (freed ${delD.freed_mb} MB)` : ''}`);
     if (selectedJobId === id) { selectedJobId = null; lastJobSignature = null; }
-    await loadJobs();
+    await Promise.all([loadJobs(), loadHealth()]);
   } else {
     const d = await res.json().catch(() => ({}));
     showToast(d.detail || 'Could not delete job');
@@ -3262,7 +3855,7 @@ async function loadJobDetail(id) {
   let previewStageHtml = '';
   if (isBusy) {
     previewStageHtml = `
-      <div style="padding:26px;border-radius:14px;background:#090d17;border:1px solid rgba(56,189,248,0.35);margin-bottom:18px;">
+      <div style="padding:26px;border-radius:14px;background:var(--surface-2);border:1px solid rgba(56,189,248,0.35);margin-bottom:18px;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
           <div style="display:flex;align-items:center;gap:10px;">
             <span class="dot spin"></span>
@@ -3276,6 +3869,31 @@ async function loadJobDetail(id) {
         ${rp.percent >= 48 ? `<div style="margin-top:10px;"><button type="button" class="btn secondary" style="padding:6px 12px;font-size:12px;" onclick="switchDetailTab('frames')">&#128444; View Live Scene Frames</button></div>` : ''}
       </div>
     `;
+  } else if (j.status === 'ASSETS_READY' && !data.has_video) {
+    previewStageHtml = `
+      <div style="padding:18px;border-radius:12px;background:var(--surface-2);border:1px solid rgba(251,191,36,0.45);margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+        <div>
+          <strong style="font-size:14.5px;color:var(--amber);">&#128247; Keyframes &amp; Vision QA Ready — Waiting for Approval</strong>
+          <div style="font-size:12px;color:var(--muted);margin-top:4px;">Inspect scene keyframes in <em>Scenes &amp; Frames</em> or fix any shot via <em>AI Edit With Prompt</em>, then render full 30fps MP4.</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn secondary" onclick="switchDetailTab('frames')">&#128444; Inspect Frames</button>
+          <button type="button" class="btn primary" onclick="finalizeVideo('${esc(id)}')">&#9654; Approve &amp; Render Full MP4</button>
+        </div>
+      </div>
+    `;
+  }
+
+  const fbEvents = (data.fallbacks && Array.isArray(data.fallbacks.events)) ? data.fallbacks.events : [];
+  const va = data.voice_audit || null;
+  if (!isBusy && (fbEvents.length || (va && va.voice_engine))) {
+    const fbWarn = fbEvents.length
+      ? `<div style="font-size:12px;color:var(--amber);margin-top:4px;">&#9888; Fallbacks (${fbEvents.length}): ${fbEvents.slice(0,3).map(e => esc(e.stage + ': ' + (e.reason || e.detail || ''))).join(' • ')}</div>`
+      : '';
+    const vaLine = (va && va.voice_engine)
+      ? `<div style="font-size:12px;color:${va.passed ? 'var(--muted)' : 'var(--amber)'};">&#127908; Voice Engine: <strong>${esc(va.voice_engine)}</strong> (${va.wpm || '?'} WPM)${va.issues && va.issues.length ? ' — ' + esc(va.issues.join(', ')) : ''}</div>`
+      : '';
+    previewStageHtml += `<div style="padding:12px 16px;border-radius:10px;background:var(--surface-2);border:1px solid ${fbEvents.length ? 'rgba(251,191,36,0.4)' : 'var(--line-strong)'};margin-bottom:14px;">${vaLine}${fbWarn}</div>`;
   }
 
   const videoHtml = data.has_video && !isBusy
@@ -3300,7 +3918,19 @@ async function loadJobDetail(id) {
            </div>
          </div>
        </div>
-       <a href="/api/jobs/${esc(id)}/video" download="${esc(id)}.mp4" style="display:block;text-align:center;text-decoration:none;margin-top:8px;padding:8px;border-radius:8px;background:var(--surface-2);border:1px solid var(--line-strong);color:var(--blue);font-size:12px;font-weight:600;">&#11015; Download MP4 Video</a>`
+       <a href="/api/jobs/${esc(id)}/video" download="${esc(id)}.mp4" style="display:block;text-align:center;text-decoration:none;margin-top:8px;padding:8px;border-radius:8px;background:var(--surface-2);border:1px solid var(--line-strong);color:var(--blue);font-size:12px;font-weight:600;">&#11015; Download MP4 Video</a>
+       <div id="nle-filmstrip" class="filmstrip-wrap">
+         <div class="filmstrip-head"><span>Keyframe Timeline</span><span id="nle-fs-meta" class="mono">Loading...</span></div>
+         <div class="filmstrip-track-wrap">
+           <div id="nle-fs-playhead" class="filmstrip-playhead"></div>
+           <div id="nle-fs-track" class="filmstrip-track"></div>
+         </div>
+         <div class="kbd-strip">
+           <span><kbd>Space</kbd> Play/Pause</span>
+           <span><kbd>&larr;</kbd><kbd>&rarr;</kbd> Step Frame</span>
+           <span><kbd>D</kbd> Dark/Light</span>
+         </div>
+       </div>`
     : (!isBusy ? `<div style="padding:44px 18px;text-align:center;border:1px dashed var(--line-strong);border-radius:10px;color:var(--muted)">
          <div style="font-size:15px;font-weight:700;color:${isPaused ? 'var(--amber)' : 'var(--rose)'};margin-bottom:6px;">${isPaused ? 'Paused Mid-Pipeline' : esc(j.status)}</div>
          <div style="font-size:12px;">${esc(j.error_message || (isPaused ? 'This render was interrupted before finishing. Click Resume Render above to continue.' : 'No video rendered yet.'))}</div>
@@ -3446,7 +4076,7 @@ async function loadJobDetail(id) {
             <div class="stat-mini"><div class="k">Audio LUFS</div><div class="v mono">${data.qa && data.qa.integrated_lufs != null ? esc(data.qa.integrated_lufs) + ' dB' : 'Pending'}</div></div>
             <div class="stat-mini"><div class="k">Voice Actor</div><div class="v" style="font-size:13px">${esc((data.meta && data.meta.voice) || 'Puck')} <span class="muted" style="font-size:11px;font-weight:500;">${(data.meta && data.meta.voice_engine) ? '(' + esc(data.meta.voice_engine) + ')' : ''}</span></div></div>
           </div>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px;padding:10px 12px;border-radius:10px;background:#0a1120;border:1px solid var(--line);">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px;padding:10px 12px;border-radius:10px;background:var(--surface-2);border:1px solid var(--line);">
             <span style="font-size:12px;color:var(--muted);font-weight:600;">Edit Video Voice:</span>
             <select id="job-voice-select" style="width:auto;min-width:190px;margin:0;padding:7px 10px;font-size:12.5px;"></select>
             <button type="button" class="btn secondary" onclick="previewJobVoice()" title="Preview selected voice">&#9654; Listen</button>
@@ -3466,7 +4096,7 @@ async function loadJobDetail(id) {
               ? `<div style="margin-top:6px;font-size:12px;color:var(--green);"><strong>Highlights:</strong> ${ar.strengths.map(x => esc(x)).join(' &bull; ')}</div>`
               : '';
             return `
-            <div style="margin-bottom:14px;padding:12px 14px;border-radius:12px;background:#09101f;border:1px solid rgba(56,189,248,0.28);">
+            <div style="margin-bottom:14px;padding:12px 14px;border-radius:12px;background:var(--surface-2);border:1px solid rgba(56,189,248,0.28);">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                   <strong style="font-size:13.5px;color:var(--text);">Audience &amp; Animation Appeal Check</strong>
@@ -3500,7 +4130,7 @@ async function loadJobDetail(id) {
             const pr = data.production_review;
             if (!pr) {
               return sc ? `
-              <div style="margin-bottom:14px;padding:12px 14px;border-radius:12px;background:#0a1222;border:1px solid rgba(16,185,129,0.28);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+              <div style="margin-bottom:14px;padding:12px 14px;border-radius:12px;background:var(--surface-2);border:1px solid rgba(16,185,129,0.28);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
                 <div>
                   <strong style="font-size:13.5px;color:var(--text);">Human Director Pre-Publish Gate</strong>
                   <div style="font-size:12px;color:var(--muted);margin-top:2px;">Inspect scroll-stop hook, story loop, acting sync &amp; rendered frames before YouTube publish.</div>
@@ -3521,12 +4151,12 @@ async function loadJobDetail(id) {
               : '';
             const beatNotesHtml = (pr.beat_notes || []).length
               ? `<div style="margin-top:8px;display:flex;flex-direction:column;gap:4px;">${pr.beat_notes.slice(0, 6).map(n => `
-                  <div style="font-size:11.5px;color:var(--muted);padding:4px 8px;border-radius:6px;background:rgba(15,23,42,0.7);">
+                  <div style="font-size:11.5px;color:var(--muted);padding:4px 8px;border-radius:6px;background:var(--surface-2);">
                     <strong style="color:${n.status === 'PASS' ? 'var(--green)' : 'var(--amber)'};">[${esc(n.beat_id || '')} &bull; ${esc(n.status || 'CHECK')}]</strong> ${esc(n.note || '')}
                   </div>`).join('')}</div>`
               : '';
             return `
-            <div style="margin-bottom:14px;padding:12px 14px;border-radius:12px;background:#0a1222;border:1px solid rgba(16,185,129,0.32);">
+            <div style="margin-bottom:14px;padding:12px 14px;border-radius:12px;background:var(--surface-2);border:1px solid rgba(16,185,129,0.32);">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                   <strong style="font-size:13.5px;color:var(--text);">Human Director Pre-Publish Gate</strong>
@@ -3597,12 +4227,13 @@ async function loadJobDetail(id) {
     </div>
 
     <div id="dtab-youtube" class="${activeDetailTab==='youtube'?'':'hidden'}">
-      <div id="yt-studio-box" style="padding:14px;border-radius:12px;background:#0a1120;border:1px solid var(--line);">
+      <div id="yt-studio-box" style="padding:14px;border-radius:12px;background:var(--surface-2);border:1px solid var(--line);">
         <p style="color:var(--muted);font-size:12.5px;">Loading YouTube Studio preview &amp; editable upload metadata...</p>
       </div>
     </div>
   `;
   if (activeDetailTab === 'preview' && sc && !isBusy) loadNleTimeline(id);
+  if (data.has_video && !isBusy) loadFilmstrip(id);
   if (activeDetailTab === 'frames') loadJobFrames(id);
   if (activeDetailTab === 'youtube') loadYouTubeStudioMeta(id);
   const srcVoice = document.getElementById('voice-input');
@@ -3722,6 +4353,11 @@ async function submitJob(topicOverride=null, topicId=null) {
     const voice = voiceEl ? voiceEl.value : 'Puck';
     const aiDirEl = document.getElementById('ai-director-input');
     const use_llm_director = aiDirEl ? (aiDirEl.value === 'true') : true;
+    const prevOnlyEl = document.getElementById('preview-only-input');
+    const preview_only = Boolean(prevOnlyEl && prevOnlyEl.checked);
+    const durEl = document.getElementById('duration-input');
+    const rawDur = durEl && durEl.value ? Number(durEl.value) : null;
+    const target_duration_sec = (rawDur && Number.isFinite(rawDur)) ? rawDur : null;
     const client_token = (crypto && crypto.randomUUID) ? crypto.randomUUID() : String(now);
     const res = await fetch('/api/jobs', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -3730,6 +4366,8 @@ async function submitJob(topicOverride=null, topicId=null) {
         custom_script: custom_script || null,
         preserve_exact_script,
         use_llm_director,
+        preview_only,
+        target_duration_sec,
         topic_id: topicId,
         client_token
       })
@@ -4063,7 +4701,7 @@ async function loadJobFrames(jobId) {
   if (!res.ok) { box.innerHTML = '<p style="color:var(--red)">Could not load scene frames.</p>'; return; }
   const data = await res.json();
   const fa = data.frame_audit || {};
-  const banner = `<div style="padding:10px 12px;border-radius:10px;background:#09101f;border:1px solid rgba(56,189,248,0.28);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+  const banner = `<div style="padding:10px 12px;border-radius:10px;background:var(--surface-2);border:1px solid rgba(56,189,248,0.28);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
        <div>${fa.overall_score != null
          ? `<strong>Per-Frame MP4 Audit:</strong> <span class="pill ${fa.passed ? 'QA_PASSED' : 'QA_FAILED'}">${fa.passed ? 'PASSED' : 'NEEDS FIX'} &bull; ${fa.overall_score}/100</span> <span style="font-size:12px;color:var(--muted);margin-left:8px;">${esc(fa.summary || '')}</span>`
          : `<strong>Pre-Render &amp; Per-Frame Storyboard:</strong> <span style="font-size:12px;color:var(--muted);margin-left:6px;">Inspect poses, objects &amp; auto-heal flagged beats before upload.</span>`}</div>
@@ -4151,6 +4789,16 @@ async function autoFixFlaggedScenes(jobId) {
   await Promise.all([loadHealth(), loadJobs(), loadJobDetail(jobId)]);
 }
 
+async function finalizeVideo(id) {
+  showToast('Rendering full 30fps MP4 from approved scenes...');
+  const res = await fetch(`/api/jobs/${id}/finalize-video`, { method: 'POST' });
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) { showToast(d.detail || 'Could not start final render'); return; }
+  lastJobSignature = null;
+  activeDetailTab = 'preview';
+  await Promise.all([loadHealth(), loadJobs(), loadJobDetail(id)]);
+}
+
 async function previewJobStoryboard(jobId) {
   showToast('Rendering fast storyboard motion strips (~10s)...');
   const res = await fetch(`/api/jobs/${jobId}/preview-storyboard`, { method: 'POST' });
@@ -4217,7 +4865,7 @@ async function loadYouTubeStudioMeta(jobId) {
           </div>
         </div>
 
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px;padding:10px;border-radius:10px;background:#070c17;border:1px solid var(--line);">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px;padding:10px;border-radius:10px;background:var(--surface-2);border:1px solid var(--line);">
           <span style="font-size:12px;color:var(--muted);font-weight:600;">Thumbnail Frame (sec):</span>
           <input id="yt-thumb-sec" type="number" step="0.5" min="0" value="1.0" style="width:76px;margin:0;padding:5px 8px;font-size:12px;" />
           <button type="button" class="btn secondary" onclick="captureYtThumb('${esc(jobId)}')">&#128247; Capture Frame as Thumbnail</button>
@@ -4237,7 +4885,7 @@ async function loadYouTubeStudioMeta(jobId) {
         </div>
       </div>
 
-      <div style="padding:14px;border-radius:12px;background:#070b14;border:1px solid rgba(148,163,184,0.2);">
+      <div style="padding:14px;border-radius:12px;background:var(--surface-2);border:1px solid rgba(148,163,184,0.2);">
         <div style="font-size:11px;font-weight:700;color:var(--muted);letter-spacing:0.6px;text-transform:uppercase;margin-bottom:8px;">YouTube Shorts &amp; Studio Preview</div>
         ${chBadge}
         <div style="position:relative;border-radius:12px;overflow:hidden;border:1px solid var(--line);background:#000;max-width:260px;margin:0 auto 12px;">
@@ -4249,7 +4897,7 @@ async function loadYouTubeStudioMeta(jobId) {
         </div>
         <div id="yt-preview-title" style="font-size:14px;font-weight:700;color:var(--text);margin-bottom:6px;line-height:1.3;">${esc(d.title || '')}</div>
         <div id="yt-preview-tags" style="font-size:11.5px;color:var(--blue);margin-bottom:8px;">${(d.tags || []).slice(0, 6).map(x => '#' + esc(x)).join(' ')}</div>
-        <div id="yt-preview-desc" style="font-size:11.5px;color:var(--muted);white-space:pre-wrap;max-height:170px;overflow-y:auto;line-height:1.4;padding:8px;border-radius:8px;background:rgba(15,23,42,0.75);">${esc(d.description || '')}</div>
+        <div id="yt-preview-desc" style="font-size:11.5px;color:var(--muted);white-space:pre-wrap;max-height:170px;overflow-y:auto;line-height:1.4;padding:8px;border-radius:8px;background:var(--surface-2);">${esc(d.description || '')}</div>
       </div>
     </div>`;
 }
@@ -4571,7 +5219,7 @@ async function loadPublishAndAutomation() {
   }
 
   const chHtml = p.channel ? `
-    <div style="display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:10px;background:#080c16;border:1px solid var(--line);margin-bottom:8px;">
+    <div style="display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:10px;background:var(--surface-2);border:1px solid var(--line);margin-bottom:8px;">
       ${p.channel.avatar_url ? `<img src="${esc(p.channel.avatar_url)}" style="width:42px;height:42px;border-radius:50%;" />` : ''}
       <div>
         <div style="font-weight:700;color:var(--text);font-size:14px;">${esc(p.channel.title)} <span style="color:var(--blue);font-size:12px;">${esc(p.channel.custom_url || '')}</span></div>
@@ -4661,7 +5309,7 @@ async function loadPublishAndAutomation() {
       trendsBox.classList.remove('hidden');
       const maxDayViews = Math.max(1, ...trendRows.map(d => d.views || 0));
       const barsHtml = trendRows.length
-        ? `<div style="padding:10px;border-radius:10px;background:#080c16;border:1px solid var(--line);">
+        ? `<div style="padding:10px;border-radius:10px;background:var(--surface-2);border:1px solid var(--line);">
              <div style="font-size:11px;font-weight:700;color:var(--muted);margin-bottom:8px;">28-DAY DAILY VIEWS</div>
              <div style="display:flex;align-items:flex-end;gap:3px;height:68px;">
                ${trendRows.slice(-28).map(d => {
@@ -4672,7 +5320,7 @@ async function loadPublishAndAutomation() {
            </div>`
         : '';
       const srcHtml = srcRows.length
-        ? `<div style="padding:10px;border-radius:10px;background:#080c16;border:1px solid var(--line);">
+        ? `<div style="padding:10px;border-radius:10px;background:var(--surface-2);border:1px solid var(--line);">
              <div style="font-size:11px;font-weight:700;color:var(--muted);margin-bottom:6px;">TOP TRAFFIC SOURCES (90D)</div>
              ${srcRows.slice(0, 5).map(r => `<div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:3px;"><span>${esc(r.source.replace(/_/g,' '))}</span><strong class="mono">${Number(r.views).toLocaleString()}</strong></div>`).join('')}
            </div>`
@@ -4750,7 +5398,7 @@ async function loadPublishAndAutomation() {
   const cyclesList = document.getElementById('auto-cycles-list');
   if (cyclesList) {
     cyclesList.innerHTML = cycles.map(c => {
-      const activeBorder = window._editingCycleId === c.cycle_id ? 'border-color:var(--blue);background:#0c1427;' : '';
+      const activeBorder = window._editingCycleId === c.cycle_id ? 'border-color:var(--blue);background:var(--surface-3);' : '';
       const hh = String(c.daily_hour_utc ?? 6).padStart(2, '0');
       const mm = String(c.daily_minute_utc ?? 0).padStart(2, '0');
       const localDt = new Date();
@@ -4937,8 +5585,8 @@ function populateCycleForm(s, autoData) {
   document.getElementById('auto-story-mode').value = String(s.story_mode || 'auto');
   document.getElementById('auto-voice').value = String(s.voice || 'Puck');
   document.getElementById('auto-lang').value = String(s.language || 'hinglish');
-  const rawStyle = String(s.visual_style || 'ricks_v11');
-  document.getElementById('auto-style').value = (rawStyle === 'documentary') ? 'documentary' : 'ricks_v11';
+  const rawStyle = String(s.visual_style || 'documentary_pro');
+  document.getElementById('auto-style').value = ['documentary_pro', 'hybrid_cinema', 'ricks_v11', 'remotion_kit', 'documentary'].includes(rawStyle) ? rawStyle : 'documentary_pro';
   document.getElementById('auto-aspect').value = String(s.aspect_ratio || '9:16');
   document.getElementById('auto-niche').value = String(s.niche || '');
   const minScoreEl = document.getElementById('auto-min-score');
@@ -5184,7 +5832,133 @@ async function runDailyNow() {
   setTimeout(loadPublishAndAutomation, 800);
 }
 
+function applyStudioTheme(theme) {
+  const mode = theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', mode);
+  const btn = document.getElementById('theme-toggle-btn');
+  if (btn) btn.innerHTML = mode === 'dark' ? '&#9728; Light' : '&#9790; Dark';
+  try { localStorage.setItem('creatoros_theme', mode); } catch (_) {}
+}
+function toggleStudioTheme() {
+  const cur = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+  applyStudioTheme(cur === 'dark' ? 'light' : 'dark');
+}
+async function loadFilmstrip(jobId) {
+  const track = document.getElementById('nle-fs-track');
+  const meta = document.getElementById('nle-fs-meta');
+  if (!track || !meta) return;
+  try {
+    const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/filmstrip?count=6`);
+    const d = await res.json();
+    const frames = d.frames || [];
+    if (!frames.length) {
+      meta.textContent = 'No keyframes';
+      track.innerHTML = '';
+      return;
+    }
+    meta.textContent = `${Number(d.duration_sec || 0).toFixed(1)}s · ${frames.length} keyframes`;
+    track.innerHTML = frames.map((f, i) => `
+      <button type="button" class="kf-tile${i === 0 ? ' active' : ''}" data-kf-idx="${i}" onclick="seekFilmstrip(${Number(f.t)}, ${i})" title="Jump to ${Number(f.t).toFixed(2)}s">
+        <img src="${esc(f.url)}" alt="KF ${i + 1}" loading="lazy" />
+        <span class="kf-time">${Number(f.t).toFixed(1)}s</span>
+      </button>
+    `).join('');
+  } catch (e) {
+    meta.textContent = 'Unavailable';
+    track.innerHTML = '';
+  }
+}
+function seekFilmstrip(sec, idx) {
+  const v = document.getElementById('nle-video');
+  if (v) { v.currentTime = Number(sec) || 0; onNleTimeUpdate(); }
+  document.querySelectorAll('#nle-fs-track .kf-tile').forEach((el, i) => {
+    el.classList.toggle('active', i === idx);
+  });
+}
+
+function setGenMode(mode) {
+  const isR3d = mode === 'r3d';
+  document.getElementById('mode-btn-r3d')?.classList.toggle('active', isR3d);
+  document.getElementById('mode-btn-full')?.classList.toggle('active', !isR3d);
+  document.getElementById('panel-r3d')?.classList.toggle('hidden', !isR3d);
+  document.getElementById('panel-full')?.classList.toggle('hidden', isR3d);
+}
+async function submitR3dJob() {
+  const title = (document.getElementById('r3d-title-input')?.value || '').trim();
+  const template = document.getElementById('r3d-template-input')?.value || 'microwave';
+  const voice = document.getElementById('r3d-voice-input')?.value || 'hi-IN-MadhurNeural';
+  const raw = document.getElementById('r3d-script-input')?.value || '';
+  const script_lines = raw.split(/\\r?\\n/).map(s => s.trim()).filter(Boolean);
+  const box = document.getElementById('r3d-status-box');
+  if (!title || title.length < 3) {
+    if (box) { box.classList.remove('hidden'); box.innerHTML = '<span style="color:var(--rose);">Enter a video title (min 3 characters).</span>'; }
+    return;
+  }
+  const btn = document.getElementById('btn-r3d-generate');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch('/api/realistic3d/generate', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ title, template, voice, script_lines, vertical: true })
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (box) { box.classList.remove('hidden'); box.innerHTML = `<span style="color:var(--rose);">${esc(d.detail || 'Failed to start')}</span>`; }
+      return;
+    }
+    if (box) { box.classList.remove('hidden'); box.innerHTML = `<strong style="color:var(--indigo);">Started:</strong> ${esc(d.job_id)} — building in background...`; }
+    showToast('3D Explainer build started!');
+    pollR3dTasks();
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+async function pollR3dTasks() {
+  try {
+    const res = await fetch('/api/realistic3d/tasks');
+    const tasks = await res.json();
+    const box = document.getElementById('r3d-status-box');
+    const latest = tasks.length ? tasks[tasks.length - 1] : null;
+    if (latest && box) {
+      box.classList.remove('hidden');
+      const col = latest.ok === true ? 'var(--emerald)' : (latest.ok === false ? 'var(--rose)' : 'var(--indigo)');
+      box.innerHTML = `<strong style="color:${col};">${esc(latest.stage)}</strong> &bull; ${esc(latest.message)}`;
+      if (latest.ok === true) { loadJobs(); }
+      else if (latest.ok === null) { setTimeout(pollR3dTasks, 3000); }
+    }
+  } catch (_) {}
+}
+async function hydrateBentoKpis() {
+  try {
+    const h = await (await fetch('/api/health')).json();
+    const kd = document.getElementById('kpi-disk');
+    const kv = document.getElementById('kpi-vault');
+    const kr3 = document.getElementById('kpi-r3d');
+    if (kd && h.storage && h.storage.d_drive_free_gb != null) kd.textContent = `${Number(h.storage.d_drive_free_gb).toFixed(1)} GB`;
+    if (kv && h.storage) kv.textContent = `D: free · ${h.realistic_3d && h.realistic_3d.templates ? h.realistic_3d.templates.length : 0} 3D templates`;
+    if (kr3 && h.realistic_3d) kr3.textContent = h.realistic_3d.ready ? 'Ready' : 'Offline';
+  } catch (_) {}
+}
+document.addEventListener('keydown', (e) => {
+  const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+  if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.code === 'Space') {
+    const v = document.getElementById('nle-video');
+    if (v) { e.preventDefault(); nleTogglePlay(); }
+  } else if (e.key === 'ArrowLeft') {
+    const v = document.getElementById('nle-video');
+    if (v) { e.preventDefault(); nleStep(-1); }
+  } else if (e.key === 'ArrowRight') {
+    const v = document.getElementById('nle-video');
+    if (v) { e.preventDefault(); nleStep(1); }
+  } else if (e.key === 'd' || e.key === 'D') {
+    toggleStudioTheme();
+  }
+});
+
+applyStudioTheme((() => { try { return localStorage.getItem('creatoros_theme') || 'light'; } catch (_) { return 'light'; } })());
 loadHealth();
+hydrateBentoKpis();
 loadJobs();
 </script>
 </body>

@@ -204,3 +204,76 @@ def test_renderer_picks_gpu_script_only_when_enabled(tmp_path: Path) -> None:
     on = RicksV11Renderer(settings=Settings(workspace_dir=tmp_path, _env_file=None, CREATOROS_GPU_RENDER=True))
     assert on._render_script().name == "render_gpu.mjs"
     assert on._render_script(software=True).name == "render.mjs"
+
+
+# ------------------------------------------------------------------ human voice, HUD, skater & critique repair gates
+def test_puck_preserves_gemini_voice_for_hinglish_while_auto_stays_edge() -> None:
+    from creatoros.tts import resolve_story_voice
+
+    script, _ = _sample_v11_script()
+    puck_spec = resolve_story_voice(script, requested_voice="Puck", language="hinglish")
+    auto_spec = resolve_story_voice(script, requested_voice="auto", language="hinglish")
+    assert puck_spec["gemini_voice"] == "Puck"
+    assert str(auto_spec["gemini_voice"]).startswith("edge:hi-IN-")
+
+
+def test_no_false_brain_hud_or_stray_skateboard_puppet() -> None:
+    from creatoros.models import AlignedBeat
+    from creatoros.ricks_v11_architect import _build_story_hud_events, _sanitize_v11_puppet
+
+    beats = [
+        _beat(1, caption="Control room mein grid alert", story_objects=["control_panel"]),
+        _beat(2, caption="Traffic light green ho gayi", story_objects=["traffic_light"]),
+        _beat(3, caption="Backup battery active hui", story_objects=["backup_battery"]),
+    ]
+    sc = VideoScript(topic="Traffic Signal Grid", title_candidates=["Traffic Signal Secret Test"], description="d", hook_summary="h", beats=beats)
+    ab = [
+        AlignedBeat(beat_id="beat_1", start_sec=0.0, end_sec=3.0, duration_sec=3.0, audio_path="a.wav", subtitle_text="Control room mein"),
+        AlignedBeat(beat_id="beat_2", start_sec=3.0, end_sec=6.0, duration_sec=3.0, audio_path="a.wav", subtitle_text="Traffic light"),
+        AlignedBeat(beat_id="beat_3", start_sec=6.0, end_sec=9.0, duration_sec=3.0, audio_path="a.wav", subtitle_text="Backup battery"),
+    ]
+    huds = _build_story_hud_events(sc, ab)
+    assert not any(h.get("label") == "BRAIN FOCUS & CONTROL" for h in huds)
+    assert _sanitize_v11_puppet("skater", "Rohit", "City power grid traffic signal") == "form:standard"
+    assert _sanitize_v11_puppet("gamer", "Engineer", "City power grid traffic signal") == "form:standard"
+    assert _sanitize_v11_puppet("gamer", "Boy", "Playing video game") == "cast:gamer"
+
+
+def test_flagged_critique_always_triggers_fix_and_preserves_aircraft_cabin(tmp_path: Path) -> None:
+    from creatoros.models import AlignedBeat
+    from creatoros.pipeline import _apply_visual_critique_fixes
+
+    sc = VideoScript(
+        topic="Airplane Window Pinhole",
+        title_candidates=["Why Airplane Windows Have Pinholes"],
+        description="d",
+        hook_summary="h",
+        beats=[
+            _beat(1, narration="Passenger looks outside airplane cabin window.", setting="aircraft_cabin", biome="aircraft_cabin", camera="close_up", story_objects=["airplane_window"]),
+            _beat(2, narration="Cabin pressure builds inside aircraft.", setting="aircraft_cabin", biome="aircraft_cabin", camera="wide_shot", story_objects=["airplane_window"]),
+            _beat(3, narration="Bleed hole balances the pressure safely.", setting="xray_cutaway", biome="xray_cutaway", camera="prop_zoom", story_objects=["bleed_hole"]),
+        ],
+    )
+    ab = [
+        AlignedBeat(beat_id="beat_1", start_sec=0.0, end_sec=3.0, duration_sec=3.0, audio_path="a.wav", subtitle_text="Passenger looks outside."),
+        AlignedBeat(beat_id="beat_2", start_sec=3.0, end_sec=6.0, duration_sec=3.0, audio_path="a.wav", subtitle_text="Cabin pressure builds."),
+        AlignedBeat(beat_id="beat_3", start_sec=6.0, end_sec=9.0, duration_sec=3.0, audio_path="a.wav", subtitle_text="Bleed hole balances."),
+    ]
+    vis_crit = {
+        "overall_visual_score": 83,
+        "passed": False,
+        "flagged_beats": [
+            {
+                "beat_id": "beat_1",
+                "issue": "Character framing clipped",
+                "recommended_camera": "dramatic_zoom",
+                "recommended_setting": "airport_terminal",
+                "recommended_objects": ["airplane_window"],
+            }
+        ],
+    }
+    cfg = Settings(workspace_dir=tmp_path, _env_file=None)
+    repaired = _apply_visual_critique_fixes(sc, ab, vis_crit, settings=cfg)
+    assert len(repaired) == 1
+    assert sc.beats[0].camera == "dramatic_zoom"
+    assert sc.beats[0].biome == "aircraft_cabin"

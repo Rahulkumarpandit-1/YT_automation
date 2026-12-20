@@ -4,11 +4,32 @@ from __future__ import annotations
 
 import os
 import shutil
+import tempfile
 from pathlib import Path
 from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _configure_temp_root() -> Path | None:
+    """Keep heavy temp render dirs (Blender/FFmpeg/GPU) on D:\\AIStudio\\tmp when available."""
+    d_root = Path(r"D:\AIStudio")
+    if d_root.exists():
+        d_tmp = d_root / "tmp"
+        try:
+            d_tmp.mkdir(parents=True, exist_ok=True)
+            d_tmp_s = str(d_tmp)
+            os.environ["TMP"] = d_tmp_s
+            os.environ["TEMP"] = d_tmp_s
+            tempfile.tempdir = d_tmp_s
+            return d_tmp
+        except Exception:
+            return None
+    return None
+
+
+_configure_temp_root()
 
 
 def _discover_binary(explicit: str | None, name: str) -> Path | None:
@@ -65,6 +86,8 @@ class Settings(BaseSettings):
     gemini_model: str = Field(default="gemini-3.5-flash-lite", alias="GEMINI_MODEL")
     groq_api_key: str = Field(default="", alias="GROQ_API_KEY")
     openrouter_api_key: str = Field(default="", alias="OPENROUTER_API_KEY")
+    openrouter_model: str = Field(default="openrouter/free", alias="OPENROUTER_MODEL")
+    sarvam_api_key: str = Field(default="", alias="SARVAM_API_KEY")
 
     # Optional local Ollama
     ollama_base_url: str = Field(default="http://localhost:11434", alias="OLLAMA_BASE_URL")
@@ -82,6 +105,7 @@ class Settings(BaseSettings):
     pexels_api_key: str = Field(default="", alias="PEXELS_API_KEY")
     poly_pizza_api_key: str = Field(default="", alias="POLY_PIZZA_API_KEY")
     sketchfab_api_token: str = Field(default="", alias="SKETCHFAB_API_TOKEN")
+    meshy_api_key: str = Field(default="", alias="MESHY_API_KEY")
 
     # Optional explicit ffmpeg/ffprobe paths
     creatoros_ffmpeg_bin: str = Field(default="", alias="CREATOROS_FFMPEG_BIN")

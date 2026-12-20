@@ -206,10 +206,17 @@ def web(
     port: int = typer.Option(8000, "--port"),
 ) -> None:
     """Launch the CreatorOS Web Studio dashboard."""
+    import logging
     import uvicorn
 
     from creatoros.web import create_app
 
+    class _QuietPollFilter(logging.Filter):
+        def filter(self, record: logging.LogRecord) -> bool:
+            msg = record.getMessage()
+            return not any(p in msg and '" 200' in msg for p in ('"GET /api/jobs ', '"GET /api/health ', '"GET /api/publish/status '))
+
+    logging.getLogger("uvicorn.access").addFilter(_QuietPollFilter())
     console.print(f"[bold cyan]CreatorOS Web Studio running at[/bold cyan] http://{host}:{port}")
     uvicorn.run(create_app(Settings()), host=host, port=port, log_level="info")
 

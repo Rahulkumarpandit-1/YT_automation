@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
+  #stage { position: relative; width: 100vw; height: 100vh; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="gl"></canvas>
+  <canvas id="fx"></canvas>
+</div>
+<script>
+const DS_VERT = `#version 300 es
+in vec2 aPos; out vec2 vUv;
+void main(){ vUv = aPos * 0.5 + 0.5; gl_Position = vec4(aPos, 0.0, 1.0); }`;
+
+const DS_FRAG = `#version 300 es
+precision highp float;
+in vec2 vUv; out vec4 o;
+uniform sampler2D uPlate, uDepth;
+uniform vec2 uV, uPar;
+uniform float uZ, uRoll, uPz, uDref, uAsp, uT, uWaterAmt, uGlowAmt;
+
+vec2 toI(vec2 v){ return vec2(v.x * uAsp, v.y); }
+vec2 fromI(vec2 v){ return vec2(v.x / uAsp, v.y); }
+vec2 rot(vec2 v, float a){ float c = cos(a), s = sin(a); return vec2(c * v.x - s * v.y, s * v.x + c * v.y); }
+vec2 bwd(vec2 p, float d){
+  return uV + fromI((rot(toI(p - 0.5), -uRoll) - uPar * (d - uDref)) / (uZ * (1.0 + uPz * (d - uDref))));
+}
+float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float vn(vec2 p){
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+void main(){
+  vec2 p = vec2(vUv.x, 1.0 - vUv.y);
+  vec2 s = bwd(p, uDref);
+  for (int i = 0; i < 14; i++) {
+    float d = texture(uDepth, clamp(s, 0.001, 0.999)).r;
+    s = bwd(p, d);
+  }
+  if (uWaterAmt > 0.0) {
+    vec2 q = s * vec2(65.0, 170.0) - vec2(0.0, uT * 2.2);
+    vec2 off = (vec2(vn(q), vn(q + 17.3)) - 0.5) * uWaterAmt;
+    s += off;
+  }
+  vec2 sc = clamp(s, 0.001, 0.999);
+  vec3 c = texture(uPlate, sc).rgb;
+  // Balanced brightness & contrast lift without blowing out emissive highlights
+  c = clamp(c * 1.06 + vec3(0.015, 0.018, 0.022), 0.0, 1.0);
+  if (uGlowAmt > 0.0) {
+    float luma = dot(c, vec3(0.299, 0.587, 0.114));
+    c += c * smoothstep(0.60, 1.0, luma) * uGlowAmt;
+  }
+  // Gentle edge vignette only at extreme corners
+  float dist = length(vUv - 0.5);
+  c *= smoothstep(1.05, 0.42, dist * 0.55);
+  o = vec4(c, 1.0);
+}`;
+
+let STATE = null;
+
+function loadImg(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = (e) => reject(new Error('Failed to load ' + src));
+    img.src = src;
+  });
+}
+
+function mkTex(gl, img) {
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  return tex;
+}
+
+function easeInOut(u) {
+  return u * u * (3 - 2 * u);
+}
+
+function lerp(a, b, t) { return a + (b - a) * t; }
+
+function seededParticles(kind, count, w, h) {
+  const pts = [];
+  let seed = 1337;
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  for (let i = 0; i < count; i++) {
+    pts.push({
+      x: rnd() * w,
+      y: rnd() * h,
+      r: (kind === 'bubbles' ? 2.0 + rnd() * 5.0 : kind === 'rain' ? 1.5 + rnd() * 1.5 : 1.2 + rnd() * 2.8),
+      len: kind === 'rain' ? (18 + rnd() * 26) : 0,
+      vy: kind === 'bubbles' ? -(35 + rnd() * 65) : kind === 'embers' ? -(45 + rnd() * 85) : kind === 'rain' ? 0 : (12 + rnd() * 24),
+      vx: (rnd() - 0.5) * (kind === 'rain' ? 2 : 24),
+      alpha: 0.18 + rnd() * 0.45,
+      phase: rnd() * Math.PI * 2,
+    });
+  }
+  return pts;
+}
+
+window.__initDepthShot = async function(cfg) {
+  const glC = document.getElementById('gl');
+  const fxC = document.getElementById('fx');
+  glC.width = fxC.width = cfg.width;
+  glC.height = fxC.height = cfg.height;
+
+  const gl = glC.getContext('webgl2', { preserveDrawingBuffer: true, antialias: true });
+  if (!gl) throw new Error('WebGL2 unavailable');
+
+  const compile = (type, src) => {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+    return sh;
+  };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, DS_VERT));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, DS_FRAG));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  gl.useProgram(prog);
+
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, 'aPos');
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+  const [plateImg, depthImg] = await Promise.all([loadImg(cfg.plateUrl), loadImg(cfg.depthUrl)]);
+  const texPlate = mkTex(gl, plateImg);
+  const texDepth = mkTex(gl, depthImg);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texPlate);
+  gl.uniform1i(gl.getUniformLocation(prog, 'uPlate'), 0);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texDepth);
+  gl.uniform1i(gl.getUniformLocation(prog, 'uDepth'), 1);
+
+  const uniforms = {};
+  for (const u of ['uV','uPar','uZ','uRoll','uPz','uDref','uAsp','uT','uWaterAmt','uGlowAmt']) {
+    uniforms[u] = gl.getUniformLocation(prog, u);
+  }
+  const fxCtx = fxC.getContext('2d');
+  const pKind = cfg.particles || 'dust';
+  const pCount = pKind === 'none' ? 0 : (pKind === 'rain' ? 95 : 55);
+  const particles = seededParticles(pKind, pCount, cfg.width, cfg.height);
+  STATE = { cfg, gl, uniforms, fxCtx, particles, pKind };
+  return true;
+};
+
+window.__renderFrame = function(u, tSec) {
+  const { cfg, gl, uniforms, fxCtx, particles, pKind } = STATE;
+  const w = cfg.width, h = cfg.height;
+  const sub = Math.max(1, cfg.sub || 4);
+  const dur = Math.max(0.1, cfg.duration || 3.0);
+  const shutter = cfg.shutter || (1 / 60);
+  const cs = cfg.camStart || { vx: 0.5, vy: 0.5, lz: 0.04, pz: 0.14, px: -0.015, py: 0.0, roll: 0.0 };
+  const ce = cfg.camEnd   || { vx: 0.5, vy: 0.5, lz: 0.24, pz: 0.30, px:  0.015, py: 0.0, roll: 0.0 };
+
+  gl.viewport(0, 0, w, h);
+  gl.clearColor(0, 0, 0, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.enable(gl.BLEND);
+  gl.blendColor(0, 0, 0, 1 / sub);
+  gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE);
+
+  for (let s = 0; s < sub; s++) {
+    const dt = (s / sub - 0.5) * shutter;
+    const uu = Math.max(0, Math.min(1, u + dt / dur));
+    const e = easeInOut(uu);
+    gl.uniform2f(uniforms.uV, lerp(cs.vx, ce.vx, e), lerp(cs.vy, ce.vy, e));
+    gl.uniform2f(uniforms.uPar, lerp(cs.px, ce.px, e), lerp(cs.py, ce.py, e));
+    gl.uniform1f(uniforms.uZ, Math.exp(lerp(cs.lz, ce.lz, e)));
+    gl.uniform1f(uniforms.uRoll, lerp(cs.roll || 0, ce.roll || 0, e) * Math.PI / 180);
+    gl.uniform1f(uniforms.uPz, lerp(cs.pz, ce.pz, e));
+    gl.uniform1f(uniforms.uDref, cfg.dref ?? 0.5);
+    gl.uniform1f(uniforms.uAsp, w / h);
+    gl.uniform1f(uniforms.uT, tSec + dt);
+    gl.uniform1f(uniforms.uWaterAmt, cfg.waterAmt || 0.0);
+    gl.uniform1f(uniforms.uGlowAmt, cfg.glowAmt || 0.12);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+  gl.disable(gl.BLEND);
+
+  // Deterministic atmospheric particles / frozen rain / HUD badge
+  fxCtx.clearRect(0, 0, w, h);
+  for (const pt of particles) {
+    const frozen = cfg.freezeParticles === true;
+    const mt = frozen ? 0.0 : tSec;
+    const x = ((pt.x + pt.vx * mt + Math.sin(mt * 1.4 + pt.phase) * (frozen ? 0 : 10)) % w + w) % w;
+    const y = ((pt.y + pt.vy * mt) % h + h) % h;
+    fxCtx.save();
+    fxCtx.globalAlpha = pt.alpha;
+    if (pKind === 'rain') {
+      fxCtx.strokeStyle = 'rgba(205, 232, 255, 0.85)';
+      fxCtx.lineWidth = pt.r;
+      fxCtx.beginPath();
+      fxCtx.moveTo(x, y);
+      fxCtx.lineTo(x + 2, y + pt.len);
+      fxCtx.stroke();
+    } else if (pKind === 'bubbles') {
+      fxCtx.strokeStyle = 'rgba(180, 235, 255, 0.78)';
+      fxCtx.fillStyle = 'rgba(200, 245, 255, 0.16)';
+      fxCtx.lineWidth = 1.6;
+      fxCtx.beginPath();
+      fxCtx.arc(x, y, pt.r, 0, Math.PI * 2);
+      fxCtx.fill();
+      fxCtx.stroke();
+    } else if (pKind === 'embers') {
+      fxCtx.fillStyle = 'rgba(255, 165, 65, 0.9)';
+      fxCtx.beginPath();
+      fxCtx.arc(x, y, pt.r, 0, Math.PI * 2);
+      fxCtx.fill();
+    } else {
+      fxCtx.fillStyle = 'rgba(225, 240, 255, 0.65)';
+      fxCtx.beginPath();
+      fxCtx.arc(x, y, pt.r, 0, Math.PI * 2);
+      fxCtx.fill();
+    }
+    fxCtx.restore();
+  }
+
+  // Interactive HUD callout badge + scanner corner brackets in safe upper zone
+  const accent = cfg.accentColor || '#00e5ff';
+  const badge = (cfg.hudBadge || '').trim();
+  const pad = Math.round(w * 0.05);
+  fxCtx.save();
+  fxCtx.strokeStyle = accent;
+  fxCtx.globalAlpha = 0.55;
+  fxCtx.lineWidth = Math.max(2, Math.round(w * 0.0035));
+  const br = Math.round(w * 0.045);
+  const topY = Math.round(h * 0.09);
+  const botY = Math.round(h * 0.72);
+  // Subtle corner scanner brackets framing subject
+  fxCtx.beginPath();
+  fxCtx.moveTo(pad, topY + br); fxCtx.lineTo(pad, topY); fxCtx.lineTo(pad + br, topY);
+  fxCtx.moveTo(w - pad - br, topY); fxCtx.lineTo(w - pad, topY); fxCtx.lineTo(w - pad, topY + br);
+  fxCtx.moveTo(pad, botY - br); fxCtx.lineTo(pad, botY); fxCtx.lineTo(pad + br, botY);
+  fxCtx.moveTo(w - pad - br, botY); fxCtx.lineTo(w - pad, botY); fxCtx.lineTo(w - pad, botY - br);
+  fxCtx.stroke();
+
+  if (badge) {
+    fxCtx.globalAlpha = 0.94;
+    const fSize = Math.max(20, Math.round(w * 0.033));
+    fxCtx.font = `800 ${fSize}px "Segoe UI", Arial, sans-serif`;
+    const tw = fxCtx.measureText(badge).width;
+    const boxW = Math.min(w - pad * 2, tw + fSize * 1.9);
+    const boxH = Math.round(fSize * 1.85);
+    const bx = pad + Math.round(w * 0.015);
+    const by = Math.round(h * 0.115);
+
+    fxCtx.fillStyle = 'rgba(8, 14, 26, 0.78)';
+    fxCtx.beginPath();
+    fxCtx.roundRect(bx, by, boxW, boxH, 12);
+    fxCtx.fill();
+    fxCtx.strokeStyle = accent;
+    fxCtx.lineWidth = Math.max(2, Math.round(w * 0.003));
+    fxCtx.stroke();
+
+    // Pulsing live dot + progress line along bottom edge of badge
+    const pulse = 0.55 + 0.45 * Math.sin(tSec * 6.0);
+    fxCtx.fillStyle = accent;
+    fxCtx.globalAlpha = pulse;
+    fxCtx.beginPath();
+    fxCtx.arc(bx + fSize * 0.68, by + boxH / 2, Math.max(5, fSize * 0.22), 0, Math.PI * 2);
+    fxCtx.fill();
+
+    fxCtx.globalAlpha = 0.98;
+    fxCtx.fillStyle = '#ffffff';
+    fxCtx.textBaseline = 'middle';
+    fxCtx.fillText(badge, bx + fSize * 1.25, by + boxH / 2 + 1, boxW - fSize * 1.6);
+
+    fxCtx.fillStyle = accent;
+    fxCtx.fillRect(bx + 8, by + boxH - 4, Math.max(12, (boxW - 16) * Math.max(0.05, Math.min(1, u))), 3);
+  }
+  fxCtx.restore();
+};
+</script>
+</body>
+</html>

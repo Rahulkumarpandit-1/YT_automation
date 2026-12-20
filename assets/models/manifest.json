@@ -22,7 +22,16 @@
           0.04,
           0.0
         ]
-      }
+      },
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.68,
+        1.26,
+        0.66
+      ],
+      "has_rig": false,
+      "animations": []
     },
     "sofa": {
       "file": "sofa.glb",
@@ -43,7 +52,16 @@
           0.08,
           0.0
         ]
-      }
+      },
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        1.76,
+        0.93,
+        0.84
+      ],
+      "has_rig": false,
+      "animations": []
     },
     "desk": {
       "file": "desk.glb",
@@ -72,7 +90,16 @@
           0.0,
           0.0
         ]
-      }
+      },
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        1.55,
+        1.34,
+        0.82
+      ],
+      "has_rig": false,
+      "animations": []
     },
     "table": {
       "file": "table.glb",
@@ -92,7 +119,16 @@
           0.0,
           0.0
         ]
-      }
+      },
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        1.45,
+        0.87,
+        0.9
+      ],
+      "has_rig": false,
+      "animations": []
     },
     "bed": {
       "file": "bed.glb",
@@ -113,7 +149,16 @@
           0.15,
           0.0
         ]
-      }
+      },
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        1.35,
+        0.89,
+        2.01
+      ],
+      "has_rig": false,
+      "animations": []
     },
     "door": {
       "file": "door.glb",
@@ -135,7 +180,16 @@
           0.14,
           0.0
         ]
-      }
+      },
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        1.12,
+        2.15,
+        0.27
+      ],
+      "has_rig": false,
+      "animations": []
     },
     "bench": {
       "file": "bench.glb",
@@ -155,7 +209,16 @@
           0.05,
           0.0
         ]
-      }
+      },
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        1.65,
+        0.99,
+        0.575
+      ],
+      "has_rig": false,
+      "animations": []
     },
     "vault_safe": {
       "file": "vault_safe.glb",
@@ -176,7 +239,16 @@
           0.62,
           0.0
         ]
-      }
+      },
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        1.15,
+        1.35,
+        1.155
+      ],
+      "has_rig": false,
+      "animations": []
     },
     "car_sedan": {
       "file": "car_sedan.glb",
@@ -200,7 +272,16 @@
           0.05,
           1.57
         ]
-      }
+      },
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        2.395,
+        1.24,
+        1.38
+      ],
+      "has_rig": false,
+      "animations": []
     },
     "truck": {
       "file": "truck.glb",
@@ -224,7 +305,16 @@
           0.0,
           1.57
         ]
-      }
+      },
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        2.585,
+        1.42,
+        1.48
+      ],
+      "has_rig": false,
+      "animations": []
     },
     "helicopter": {
       "file": "helicopter.glb",
@@ -246,7 +336,16 @@
           0.0,
           1.57
         ]
-      }
+      },
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        3.275,
+        1.47,
+        2.5
+      ],
+      "has_rig": false,
+      "animations": []
     },
     "airplane": {
       "file": "airplane.glb",
@@ -269,7 +368,16 @@
           0.0,
           1.57
         ]
-      }
+      },
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        2.659,
+        0.95,
+        2.35
+      ],
+      "has_rig": false,
+      "animations": []
     },
     "rocket": {
       "file": "rocket.glb",
@@ -284,7 +392,16 @@
         "sci-fi",
         "sky"
       ],
-      "sockets": {}
+      "sockets": {},
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        1.0,
+        2.21,
+        0.72
+      ],
+      "has_rig": false,
+      "animations": []
     },
     "boat": {
       "file": "boat.glb",
@@ -307,7 +424,16 @@
           0.0,
           0.0
         ]
-      }
+      },
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        1.95,
+        1.515,
+        0.92
+      ],
+      "has_rig": false,
+      "animations": []
     },
     "tree_broadleaf": {
       "file": "tree_broadleaf.glb",
@@ -322,7 +448,16 @@
         "nature",
         "outdoor"
       ],
-      "sockets": {}
+      "sockets": {},
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        1.6,
+        2.095,
+        1.3
+      ],
+      "has_rig": false,
+      "animations": []
     },
     "lamp_post": {
       "file": "lamp_post.glb",
@@ -336,7 +471,16 @@
         "outdoor",
         "night"
       ],
-      "sockets": {}
+      "sockets": {},
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.86,
+        2.44,
+        0.44
+      ],
+      "has_rig": false,
+      "animations": []
     },
     "fountain": {
       "file": "fountain.glb",
@@ -350,7 +494,16 @@
         "plaza",
         "water"
       ],
-      "sockets": {}
+      "sockets": {},
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        1.9,
+        1.37,
+        1.9
+      ],
+      "has_rig": false,
+      "animations": []
     },
     "frog": {
       "file": "frog.glb",
@@ -363,7 +516,16 @@
         "creature",
         "nature"
       ],
-      "sockets": {}
+      "sockets": {},
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.936,
+        0.681,
+        0.828
+      ],
+      "has_rig": false,
+      "animations": []
     },
     "bird": {
       "file": "bird.glb",
@@ -380,7 +542,16 @@
         "creature",
         "nature"
       ],
-      "sockets": {}
+      "sockets": {},
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.54,
+        1.12,
+        0.9
+      ],
+      "has_rig": false,
+      "animations": []
     },
     "cat": {
       "file": "cat.glb",
@@ -395,7 +566,16 @@
         "pet",
         "indoor"
       ],
-      "sockets": {}
+      "sockets": {},
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.476,
+        0.798,
+        1.012
+      ],
+      "has_rig": false,
+      "animations": []
     },
     "robot_drone": {
       "file": "robot_drone.glb",
@@ -410,7 +590,16 @@
         "sci-fi",
         "sky"
       ],
-      "sockets": {}
+      "sockets": {},
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        1.52,
+        0.72,
+        0.81
+      ],
+      "has_rig": false,
+      "animations": []
     },
     "microphone": {
       "file": "microphone.glb",
@@ -430,7 +619,16 @@
           0.1,
           0.0
         ]
-      }
+      },
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.56,
+        1.389,
+        0.56
+      ],
+      "has_rig": false,
+      "animations": []
     },
     "camera_rig": {
       "file": "camera_rig.glb",
@@ -450,7 +648,16 @@
           -0.35,
           0.0
         ]
-      }
+      },
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.678,
+        1.195,
+        0.821
+      ],
+      "has_rig": false,
+      "animations": []
     },
     "chest": {
       "file": "chest.glb",
@@ -464,7 +671,16 @@
         "adventure",
         "money"
       ],
-      "sockets": {}
+      "sockets": {},
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.95,
+        0.79,
+        0.68
+      ],
+      "has_rig": false,
+      "animations": []
     },
     "crown": {
       "file": "crown.glb",
@@ -477,7 +693,16 @@
         "history",
         "royalty"
       ],
-      "sockets": {}
+      "sockets": {},
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.7,
+        0.44,
+        0.69
+      ],
+      "has_rig": false,
+      "animations": []
     },
     "sword": {
       "file": "sword.glb",
@@ -497,7 +722,16 @@
           0.0,
           0.0
         ]
-      }
+      },
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.36,
+        1.345,
+        0.08
+      ],
+      "has_rig": false,
+      "animations": []
     },
     "laptop": {
       "file": "laptop.glb",
@@ -511,7 +745,16 @@
         "tech",
         "office"
       ],
-      "sockets": {}
+      "sockets": {},
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.52,
+        0.379,
+        0.424
+      ],
+      "has_rig": false,
+      "animations": []
     },
     "tv_screen": {
       "file": "tv_screen.glb",
@@ -526,7 +769,16 @@
         "media",
         "indoor"
       ],
-      "sockets": {}
+      "sockets": {},
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        1.28,
+        1.17,
+        0.32
+      ],
+      "has_rig": false,
+      "animations": []
     },
     "box_crate": {
       "file": "box_crate.glb",
@@ -541,7 +793,1304 @@
         "prop",
         "shipping"
       ],
-      "sockets": {}
+      "sockets": {},
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.76,
+        0.73,
+        0.76
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "train": {
+      "file": "train.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "locomotive",
+        "railway",
+        "metro",
+        "subway_train"
+      ],
+      "tags": [
+        "vehicle",
+        "outdoor",
+        "transport"
+      ],
+      "sockets": {},
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        3.8,
+        2.425,
+        1.62
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "bridge": {
+      "file": "bridge.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "suspension_bridge",
+        "arch_bridge",
+        "footbridge",
+        "overpass"
+      ],
+      "tags": [
+        "architecture",
+        "outdoor",
+        "structure"
+      ],
+      "sockets": {
+        "deck": [
+          0.0,
+          1.2,
+          0.0,
+          0.0
+        ]
+      },
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        6.2,
+        2.965,
+        2.32
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "suv": {
+      "file": "suv.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "jeep",
+        "van",
+        "police_car",
+        "taxi_car"
+      ],
+      "tags": [
+        "vehicle",
+        "outdoor",
+        "street"
+      ],
+      "sockets": {
+        "driver_door": [
+          -0.35,
+          0.0,
+          1.15,
+          0.0
+        ]
+      },
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        3.56,
+        1.64,
+        1.92
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "motorcycle": {
+      "file": "motorcycle.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "motorbike",
+        "scooter",
+        "bike"
+      ],
+      "tags": [
+        "vehicle",
+        "outdoor",
+        "street"
+      ],
+      "sockets": {},
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        1.92,
+        1.07,
+        0.62
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "water_tower": {
+      "file": "water_tower.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "silo",
+        "storage_tank"
+      ],
+      "tags": [
+        "architecture",
+        "outdoor",
+        "town"
+      ],
+      "sockets": {},
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        2.1,
+        4.265,
+        2.1
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "street_traffic_light": {
+      "file": "street_traffic_light.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "stoplight",
+        "traffic_signal",
+        "signal_pole"
+      ],
+      "tags": [
+        "street",
+        "outdoor",
+        "mechanism"
+      ],
+      "sockets": {},
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.55,
+        3.325,
+        0.6
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "gear_assembly": {
+      "file": "gear_assembly.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "relay_box",
+        "timer_mechanism",
+        "machinery"
+      ],
+      "tags": [
+        "mechanism",
+        "science",
+        "xray_cutaway"
+      ],
+      "sockets": {},
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        1.55,
+        1.35,
+        0.52
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "clock_tower": {
+      "file": "clock_tower.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "bell_tower",
+        "town_clock"
+      ],
+      "tags": [
+        "architecture",
+        "outdoor",
+        "history"
+      ],
+      "sockets": {},
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        2.7,
+        4.925,
+        2.7
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "crushed_metal": {
+      "file": "crushed_metal.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "Barrel 01",
+        "crushed metal"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.563,
+        0.88,
+        0.563
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "crushed_metal_soda_can": {
+      "file": "crushed_metal_soda_can.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "crushed metal soda can",
+        "leather cleaner can"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": false,
+      "validation_note": "cleaner_can_swapped_for_soda_can",
+      "dims_m": [
+        0.07,
+        0.17,
+        0.07
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "globe": {
+      "file": "globe.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "globe",
+        "lightbulb 01"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        2.0,
+        2.0,
+        2.0
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "rocket_model": {
+      "file": "rocket_model.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "rocket model",
+        "vintage spacecraft instrument"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.41,
+        0.269,
+        0.204
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "crushed_can": {
+      "file": "crushed_can.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "can rusted",
+        "crushed can"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.125,
+        0.151,
+        0.125
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "crushed_steel_submarine": {
+      "file": "crushed_steel_submarine.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "crushed steel submarine",
+        "industrial coffee table"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": false,
+      "validation_note": "furniture_swapped_for_non_furniture",
+      "dims_m": [
+        0.778,
+        0.758,
+        0.638
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "massive_water_wall": {
+      "file": "massive_water_wall.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "garden hose wall mounted 01",
+        "massive water wall"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": false,
+      "validation_note": "garden_hose_swapped_for_water_wall",
+      "dims_m": [
+        0.467,
+        0.557,
+        0.312
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "dark_trench": {
+      "file": "dark_trench.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "dark trench",
+        "food avocado 01"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": false,
+      "validation_note": "avocado_swapped_for_ocean_scene",
+      "dims_m": [
+        0.095,
+        0.143,
+        0.095
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "hydraulic_press_animation": {
+      "file": "hydraulic_press_animation.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "drill press 01",
+        "hydraulic press animation"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.327,
+        1.274,
+        0.637
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "metal_cylinder": {
+      "file": "metal_cylinder.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "metal cylinder",
+        "propane tank"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.337,
+        0.554,
+        0.337
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "dark_abyss": {
+      "file": "dark_abyss.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "dark abyss",
+        "food avocado 01"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": false,
+      "validation_note": "avocado_swapped_for_ocean_scene",
+      "dims_m": [
+        0.095,
+        0.143,
+        0.095
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "deep_sea_creatures": {
+      "file": "deep_sea_creatures.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "deep sea creatures",
+        "dutch ship large 01"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": false,
+      "validation_note": "dutch_ship_swapped_for_abyss",
+      "dims_m": [
+        34.251,
+        32.079,
+        8.387
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "sonar_radar_screen": {
+      "file": "sonar_radar_screen.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "chinese screen panels",
+        "sonar radar screen"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": false,
+      "validation_note": "chinese_screen_swapped_for_radar",
+      "dims_m": [
+        1.294,
+        1.603,
+        0.377
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "ocean_floor_wireframe": {
+      "file": "ocean_floor_wireframe.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "WetFloorSign 01",
+        "ocean floor wireframe"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": false,
+      "validation_note": "wet_floor_sign_swapped_for_ocean_floor",
+      "dims_m": [
+        0.3,
+        0.63,
+        0.359
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "glowing_deep_sea_vents": {
+      "file": "glowing_deep_sea_vents.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "dutch ship large 01",
+        "glowing deep sea vents"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": false,
+      "validation_note": "dutch_ship_swapped_for_abyss",
+      "dims_m": [
+        34.251,
+        32.079,
+        8.387
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "tiny_submarine_silhouette": {
+      "file": "tiny_submarine_silhouette.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "cheiridopsis succulent",
+        "tiny submarine silhouette"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": false,
+      "validation_note": "succulent_swapped_for_submarine",
+      "dims_m": [
+        0.602,
+        0.271,
+        0.558
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "crushed_steel_submarine_hull": {
+      "file": "crushed_steel_submarine_hull.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "crushed steel submarine hull",
+        "industrial coffee table"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": false,
+      "validation_note": "furniture_swapped_for_non_furniture",
+      "dims_m": [
+        0.778,
+        0.758,
+        0.638
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "driver_frozen_mid_blink": {
+      "file": "driver_frozen_mid_blink.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "driver frozen mid blink",
+        "mid century lounge chair"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": false,
+      "validation_note": "furniture_swapped_for_non_furniture",
+      "dims_m": [
+        1.009,
+        1.169,
+        1.19
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "mid_air_falling_coffee_cup": {
+      "file": "mid_air_falling_coffee_cup.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "mid air falling coffee cup",
+        "tea set 01"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.188,
+        0.163,
+        0.268
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "bright_sunlit_street": {
+      "file": "bright_sunlit_street.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "bright sunlit street",
+        "fire hydrant"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": false,
+      "validation_note": "fire_hydrant_swapped_for_street",
+      "dims_m": [
+        0.275,
+        0.799,
+        0.318
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "rating_card": {
+      "file": "rating_card.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "postcard set 01",
+        "rating card"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": false,
+      "validation_note": "postcard_swapped_for_rating_card",
+      "dims_m": [
+        0.167,
+        0.0,
+        0.105
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "plant_illustration": {
+      "file": "plant_illustration.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "anthurium botany 01",
+        "plant illustration"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.896,
+        0.5,
+        1.142
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "microscope": {
+      "file": "microscope.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "industrial microscope",
+        "microscope"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.215,
+        0.462,
+        0.498
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "magnifying_glass": {
+      "file": "magnifying_glass.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "magnifying glass",
+        "magnifying glass 01"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.132,
+        0.272,
+        0.027
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "server_rack": {
+      "file": "server_rack.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "server rack",
+        "worn metal rack"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.915,
+        1.9,
+        0.6
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "unplugged_server_cable": {
+      "file": "unplugged_server_cable.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "garden hose wall mounted 01",
+        "unplugged server cable"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": false,
+      "validation_note": "garden_hose_swapped_for_water_wall",
+      "dims_m": [
+        0.467,
+        0.557,
+        0.312
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "electrical_breaker_panel": {
+      "file": "electrical_breaker_panel.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "electrical breaker panel",
+        "utility box 01"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.52,
+        1.12,
+        0.432
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "wall_clock": {
+      "file": "wall_clock.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "vintage telephone wall clock",
+        "wall clock"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.343,
+        0.501,
+        0.193
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "floating_coffee_mug": {
+      "file": "floating_coffee_mug.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "CoffeeCart 01",
+        "floating coffee mug"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        2.168,
+        1.718,
+        1.073
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "suspended_coffee_drops": {
+      "file": "suspended_coffee_drops.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "CoffeeCart 01",
+        "suspended coffee drops"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        2.168,
+        1.718,
+        1.073
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "desk_laptop": {
+      "file": "desk_laptop.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "SchoolDesk 01",
+        "desk laptop"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.712,
+        0.883,
+        0.546
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "mid_air_bus": {
+      "file": "mid_air_bus.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "ceiling fan",
+        "mid air bus"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        1.463,
+        0.516,
+        1.463
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "frozen_car": {
+      "file": "frozen_car.glb",
+      "license": "BlenderKit-Local",
+      "aliases": [
+        "frozen car"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        4.292,
+        1.825,
+        4.376
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "glowing_heavy_water_beaker": {
+      "file": "glowing_heavy_water_beaker.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "Barrel 02",
+        "glowing heavy water beaker"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.488,
+        0.88,
+        0.485
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "digital_clock": {
+      "file": "digital_clock.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "alarm clock 01",
+        "digital clock"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.096,
+        0.132,
+        0.174
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "wooden_bench": {
+      "file": "wooden_bench.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "painted wooden bench",
+        "wooden bench"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        1.165,
+        0.889,
+        0.497
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "wooden_bed": {
+      "file": "wooden_bed.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "vintage day bed",
+        "wooden bed"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        1.973,
+        1.127,
+        0.855
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "oil_lamp": {
+      "file": "oil_lamp.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "oil lamp",
+        "vintage oil lamp"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.22,
+        0.802,
+        0.22
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "window_frame": {
+      "file": "window_frame.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "fancy picture frame 01",
+        "window frame"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.603,
+        0.464,
+        0.02
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "medical_cabinet": {
+      "file": "medical_cabinet.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "GothicCabinet 01",
+        "medical cabinet"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        1.719,
+        2.81,
+        1.016
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "wooden_podium": {
+      "file": "wooden_podium.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "CheeseBox 01",
+        "wooden podium"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.24,
+        0.064,
+        0.107
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "street_post": {
+      "file": "street_post.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "fire hydrant",
+        "street post"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": false,
+      "validation_note": "fire_hydrant_swapped_for_street",
+      "dims_m": [
+        0.275,
+        0.799,
+        0.318
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "barometer_post": {
+      "file": "barometer_post.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "barometer post",
+        "postcard set 01"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": false,
+      "validation_note": "postcard_swapped_for_rating_card",
+      "dims_m": [
+        0.167,
+        0.0,
+        0.105
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "metal_dial": {
+      "file": "metal_dial.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "Barrel 01",
+        "metal dial"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.563,
+        0.88,
+        0.563
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "glass_cover": {
+      "file": "glass_cover.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "Lantern 01",
+        "glass cover"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.122,
+        0.294,
+        0.097
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "wooden_crate": {
+      "file": "wooden_crate.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "CheeseBox 01",
+        "wooden crate"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.24,
+        0.064,
+        0.107
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "shelves": {
+      "file": "shelves.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "GothicCabinet 01",
+        "shelves"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        1.719,
+        2.81,
+        1.016
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "rare_flowers": {
+      "file": "rare_flowers.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "celandine 01",
+        "rare flowers"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.282,
+        0.186,
+        0.307
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "forest_trees": {
+      "file": "forest_trees.glb",
+      "license": "BlenderKit-Local",
+      "aliases": [
+        "forest trees"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        10.517,
+        11.47,
+        12.404
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "rain_drops": {
+      "file": "rain_drops.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "modular metal gutter",
+        "rain drops"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        1.726,
+        1.273,
+        1.666
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "village_houses": {
+      "file": "village_houses.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "spinning wheel 01",
+        "village houses"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ],
+      "validated": true,
+      "validation_note": "verified",
+      "dims_m": [
+        0.489,
+        0.966,
+        1.025
+      ],
+      "has_rig": false,
+      "animations": []
+    },
+    "cracked_moon_crater": {
+      "file": "cracked_moon_crater.glb",
+      "license": "CC0-1.0",
+      "aliases": [
+        "cracked moon crater",
+        "moon rock 01"
+      ],
+      "tags": [
+        "dynamic",
+        "universal"
+      ]
     }
   },
   "aliases": {
@@ -581,7 +2130,7 @@
     "army_truck": "truck",
     "lorry": "truck",
     "delivery_truck": "truck",
-    "van": "truck",
+    "van": "suv",
     "helicopter": "helicopter",
     "chopper": "helicopter",
     "heli": "helicopter",
@@ -652,6 +2201,38 @@
     "crate": "box_crate",
     "parcel": "box_crate",
     "delivery_box": "box_crate",
-    "package": "box_crate"
+    "package": "box_crate",
+    "train": "train",
+    "locomotive": "train",
+    "railway": "train",
+    "metro": "train",
+    "subway_train": "train",
+    "bridge": "bridge",
+    "suspension_bridge": "bridge",
+    "arch_bridge": "bridge",
+    "footbridge": "bridge",
+    "overpass": "bridge",
+    "suv": "suv",
+    "jeep": "suv",
+    "police_car": "suv",
+    "taxi_car": "suv",
+    "motorcycle": "motorcycle",
+    "motorbike": "motorcycle",
+    "scooter": "motorcycle",
+    "bike": "motorcycle",
+    "water_tower": "water_tower",
+    "silo": "water_tower",
+    "storage_tank": "water_tower",
+    "street_traffic_light": "street_traffic_light",
+    "stoplight": "street_traffic_light",
+    "traffic_signal": "street_traffic_light",
+    "signal_pole": "street_traffic_light",
+    "gear_assembly": "gear_assembly",
+    "relay_box": "gear_assembly",
+    "timer_mechanism": "gear_assembly",
+    "machinery": "gear_assembly",
+    "clock_tower": "clock_tower",
+    "bell_tower": "clock_tower",
+    "town_clock": "clock_tower"
   }
 }

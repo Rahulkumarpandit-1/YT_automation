@@ -15,14 +15,14 @@ import { createVerbEngine } from './verbs.mjs';
 import { makeZones3d } from './zones3d.mjs';
 
 const B2T = p => new THREE.Vector3(p[0], p[2], -p[1]);          // plan is metres, Z up, Y forward (Blender) -> three is Y up, -Z forward
-const LIGHTS = {                                                 // bright vibrant directional + fill lighting across indoor & outdoor presets
-  night:    { top: '#131d40', hor: '#32457a', sun: '#c4d6ff', si: 1.55, amb: '#6278b4', ai: 1.35, dir: [-4, 9, -3], tint: '#e4ecff' },
-  morning:  { top: '#5ca3e6', hor: '#fee6be', sun: '#fff5dc', si: 2.50, amb: '#dcecff', ai: 1.50, dir: [3, 7, -6], tint: '#fff9ef' },
-  day:      { top: '#3b84df', hor: '#cbe2fa', sun: '#ffffff', si: 2.75, amb: '#dbe9fc', ai: 1.55, dir: [2, 9, -6], tint: '#ffffff' },
-  golden:   { top: '#6d5898', hor: '#ffc87d', sun: '#ffbe6e', si: 2.60, amb: '#d1c2ea', ai: 1.40, dir: [-5, 5, -7], tint: '#fff2de' },
-  sunrise:  { top: '#4b6ec4', hor: '#ffd6a1', sun: '#ffe89c', si: 2.55, amb: '#f8dfc8', ai: 1.48, dir: [4, 4, -8], tint: '#fff6ea' },
-  interior: { top: '#6b7280', hor: '#dce4ef', sun: '#fff6e3', si: 2.35, amb: '#f1f5f9', ai: 1.75, dir: [-3, 9, 5], tint: '#ffffff' },
-  studio_dark: { top: '#0c162b', hor: '#172a4f', sun: '#ffffff', si: 2.65, amb: '#93c5fd', ai: 1.55, dir: [3, 8, -4], tint: '#ffffff' },
+const LIGHTS = {                                                 // bright warm Celyxi-calibrated daylight + front-3/4 key across indoor & outdoor presets
+  night:       { top: '#182552', hor: '#3a4f8a', sun: '#d4e2ff', si: 1.75, amb: '#7b92cc', ai: 1.55, dir: [-4, 8, 5], tint: '#ebf2ff' },
+  morning:     { top: '#60a8f0', hor: '#fef0cf', sun: '#fff8e6', si: 2.55, amb: '#e6f1ff', ai: 1.75, dir: [4, 7, 6],  tint: '#fffcf4' },
+  day:         { top: '#4a93ea', hor: '#d9ebfc', sun: '#fffcf0', si: 2.70, amb: '#e6f0ff', ai: 1.85, dir: [4, 8, 6],  tint: '#fffdf7' },
+  golden:      { top: '#7a63a8', hor: '#ffd28e', sun: '#ffca7a', si: 2.65, amb: '#e4d6f4', ai: 1.65, dir: [-5, 6, 7], tint: '#fff5e4' },
+  sunrise:     { top: '#587ad1', hor: '#ffe0b2', sun: '#ffeda8', si: 2.60, amb: '#fae7d4', ai: 1.70, dir: [5, 5, 7],  tint: '#fff8ee' },
+  interior:    { top: '#7d8899', hor: '#e6ecf5', sun: '#fffaf0', si: 2.35, amb: '#f5f8fc', ai: 1.95, dir: [-3, 9, 6], tint: '#ffffff' },
+  studio_dark: { top: '#0c162b', hor: '#172a4f', sun: '#ffffff', si: 2.65, amb: '#93c5fd', ai: 1.55, dir: [3, 8, 5],  tint: '#ffffff' },
 };
 let R = null;
 
@@ -45,11 +45,11 @@ function tweenedB(who, f) {
   const st = tweened0(who, f); if (!/^m:/.test(st.pose || '')) return st;
   const MC = (R.moveCh ||= {})[who] ||= (() => { const out = []; let prev; for (const r of R.perf[who]) { if (r.state.pose !== prev) { out.push(r.f0); prev = r.state.pose; } } return out; })();
   let f0 = 0; for (const x of MC) { if (x <= f) f0 = x; else break; }
-  const T = R.film.tween || {}, out = { ...st, tw: undefined, u: undefined, idle: undefined, mt: T.ones ? (f - f0) / R.fps : Math.round((f - f0) / R.fps * 15) / 15 };   // kit_patch: "ones" = a new pose every frame (STUDIO_MOTION rule 1)
+  const T = R.film.tween || {}, mt = st.frozen ? (st.freeze_mt ?? 0.36) : (T.ones ? (f - f0) / R.fps : Math.round((f - f0) / R.fps * 15) / 15), out = { ...st, tw: undefined, u: undefined, idle: undefined, mt };   // kit_patch: "ones" = a new pose every frame (frozen locks mt!)
   // kit_patch HANDS END ON THINGS: film.json "hand_at": [{ who, f0, f1, at: [x, y, z] plan metres }] -> st.tgt = that point on this frame's card, in move-rig px
   const ha = (R.film.hand_at || []).find(h => h.who === who && f >= fr(h.f0) && f <= fr(h.f1)); if (ha) out.tgt = handTarget(who, f, out.pos, ha.at);
-  // kit_patch HEAD WOBBLE: a 5 f head-size pop (peak +7 %) on every face change (CB_RULES s5)
-  const FC = (R.faceCh || {})[who]; if (FC && (R.film.tween || {}).pop !== 0) for (const c of FC) { const d = f - c.f0; if (d >= 0 && d < 5) { out.pop = Math.round(((R.film.tween || {}).pop ?? .07) * Math.sin(Math.PI * (d + 1) / 6) * 100) / 100; break; } }
+  // kit_patch HEAD WOBBLE: a 5 f head-size pop (peak +7 %) on every face change (CB_RULES s5; disabled when frozen)
+  const FC = (R.faceCh || {})[who]; if (!st.frozen && FC && (R.film.tween || {}).pop !== 0) for (const c of FC) { const d = f - c.f0; if (d >= 0 && d < 5) { out.pop = Math.round(((R.film.tween || {}).pop ?? .07) * Math.sin(Math.PI * (d + 1) / 6) * 100) / 100; break; } }
   return out;
 }
 function handTarget(who, f, posP, at) {
@@ -286,8 +286,8 @@ window.held3dAll = f => {   // every generic held prop on frame f in plan metres
 window.moveHand = (who, f, i = 1) => { const c = R.cards[who]; if (!c) return null; const st = tweened(who, f), h = moveHands(c.entry, st); if (!h) return null; const p = h.hands[i] || h.hands[0]; return { u: (p[0] - CARD.CX) * c.k, v: (CARD.GY - p[1]) * c.k, ang: h.ang, mirror: h.mirror }; };
 const NOPOP = fc => { const n = /^k:/.test(fc || '') ? fc.slice(2) : null; return !!(n && R.film.faces_ep && R.film.faces_ep[n] && R.film.faces_ep[n].nopop); };   // kit_patch: a blink face (faces_ep nopop) is not a face change: no head pop
 function tweened0(who, f) {
-  const runs = R.perf[who], st0 = perfAt(runs, f), T = R.film.tween; if (!T || !T.frames) return st0;
-  const st = T.idle && !/^walk/.test(st0.pose || '') ? { ...st0, idle: Math.round(8 * Math.sin(f / (R.fps * (T.idle_s || 2.6)) * 2 * Math.PI + who.length)) / 8 * T.idle } : st0;   // optional slow sway (sample C): head and body breathe on a ~2.6 s cycle
+  const runs = R.perf[who], st0 = perfAt(runs, f), T = R.film.tween; if (st0.frozen || !T || !T.frames) return st0;
+  const st = T.idle && !st0.frozen && !/^walk/.test(st0.pose || '') ? { ...st0, idle: Math.round(8 * Math.sin(f / (R.fps * (T.idle_s || 2.6)) * 2 * Math.PI + who.length)) / 8 * T.idle } : st0;   // optional slow sway (sample C): head and body breathe on a ~2.6 s cycle
   const C = (R.poseCh ||= {})[who] ||= (() => { const out = []; let prev = null; for (const r of runs) { const s = r.state, k = [s.pose, s.prop, s.hand, s.dir].join('|'); if (prev && k !== prev.k) out.push({ f0: r.f0, from: { pose: prev.s.pose, prop: prev.s.prop, hand: prev.s.hand } }); if (!prev || k !== prev.k) prev = { k, s }; } return out; })();
   // face: a change between two calm kit faces ("k:...") or from the standard face is eased over T.face_frames (brows slide, eyes and mouth swap half-way)
   const FC = (R.faceCh ||= {})[who] ||= (() => { const out = []; let prev = null; for (const r of runs) { const fc = r.state.face || 'standard'; if (prev !== null && fc !== prev && !(NOPOP(fc) || NOPOP(prev))) out.push({ f0: r.f0, from: prev }); prev = fc; } return out; })();
@@ -373,6 +373,26 @@ window.setup = async (cfg) => {
     const sculpt = makeSculpt3d(THREE, scene, ctxBase);
     const ctx = { ...ctxBase, sculpt, partFx, zones: makeZones3d(THREE, scene, { ...ctxBase, sculpt }) };
     baseLight(scene, L); const built = (await mod.build(THREE, scene, film, ctx)) || {};
+    scene.traverse(obj => {
+      if (!obj || !obj.isMesh || !obj.material) return;
+      const fixMat = m => {
+        if (!m) return m;
+        if (m.map && m.map.isMaterial) return m.map;
+        if (m.normalMap && m.normalMap.isMaterial) m.normalMap = null;
+        for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'bumpMap', 'emissiveMap']) {
+          if (m[k] !== undefined && m[k] !== null && !m[k].isTexture) { m[k] = null; m.needsUpdate = true; }
+        }
+        if (m.isShaderMaterial) {
+          if (!m.uniforms || typeof m.uniforms !== 'object') return toonMat('#38bdf8');
+          for (const uk of Object.keys(m.uniforms)) {
+            const uv = m.uniforms[uk];
+            if (uv == null || typeof uv !== 'object' || !('value' in uv)) m.uniforms[uk] = { value: uv ?? 0 };
+          }
+        }
+        return m;
+      };
+      obj.material = Array.isArray(obj.material) ? obj.material.map(fixMat) : fixMat(obj.material);
+    });
     R.places[name] = { scene, L, set, update: k3.finish(renderer, built.update), anchors: built.anchors || {} };
     // lamps bloom (Rick: every lamp, headlight and lens glows): a soft additive halo on each lit lens or globe, depth-tested so things in front hide it
     scene.updateMatrixWorld(true); const lamps = []; scene.traverse(o => { if (o.isMesh && o.userData.role === 'lamp' && /lens|globe/.test(o.name) && !/halo/.test(o.name)) lamps.push(o); });
@@ -396,15 +416,16 @@ window.setup = async (cfg) => {
 
 function toonMat(color, opt = {}) {                                                  // 3-step toon shading shared by every set
   if (!toonMat.g) { const d = new Uint8Array([110, 110, 110, 255, 190, 190, 190, 255, 255, 255, 255, 255]); toonMat.g = new THREE.DataTexture(d, 3, 1, THREE.RGBAFormat); toonMat.g.minFilter = toonMat.g.magFilter = THREE.NearestFilter; toonMat.g.needsUpdate = true; }
-  return new THREE.MeshToonMaterial({ color, gradientMap: toonMat.g, ...opt });
+  const c = (color && typeof color === 'object' && !color.isColor && 'color' in color) ? ((opt = { ...color, ...opt }), color.color) : color;
+  return new THREE.MeshToonMaterial({ color: c ?? '#cbd5e1', gradientMap: toonMat.g, ...opt });
 }
 function baseLight(scene, L) {
   const sky = new THREE.Mesh(new THREE.SphereGeometry(400, 24, 16), new THREE.MeshBasicMaterial({ side: THREE.BackSide, vertexColors: true, fog: false, toneMapped: false }));
   const top = new THREE.Color(L.top), hor = new THREE.Color(L.hor), pos = sky.geometry.attributes.position, col = [];
   for (let i = 0; i < pos.count; i++) { const t = Math.max(0, Math.min(1, pos.getY(i) / 400 * 2.2)), c = hor.clone().lerp(top, Math.pow(t, .7)); col.push(c.r, c.g, c.b); }
   sky.geometry.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); sky.userData.noExport = true; scene.add(sky);
-  scene.fog = new THREE.Fog(L.hor, 30, 260);                                          // fog = horizon colour, so far things sink into the sky
-  scene.add(new THREE.HemisphereLight(L.amb, '#6b6258', L.ai));
+  scene.fog = new THREE.Fog(L.hor, 18, 125);                                          // misty horizon depth so distant hills fade cleanly into the sky
+  scene.add(new THREE.HemisphereLight(L.amb, '#a89984', L.ai));
   const sun = new THREE.DirectionalLight(L.sun, L.si); sun.position.set(...L.dir).multiplyScalar(3); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
   Object.assign(sun.shadow.camera, { left: -14, right: 14, top: 14, bottom: -14, near: .5, far: 90 }); sun.shadow.bias = -.0008; sun.shadow.radius = 3; scene.add(sun);
 }
@@ -485,7 +506,12 @@ window.renderFrame = async (f, opt = {}) => {
         st.lie_art = L.art; if (L.art === 'side') st.dir = L.dir; st.view = L.art === 'side' ? 'side' : lie === 'front' ? 'back' : 'front';
         const hr = card.m.headPx * card.k * .5;
         placeLying(THREE, R.camera, card.mesh, L, { centre: pos.clone(), lie, len, hc: h * .5, lift: st.lie_lift != null ? h * st.lie_lift : hr * .95, bodyN: h / (CARD.H * card.k), wN: card.m.headPx * .5 / CARD.W, floorY: pos.y });
-        card.blob.position.set(pos.x, pos.y + .012, pos.z); card.blob.rotation.set(-Math.PI / 2, 0, yaw * Math.PI / 180); card.blob.scale.set(len * .52, hr * .9, 1); } }   // side: head away from the facing side (back) or toward it (front); lifted by half the body so it rests ON the floor   // CB 2026-11-10: NEVER squash a character: the card also tips to the lens, so a high or low camera still sees the full silhouette
+        card.blob.position.set(pos.x, pos.y + .012, pos.z); card.blob.rotation.set(-Math.PI / 2, 0, yaw * Math.PI / 180); card.blob.scale.set(len * .52, hr * .9, 1); }
+      else {
+        if (st.tilt_x) card.mesh.rotation.x += Number(st.tilt_x) || 0;
+        if (st.submerge) card.mesh.position.y -= Number(st.submerge) || 0;
+      }
+    }   // side: head away from the facing side (back) or toward it (front); lifted by half the body so it rests ON the floor   // CB 2026-11-10: NEVER squash a character: the card also tips to the lens, so a high or low camera still sees the full silhouette
     const dist = R.camera.position.distanceTo(pos), px = CARD.H * card.k / dist * (R.H / (2 * Math.tan(c.fov_v * Math.PI / 360)));
     const scale = [.25, .5, 1, 2].find(s => s * CARD.H >= px * 1.2) || 2;                                               // drawing resolution follows the card's size on screen, so close-ups stay sharp
     const key = stateKey(who, st), tex = await texture(key, svgFor(card.entry, st), scale);
@@ -1003,7 +1029,7 @@ function initLook() {
     fragmentShader: `uniform sampler2D tC, tD, tM, tB; uniform float near, far, focus, dof, bloom, vig, ink, grade; uniform vec2 res; varying vec2 vUv;
       float dist(vec2 uv){ float z = texture2D(tD, uv).x; return (near * far) / ((far - near) * z - far) * -1.; }
       float fc = 1e9;
-      float coc(float d){ return smoothstep(.1, 1., abs(1. - fc / d)) * res.y * .0068 * dof; }       // pixels; the far set and anything close to the lens go soft
+      float coc(float d){ return smoothstep(.1, 1., abs(1. - fc / d)) * res.y * .0115 * dof; }       // pixels; the far set and anything close to the lens go soft
       vec3 neutral(vec3 c){ float s = .76, x = min(c.r, min(c.g, c.b)), off = x < .08 ? x - 6.25 * x * x : .04; c -= off; float p = max(c.r, max(c.g, c.b)); if (p < s) return c; float d = 1. - s, np = 1. - d * d / (p + d - s); c *= np / p; float g = 1. - 1. / (.15 * (p - np) + 1.); return mix(c, vec3(np), g); }
       vec3 srgb(vec3 c){ c = clamp(c, 0., 1.); return mix(c * 12.92, 1.055 * pow(c, vec3(1. / 2.4)) - .055, step(.0031308, c)); }
       void main(){
@@ -1030,7 +1056,7 @@ function initLook() {
         // GradeEffect: prevent crushed blacks on set geometry & warm/violet shadow tint matching cartoon-3d-short Style Bible
         if (grade > 0.01 && m < 0.5) {
           float lum = dot(tm, vec3(0.2126, 0.7152, 0.0722));
-          vec3 graded = tm + vec3(0.014, 0.008, 0.026) * (1.0 - smoothstep(0.0, 0.34, lum));
+          vec3 graded = tm + vec3(0.018, 0.020, 0.016) * (1.0 - smoothstep(0.0, 0.36, lum));
           tm = mix(tm, graded, 0.85 * grade * (1.0 - m));
         }
         vec2 q = (vUv - .5) * vec2(res.x / res.y, 1.) * 1.55; tm *= 1. - .3 * vig * smoothstep(.35, 1.05, length(q));
@@ -1075,7 +1101,7 @@ function renderLook(pl, f, t) {
   rd.setRenderTarget(L.mask); rd.setClearColor(0x000000, 1); rd.clear(); const bg = pl.scene.background; pl.scene.background = null; pl.scene.overrideMaterial = L.black; rd.render(pl.scene, cam); pl.scene.overrideMaterial = null;
   for (const m of seeThru) m.visible = true;
   for (const [o, v] of vis) o.visible = v; if (dust) dust.visible = false;
-  const swaps = []; for (const cd of Object.values(R.cards)) { if (cd.mesh.parent !== pl.scene || !cd.mesh.visible) continue; cd.maskMat ||= new THREE.ShaderMaterial({ uniforms: { map: { value: null } }, side: THREE.DoubleSide, vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }', fragmentShader: 'uniform sampler2D map; varying vec2 vUv; void main(){ if (texture2D(map, vUv).a < .5) discard; gl_FragColor = vec4(1.); }' }); cd.maskMat.uniforms.map.value = cd.mesh.material.map; swaps.push([cd.mesh, cd.mesh.material]); cd.mesh.material = cd.maskMat; }
+  const swaps = []; for (const cd of Object.values(R.cards)) { if (cd.mesh.parent !== pl.scene || !cd.mesh.visible || !cd.mesh.material || !cd.mesh.material.map) continue; cd.maskMat ||= new THREE.ShaderMaterial({ uniforms: { map: { value: null } }, side: THREE.DoubleSide, vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }', fragmentShader: 'uniform sampler2D map; varying vec2 vUv; void main(){ if (texture2D(map, vUv).a < .5) discard; gl_FragColor = vec4(1.); }' }); cd.maskMat.uniforms.map.value = cd.mesh.material.map; swaps.push([cd.mesh, cd.mesh.material]); cd.mesh.material = cd.maskMat; }
   const ac = rd.autoClear; rd.autoClear = false; cam.layers.set(1); rd.clearColor(); rd.render(pl.scene, cam); cam.layers.set(0); rd.autoClear = ac;
   for (const [m, mt] of swaps) m.material = mt; pl.scene.background = bg; for (const [o, v] of vis) o.visible = v;
   L.q.material = L.brightMat; L.brightMat.uniforms.tC.value = L.scene.texture; rd.setRenderTarget(L.bright); rd.render(L.quad, L.cam);

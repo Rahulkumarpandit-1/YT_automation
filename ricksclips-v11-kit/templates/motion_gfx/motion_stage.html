@@ -1,0 +1,720 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: transparent;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<script>
+(() => {
+  const canvas = document.getElementById('stage');
+  const ctx = canvas.getContext('2d');
+  let CFG = null;
+
+  const clamp01 = (v) => Math.max(0, Math.min(1, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const easeOutCubic = (t) => 1 - Math.pow(1 - clamp01(t), 3);
+  const easeInOutCubic = (t) => {
+    t = clamp01(t);
+    return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  };
+  const easeOutBack = (t) => {
+    t = clamp01(t);
+    const c1 = 1.70158, c3 = c1 + 1;
+    return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+  };
+
+  function hexToRgba(hex, alpha) {
+    const clean = (hex || '#38BDF8').replace('#', '');
+    const num = parseInt(clean.length === 3 ? clean.replace(/(.)/g, '$1$1') : clean, 16);
+    const r = (num >> 16) & 255, g = (num >> 8) & 255, b = num & 255;
+    return `rgba(${r},${g},${b},${alpha})`;
+  }
+
+  function drawBackdrop(w, h, bible, u, transparent) {
+    ctx.clearRect(0, 0, w, h);
+    if (transparent) return;
+
+    const grad = ctx.createRadialGradient(w * 0.5, h * 0.42, w * 0.05, w * 0.5, h * 0.5, Math.max(w, h) * 0.85);
+    grad.addColorStop(0, bible.surface_hex || '#0F172A');
+    grad.addColorStop(1, bible.bg_hex || '#060A14');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle moving coordinate grid
+    ctx.save();
+    ctx.strokeStyle = hexToRgba(bible.muted_hex || '#94A3B8', 0.08);
+    ctx.lineWidth = 1;
+    const step = Math.round(Math.min(w, h) / 14);
+    const driftY = (u * step * 0.5) % step;
+    for (let x = 0; x < w; x += step) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+    }
+    for (let y = -step; y < h + step; y += step) {
+      ctx.beginPath(); ctx.moveTo(0, y + driftY); ctx.lineTo(w, y + driftY); ctx.stroke();
+    }
+    ctx.restore();
+
+    // Subtle starfield dust for documentary polish
+    ctx.save();
+    for (let i = 0; i < 42; i++) {
+      const px = ((i * 7919) % 1000) / 1000 * w;
+      const py = (((i * 6271) % 1000) / 1000 * h + u * (18 + (i % 5) * 8)) % h;
+      const r = 0.8 + (i % 3) * 0.65;
+      ctx.fillStyle = hexToRgba(bible.text_hex || '#F8FAFC', 0.14 + (i % 4) * 0.07);
+      ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  const fontSans = (b) => {
+    const fd = b && b.font_display;
+    if (fd && !['Space Grotesk', 'Merriweather', 'Inter'].includes(fd)) return fd;
+    return "'Segoe UI', 'Trebuchet MS', system-ui, sans-serif";
+  };
+
+  function drawTopHUD(w, h, bible, u, params) {
+    let title = String(params.stat_label || params.headline || '').trim();
+    title = title.replace(/^(?:show|explain|contrast|demonstrate|illustrate|reveal)\s+(?:that\s+|the\s+)?/i, '');
+    const metric = String(params.stat_value || params.speed_label || '').trim();
+    const fDisp = fontSans(bible);
+    const fMono = "'Consolas', 'Cascadia Mono', monospace";
+    const padX = w * 0.07;
+
+    if (title && title.length <= 34) {
+      ctx.save();
+      ctx.font = `600 ${Math.round(w * 0.025)}px ${fMono}`;
+      ctx.fillStyle = hexToRgba(bible.accent_hex || '#38BDF8', 0.92);
+      ctx.fillText(title.toUpperCase().slice(0, 32), padX, h * 0.085);
+      ctx.restore();
+    }
+    if (metric) {
+      const cardY = h * 0.105;
+      const boxW = Math.min(w * 0.86, Math.max(w * 0.42, metric.length * w * 0.032 + 48));
+      const boxH = h * 0.062;
+      ctx.save();
+      ctx.fillStyle = hexToRgba(bible.surface_hex || '#0F172A', 0.78);
+      ctx.strokeStyle = hexToRgba(bible.accent_hex || '#38BDF8', 0.55);
+      ctx.lineWidth = 2;
+      roundRect(ctx, padX, cardY, boxW, boxH, 12);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = `700 ${Math.round(w * 0.044)}px ${fDisp}`;
+      ctx.fillStyle = bible.text_hex || '#F8FAFC';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(metric), padX + 18, cardY + boxH / 2);
+      ctx.restore();
+    }
+  }
+
+  function roundRect(c, x, y, w, h, r) {
+    c.beginPath();
+    c.moveTo(x + r, y);
+    c.lineTo(x + w - r, y);
+    c.quadraticCurveTo(x + w, y, x + w, y + r);
+    c.lineTo(x + w, y + h - r);
+    c.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    c.lineTo(x + r, y + h);
+    c.quadraticCurveTo(x, y + h, x, y + h - r);
+    c.lineTo(x, y + r);
+    c.quadraticCurveTo(x, y, x + r, y);
+    c.closePath();
+  }
+
+  function drawArrow(x1, y1, x2, y2, color, width, label, fontPx) {
+    const ang = Math.atan2(y2 - y1, x2 - x1);
+    const head = Math.max(12, width * 3.2);
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = width;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 14;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - head * Math.cos(ang - 0.42), y2 - head * Math.sin(ang - 0.42));
+    ctx.lineTo(x2 - head * Math.cos(ang + 0.42), y2 - head * Math.sin(ang + 0.42));
+    ctx.closePath();
+    ctx.fill();
+
+    if (label) {
+      ctx.shadowBlur = 0;
+      ctx.font = `700 ${fontPx || 22}px Consolas, monospace`;
+      const goRight = (x2 - x1) >= 0;
+      ctx.textAlign = goRight ? 'left' : 'right';
+      const cw = canvas.width || 1080;
+      const pad = cw * 0.05;
+      const safeMaxW = cw * 0.94;
+      let tx = x2 + (goRight ? 16 : -16);
+      if (goRight && tx + label.length * 14 > safeMaxW) {
+        ctx.textAlign = 'right';
+        tx = Math.min(safeMaxW, Math.max(pad, x2));
+      } else if (!goRight && tx - label.length * 14 < pad) {
+        ctx.textAlign = 'left';
+        tx = Math.max(pad, x2);
+      }
+      ctx.fillText(label, tx, y2 + ((y2 - y1) >= 0 ? 22 : -14));
+    }
+    ctx.restore();
+  }
+
+  function drawCallout(ax, ay, bx, by, text, bible, w) {
+    const padX = w * 0.06;
+    const goRight = bx >= ax;
+    const shelfEnd = goRight ? Math.min(w - padX, bx + 28) : Math.max(padX, bx - 28);
+    ctx.save();
+    ctx.strokeStyle = hexToRgba(bible.accent_hex || '#38BDF8', 0.85);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(bx, by);
+    ctx.lineTo(shelfEnd, by);
+    ctx.stroke();
+    ctx.fillStyle = bible.accent_hex || '#38BDF8';
+    ctx.beginPath(); ctx.arc(ax, ay, 5, 0, Math.PI * 2); ctx.fill();
+
+    ctx.font = `600 ${Math.round(w * 0.026)}px Consolas, monospace`;
+    ctx.fillStyle = bible.text_hex || '#F8FAFC';
+    // Always place callout label neatly inside safe margins without overflow
+    if (goRight) {
+      ctx.textAlign = 'right';
+      ctx.fillText(String(text), w - padX, by - 10);
+    } else {
+      ctx.textAlign = 'left';
+      ctx.fillText(String(text), padX, by - 10);
+    }
+    ctx.restore();
+  }
+
+  // 1. ORBITAL MECHANICS
+  function renderOrbitalMechanics(w, h, u, bible, p) {
+    const cx = w * lerp(0.42, 0.34, easeInOutCubic(u));
+    const cy = h * lerp(0.48, 0.46, easeInOutCubic(u));
+    const rx = Math.min(w, h) * 0.36;
+    const ry = rx * 0.72;
+    const vanishAt = Number(p.vanish_at ?? 0.32);
+    const snapAt = Number(p.gravity_snap_at ?? 0.62);
+
+    // Orbit track
+    ctx.save();
+    ctx.setLineDash([8, 8]);
+    ctx.strokeStyle = hexToRgba(bible.muted_hex || '#94A3B8', u > snapAt ? 0.25 : 0.52);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    // Sun OR vanishing echo
+    const sunR = Math.min(w, h) * 0.088;
+    const sunAlive = u < vanishAt;
+    if (sunAlive) {
+      const pulse = 1 + 0.04 * Math.sin(u * 28);
+      const sg = ctx.createRadialGradient(cx, cy, 4, cx, cy, sunR * 2.3);
+      sg.addColorStop(0, '#FFFBEB');
+      sg.addColorStop(0.32, bible.secondary_hex || '#FBBF24');
+      sg.addColorStop(0.7, hexToRgba(bible.warn_hex || '#F59E0B', 0.32));
+      sg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = sg;
+      ctx.beginPath(); ctx.arc(cx, cy, sunR * 2.3 * pulse, 0, Math.PI * 2); ctx.fill();
+
+      ctx.fillStyle = '#FEF3C7';
+      ctx.beginPath(); ctx.arc(cx, cy, sunR * 0.75, 0, Math.PI * 2); ctx.fill();
+    } else {
+      const fadeOut = clamp01((u - vanishAt) / 0.14);
+      ctx.save();
+      ctx.setLineDash([6, 6]);
+      ctx.strokeStyle = hexToRgba(bible.warn_hex || '#F59E0B', 0.65 - 0.35 * fadeOut);
+      ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(cx, cy, sunR * 0.78, 0, Math.PI * 2); ctx.stroke();
+      ctx.font = `700 ${Math.round(w * 0.026)}px Consolas, monospace`;
+      ctx.fillStyle = bible.warn_hex || '#F59E0B';
+      ctx.textAlign = 'center';
+      ctx.fillText('SUN VANISHED', cx, cy + sunR * 1.15);
+      ctx.restore();
+
+      // Expanding Light & Gravity Wavefront moving at c!
+      const waveT = clamp01((u - vanishAt) / Math.max(0.05, snapAt - vanishAt));
+      const waveR = lerp(sunR * 0.78, rx * 1.18, waveT);
+      ctx.save();
+      ctx.strokeStyle = hexToRgba(bible.accent_hex || '#38BDF8', 0.85 * (1 - waveT * 0.35));
+      ctx.lineWidth = 3.5;
+      ctx.shadowColor = bible.accent_hex || '#38BDF8';
+      ctx.shadowBlur = 16;
+      ctx.beginPath(); ctx.ellipse(cx, cy, waveR, waveR * 0.72, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
+
+    // Photon pulses before disappearance
+    if (sunAlive) {
+      for (let k = 0; k < 3; k++) {
+        const pr = ((u * 4 + k / 3) % 1) * rx;
+        ctx.strokeStyle = hexToRgba('#FDE68A', 0.35 * (1 - pr / rx));
+        ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.ellipse(cx, cy, pr, pr * 0.72, 0, 0, Math.PI * 2); ctx.stroke();
+      }
+    }
+
+    // Earth position: orbits cleanly until snapAt, then flies straight along tangent!
+    const snapAngle = 0.55;
+    let ex, ey, vxDir = -Math.sin(snapAngle) * rx, vyDir = Math.cos(snapAngle) * ry;
+    const lenV = Math.hypot(vxDir, vyDir) || 1;
+    vxDir /= lenV; vyDir /= lenV;
+    if (u <= snapAt) {
+      const ang = lerp(-1.1, snapAngle, u / snapAt);
+      ex = cx + Math.cos(ang) * rx;
+      ey = cy + Math.sin(ang) * ry;
+    } else {
+      const flyT = easeInOutCubic((u - snapAt) / Math.max(0.05, 1 - snapAt));
+      const dist = flyT * Math.min(w, h) * 0.42;
+      const sx = cx + Math.cos(snapAngle) * rx;
+      const sy = cy + Math.sin(snapAngle) * ry;
+      ex = sx + vxDir * dist;
+      ey = sy + vyDir * dist;
+
+      // Tangent escape trail + velocity vector arrow
+      ctx.save();
+      ctx.setLineDash([5, 6]);
+      ctx.strokeStyle = hexToRgba(bible.accent_hex || '#38BDF8', 0.75);
+      ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
+      ctx.restore();
+      drawArrow(ex, ey, ex + vxDir * w * 0.17, ey + vyDir * w * 0.17, bible.accent_hex || '#38BDF8', 4, p.tangent_label || '30 KM/S TANGENT', Math.round(w * 0.025));
+    }
+
+    // Gravity tether while connected
+    if (u <= snapAt) {
+      ctx.save();
+      ctx.strokeStyle = hexToRgba(u > vanishAt ? bible.warn_hex : bible.accent_hex, 0.7);
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(ex, ey); ctx.stroke();
+      ctx.restore();
+    }
+
+    // Draw shaded Earth globe + atmosphere rim + orbiting Moon (proves Moon stays bound to Earth)
+    const earthR = Math.min(w, h) * 0.042;
+    const eg = ctx.createRadialGradient(ex - earthR * 0.32, ey - earthR * 0.32, 2, ex, ey, earthR * 1.55);
+    eg.addColorStop(0, '#BFDBFE');
+    eg.addColorStop(0.52, u > snapAt ? '#1E3A8A' : '#2563EB');
+    eg.addColorStop(0.85, '#0F172A');
+    eg.addColorStop(1, 'rgba(56,189,248,0)');
+    ctx.fillStyle = eg;
+    ctx.beginPath(); ctx.arc(ex, ey, earthR * 1.55, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#38BDF8';
+    ctx.beginPath(); ctx.arc(ex, ey, earthR * 0.92, 0, Math.PI * 2); ctx.fill();
+    // Continents highlight silhouette
+    ctx.fillStyle = hexToRgba('#22C55E', u > snapAt ? 0.28 : 0.65);
+    ctx.beginPath(); ctx.ellipse(ex - earthR * 0.2, ey - earthR * 0.15, earthR * 0.38, earthR * 0.22, 0.4, 0, Math.PI * 2); ctx.fill();
+    // Orbiting Moon
+    const mAng = u * Math.PI * 6;
+    const mx = ex + Math.cos(mAng) * earthR * 2.15;
+    const my = ey + Math.sin(mAng) * earthR * 2.15;
+    ctx.strokeStyle = hexToRgba('#94A3B8', 0.28);
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(ex, ey, earthR * 2.15, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = '#E2E8F0';
+    ctx.beginPath(); ctx.arc(mx, my, earthR * 0.32, 0, Math.PI * 2); ctx.fill();
+
+    // Live stopwatch readout
+    const elapsedMin = Math.floor(lerp(0, 8.33, clamp01((u - vanishAt) / Math.max(0.05, snapAt - vanishAt))));
+    const elapsedSec = u >= vanishAt ? Math.round((lerp(0, 500, clamp01((u - vanishAt) / Math.max(0.05, snapAt - vanishAt)))) % 60) : 0;
+    const clockTxt = u < vanishAt ? 'T = 00:00 (ORBIT NOMINAL)' : `LIGHT DELAY: ${String(elapsedMin).padStart(2, '0')}:${String(elapsedSec).padStart(2, '0')} / 08:20`;
+    ctx.save();
+    ctx.font = `700 ${Math.round(w * 0.028)}px Consolas, monospace`;
+    ctx.fillStyle = u > vanishAt ? (bible.warn_hex || '#F59E0B') : (bible.text_hex || '#F8FAFC');
+    ctx.fillText(clockTxt, w * 0.07, h * 0.84);
+    ctx.restore();
+  }
+
+  // 2. PHYSICS DIAGRAM (waves, force vectors, photon/energy packets)
+  function renderPhysicsDiagram(w, h, u, bible, p) {
+    const cx = w * 0.5, cy = h * 0.50;
+    const maxR = Math.min(w, h) * 0.36;
+    const phase = u * Math.PI * 6;
+    // Concentric sinusoidal field waves
+    for (let ring = 0; ring < 5; ring++) {
+      const rr = ((u * 1.5 + ring / 5) % 1) * maxR;
+      ctx.save();
+      ctx.strokeStyle = hexToRgba(bible.accent_hex || '#38BDF8', 0.8 * (1 - rr / maxR));
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      for (let a = 0; a <= Math.PI * 2 + 0.05; a += 0.08) {
+        const wob = Math.sin(a * 8 + phase) * 5 * (rr / maxR);
+        const px = cx + Math.cos(a) * (rr + wob);
+        const py = cy + Math.sin(a) * (rr + wob);
+        if (a === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+    // Core node
+    ctx.save();
+    ctx.fillStyle = bible.secondary_hex || '#FBBF24';
+    ctx.shadowColor = bible.secondary_hex || '#FBBF24';
+    ctx.shadowBlur = 24;
+    ctx.beginPath(); ctx.arc(cx, cy, w * 0.036, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+
+    // Twin force vectors extending outward with easeOutBack
+    const ext = easeOutBack(clamp01(u * 1.4)) * w * 0.22;
+    drawArrow(cx + w * 0.05, cy, cx + w * 0.05 + ext, cy - ext * 0.25, bible.accent_hex || '#38BDF8', 4, p.vector_a || 'c = 299,792 KM/S', Math.round(w * 0.024));
+    drawArrow(cx - w * 0.05, cy, cx - w * 0.05 - ext, cy + ext * 0.25, bible.warn_hex || '#F59E0B', 4, p.vector_b || 'GRAVITY WAVE', Math.round(w * 0.024));
+    drawCallout(cx, cy - maxR * 0.55, cx + w * 0.16, cy - maxR * 0.86, p.callout || 'PROPAGATION AT LIGHT SPEED', bible, w);
+  }
+
+  // 3. SCIENTIFIC COMPARISON (animated dual bars + live telemetry)
+  function _parseMetric(raw, fallback) {
+    if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+    const m = String(raw ?? '').match(/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/);
+    const n = m ? Number(m[0]) : NaN;
+    return Number.isFinite(n) ? n : fallback;
+  }
+
+  function renderScientificComparison(w, h, u, bible, p) {
+    const rawL = p.left_value ?? 15;
+    const rawR = p.right_value ?? -240;
+    const leftVal = _parseMetric(rawL, 15);
+    const rightVal = _parseMetric(rawR, -240);
+    const leftDisplay = (typeof rawL === 'string' && /[a-zA-Z%]/.test(rawL)) ? rawL.trim() : '';
+    const rightDisplay = (typeof rawR === 'string' && /[a-zA-Z%]/.test(rawR)) ? rawR.trim() : '';
+    const lLabel = String(p.left_label || 'WITH SUN');
+    const rLabel = String(p.right_label || 'AFTER 1 YEAR');
+    const inferredUnit = (String(rawL).includes('%') || String(rawR).includes('%'))
+      ? '%'
+      : ((/temp|sun|year|freeze/i.test(`${lLabel} ${rLabel}`) && p.left_value === undefined) ? '°C' : '');
+    const unit = p.unit !== undefined ? String(p.unit) : inferredUnit;
+    const t = easeOutCubic(clamp01(u * 1.35));
+
+    const barW = w * 0.24;
+    const baseLineY = h * 0.57;
+    const maxBarH = h * 0.24;
+    const denom = Math.max(1, Math.abs(leftVal), Math.abs(rightVal), leftDisplay || rightDisplay ? 10 : 100);
+    const lNorm = clamp01(Math.abs(leftVal) / denom);
+    const rNorm = clamp01(Math.abs(rightVal) / denom);
+    const lh = Math.max(28, (Number.isFinite(lNorm) ? lNorm : 0.4) * maxBarH * t);
+    const rh = Math.max(28, (Number.isFinite(rNorm) ? rNorm : 0.8) * maxBarH * t);
+
+    const lx = w * 0.20, rx = w * 0.56;
+    ctx.save();
+    ctx.fillStyle = hexToRgba(bible.surface_hex || '#0F172A', CFG && CFG.transparent ? 0.78 : 0.62);
+    ctx.strokeStyle = hexToRgba(bible.accent_hex || '#38BDF8', 0.35);
+    ctx.lineWidth = 2;
+    roundRect(ctx, w * 0.08, h * 0.24, w * 0.84, h * 0.41, 18);
+    ctx.fill();
+    ctx.stroke();
+    // Broadcast chart reference gridlines
+    ctx.strokeStyle = hexToRgba(bible.muted_hex || '#94A3B8', 0.14);
+    ctx.lineWidth = 1;
+    for (let g = 1; g <= 3; g++) {
+      const gy = baseLineY - (maxBarH * g) / 3;
+      ctx.beginPath(); ctx.moveTo(w * 0.11, gy); ctx.lineTo(w * 0.89, gy); ctx.stroke();
+    }
+    // Baseline
+    ctx.strokeStyle = hexToRgba(bible.muted_hex || '#94A3B8', 0.45);
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(w * 0.10, baseLineY); ctx.lineTo(w * 0.90, baseLineY); ctx.stroke();
+
+    // Left bar
+    ctx.fillStyle = bible.secondary_hex || '#FBBF24';
+    roundRect(ctx, lx, baseLineY - lh, barW, lh, 10); ctx.fill();
+    // Right bar
+    ctx.fillStyle = bible.accent_hex || '#38BDF8';
+    roundRect(ctx, rx, baseLineY - rh, barW, rh, 10); ctx.fill();
+
+    // Labels & animated numbers
+    ctx.font = `700 ${Math.round(w * (leftDisplay || rightDisplay ? 0.036 : 0.048))}px ${fontSans(bible)}`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = bible.text_hex || '#F8FAFC';
+    const lText = leftDisplay && t > 0.7 ? leftDisplay : `${Math.round(lerp(0, leftVal, t))}${leftDisplay ? '' : unit}`;
+    const rText = rightDisplay && t > 0.7 ? rightDisplay : `${Math.round(lerp(0, rightVal, t))}${rightDisplay ? '' : unit}`;
+    ctx.fillText(lText, lx + barW / 2, baseLineY - lh - 18);
+    ctx.fillText(rText, rx + barW / 2, baseLineY - rh - 18);
+
+    ctx.font = `600 ${Math.round(w * 0.028)}px Consolas, monospace`;
+    ctx.fillStyle = bible.muted_hex || '#94A3B8';
+    ctx.fillText(lLabel, lx + barW / 2, baseLineY + 34);
+    ctx.fillText(rLabel, rx + barW / 2, baseLineY + 34);
+    ctx.restore();
+  }
+
+  // 4. TIMELINE MAP (scrolling chronological spine + active milestone pulse)
+  function renderTimelineMap(w, h, u, bible, p) {
+    const nodes = Array.isArray(p.nodes) && p.nodes.length ? p.nodes : [
+      { time: 'PHASE 1', label: String(p.headline || 'Initial Event') },
+      { time: 'PHASE 2', label: String(p.stat_label || 'Chain Reaction') },
+      { time: 'PHASE 3', label: String(p.stat_value || 'Long-Term Outcome') },
+    ];
+    const topY = h * 0.22, botY = h * 0.62;
+    const spineX = w * 0.20;
+    const progY = lerp(topY, botY, easeInOutCubic(u));
+
+    ctx.save();
+    ctx.strokeStyle = hexToRgba(bible.muted_hex || '#94A3B8', 0.35);
+    ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(spineX, topY); ctx.lineTo(spineX, botY); ctx.stroke();
+
+    ctx.strokeStyle = bible.accent_hex || '#38BDF8';
+    ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(spineX, topY); ctx.lineTo(spineX, progY); ctx.stroke();
+
+    nodes.forEach((nd, i) => {
+      const frac = nodes.length > 1 ? i / (nodes.length - 1) : 0;
+      const ny = lerp(topY, botY, frac);
+      const active = u >= frac * 0.9;
+      ctx.fillStyle = active ? (bible.accent_hex || '#38BDF8') : (bible.surface_hex || '#0F172A');
+      ctx.strokeStyle = bible.accent_hex || '#38BDF8';
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(spineX, ny, active ? 13 : 9, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+      ctx.textAlign = 'left';
+      ctx.font = `700 ${Math.round(w * 0.026)}px Consolas, monospace`;
+      ctx.fillStyle = active ? (bible.secondary_hex || '#FBBF24') : (bible.muted_hex || '#94A3B8');
+      ctx.fillText(String(nd.time || ''), spineX + 34, ny - 6);
+      ctx.font = `600 ${Math.round(w * 0.036)}px ${fontSans(bible)}`;
+      ctx.fillStyle = active ? (bible.text_hex || '#F8FAFC') : hexToRgba(bible.muted_hex || '#94A3B8', 0.6);
+      ctx.fillText(String(nd.label || ''), spineX + 34, ny + 28);
+    });
+    ctx.restore();
+  }
+
+  // 5. ANATOMY / LAYERED CROSS-SECTION PROCESS
+  function renderAnatomyProcess(w, h, u, bible, p) {
+    const cx = w * 0.5, cy = h * 0.50;
+    const layers = Array.isArray(p.layers) && p.layers.length ? p.layers : ['ATMOS', 'SURFACE ICE', 'LIQUID OCEAN', 'CORE HEAT'];
+    const maxR = Math.min(w, h) * 0.34;
+    const zoom = 1 + 0.08 * easeInOutCubic(u);
+
+    layers.forEach((lbl, idx) => {
+      const r = (maxR * (layers.length - idx) / layers.length) * zoom;
+      ctx.save();
+      ctx.fillStyle = hexToRgba(idx % 2 === 0 ? (bible.accent_hex || '#38BDF8') : (bible.warn_hex || '#F59E0B'), 0.14 + idx * 0.08);
+      ctx.strokeStyle = hexToRgba(bible.text_hex || '#F8FAFC', 0.5);
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.restore();
+      const side = idx % 2 === 0 ? 1 : -1;
+      drawCallout(cx + side * r * 0.65, cy - r * 0.35, cx + side * (maxR * 0.72), cy - r * 0.55, lbl, bible, w);
+    });
+
+    // Travelling pulse packets inside core
+    for (let k = 0; k < 4; k++) {
+      const ang = u * Math.PI * 4 + k * (Math.PI / 2);
+      const pr = maxR * 0.52 * zoom;
+      ctx.fillStyle = bible.secondary_hex || '#FBBF24';
+      ctx.beginPath(); ctx.arc(cx + Math.cos(ang) * pr, cy + Math.sin(ang) * pr, 6, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  // 6. SCALE ZOOM (exponential concentric rings + live scale ticker)
+  function renderScaleZoom(w, h, u, bible, p) {
+    const cx = w * 0.5, cy = h * 0.50;
+    const maxR = Math.min(w, h) * 0.42;
+    const exp = lerp(Number(p.exp_start ?? 1), Number(p.exp_end ?? 11), easeInOutCubic(u));
+
+    for (let k = 0; k < 6; k++) {
+      const phase = ((u * 2.5 + k / 6) % 1);
+      const r = Math.pow(phase, 1.5) * maxR;
+      ctx.save();
+      ctx.strokeStyle = hexToRgba(bible.accent_hex || '#38BDF8', 0.85 * (1 - phase));
+      ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(cx, cy, Math.max(8, r), 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.font = `700 ${Math.round(w * 0.082)}px Consolas, monospace`;
+    ctx.fillStyle = bible.text_hex || '#F8FAFC';
+    ctx.fillText(`10^${exp.toFixed(1)} m`, cx, cy + 12);
+    ctx.font = `600 ${Math.round(w * 0.028)}px Consolas, monospace`;
+    ctx.fillStyle = bible.secondary_hex || '#FBBF24';
+    ctx.fillText(String(p.scale_caption || 'PHYSICAL SCALE').toUpperCase(), cx, cy + 56);
+    ctx.restore();
+  }
+
+  // 7. PROCESS CHAIN (causal node-edge pipeline)
+  function renderProcessChain(w, h, u, bible, p) {
+    const steps = Array.isArray(p.steps) && p.steps.length ? p.steps : ['LIGHT STOPS', 'ORBIT SNAPS', 'PLANTS DIE', 'OCEANS FREEZE'];
+    const n = steps.length;
+    const topY = h * 0.22, botY = h * 0.62;
+    const cardW = w * 0.68, cardH = h * 0.072, cardX = (w - cardW) / 2;
+
+    steps.forEach((txt, i) => {
+      const frac = n > 1 ? i / (n - 1) : 0;
+      const y = lerp(topY, botY, frac) - cardH / 2;
+      const lit = u >= frac * 0.78;
+
+      if (i < n - 1) {
+        const ny = lerp(topY, botY, (i + 1) / (n - 1)) - cardH / 2;
+        const yBot = y + cardH;
+        ctx.save();
+        ctx.strokeStyle = lit ? (bible.accent_hex || '#38BDF8') : hexToRgba(bible.muted_hex || '#94A3B8', 0.35);
+        ctx.fillStyle = lit ? (bible.accent_hex || '#38BDF8') : hexToRgba(bible.muted_hex || '#94A3B8', 0.35);
+        ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.moveTo(w / 2, yBot); ctx.lineTo(w / 2, ny - 10); ctx.stroke();
+        // Downward arrowhead
+        ctx.beginPath();
+        ctx.moveTo(w / 2, ny - 2);
+        ctx.lineTo(w / 2 - 9, ny - 16);
+        ctx.lineTo(w / 2 + 9, ny - 16);
+        ctx.closePath();
+        ctx.fill();
+        // Animated signal packet
+        if (lit) {
+          const pkt = (u * 3.5 + i * 0.3) % 1;
+          ctx.fillStyle = bible.secondary_hex || '#FBBF24';
+          ctx.beginPath(); ctx.arc(w / 2, lerp(yBot, ny - 14, pkt), 6, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      ctx.save();
+      ctx.fillStyle = lit ? hexToRgba(bible.accent_hex || '#38BDF8', 0.18) : hexToRgba(bible.surface_hex || '#0F172A', 0.85);
+      ctx.strokeStyle = lit ? (bible.accent_hex || '#38BDF8') : hexToRgba(bible.muted_hex || '#94A3B8', 0.45);
+      ctx.lineWidth = lit ? 3 : 2;
+      roundRect(ctx, cardX, y, cardW, cardH, 14);
+      ctx.fill(); ctx.stroke();
+
+      ctx.font = `700 ${Math.round(w * 0.036)}px ${fontSans(bible)}`;
+      ctx.fillStyle = bible.text_hex || '#F8FAFC';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      const stepLabel = (typeof txt === 'string') ? txt : ((txt && (txt.label || txt.title || txt.text || txt.name)) || '');
+      ctx.fillText(String(stepLabel), w / 2 + 14, y + cardH / 2);
+      // Numbered stage pill on left edge
+      ctx.fillStyle = lit ? (bible.accent_hex || '#38BDF8') : hexToRgba(bible.muted_hex || '#94A3B8', 0.3);
+      roundRect(ctx, cardX + 14, y + cardH * 0.22, cardH * 0.65, cardH * 0.56, 8);
+      ctx.fill();
+      ctx.font = `700 ${Math.round(w * 0.025)}px Consolas, monospace`;
+      ctx.fillStyle = lit ? '#060A14' : '#E2E8F0';
+      ctx.fillText(`0${i + 1}`, cardX + 14 + cardH * 0.325, y + cardH / 2);
+      ctx.restore();
+    });
+  }
+
+  // 8. TRANSPARENT TELEMETRY HUD OVERLAY (composited directly over live Blender 3D video)
+  function renderHudTelemetry(w, h, u, bible, p) {
+    const startM = Number(p.start_depth_m ?? 40);
+    const endM = Number(p.end_depth_m ?? 3800);
+    const curM = Math.round(lerp(startM, endM, easeInOutCubic(u)));
+    const startAtm = Number(p.start_atm ?? Math.max(1, Math.round(1 + startM / 10)));
+    const endAtm = Number(p.end_atm ?? Math.max(1, Math.round(1 + endM / 10)));
+    const curAtm = Math.round(lerp(startAtm, endAtm, easeInOutCubic(u)));
+    const leftLabel = String(p.hud_left_label || 'OCEAN DEPTH').toUpperCase();
+    const leftUnit = String(p.hud_left_unit || 'M').toUpperCase();
+    const rightLabel = String(p.hud_right_label || 'PRESSURE').toUpperCase();
+    const rightUnit = String(p.hud_right_unit || 'ATM').toUpperCase();
+    const maxRef = Math.max(1, Number(p.hud_max_ref ?? 3800));
+    const danger = rightUnit === 'ATM' ? (curAtm >= 200) : (u >= 0.7 || String(p.shot_role || '').includes('trauma') || String(p.shot_role || '').includes('blackout') || String(p.shot_role || '').includes('fail'));
+    const warn = !danger && (rightUnit === 'ATM' ? curAtm >= 90 : u >= 0.35);
+    const pColor = danger ? '#EF4444' : (warn ? (bible.warn_hex || '#F59E0B') : (bible.accent_hex || '#38BDF8'));
+
+    ctx.save();
+    // Top-left Telemetry Card
+    const cardW = w * 0.39, cardH = Math.max(76, h * 0.056), padX = w * 0.055, topY = h * 0.048;
+    ctx.fillStyle = hexToRgba(bible.bg_hex || '#060A14', 0.72);
+    ctx.strokeStyle = hexToRgba(bible.accent_hex || '#38BDF8', 0.55);
+    ctx.lineWidth = 2;
+    roundRect(ctx, padX, topY, cardW, cardH, 12); ctx.fill(); ctx.stroke();
+
+    ctx.font = `700 ${Math.round(w * 0.024)}px Consolas, monospace`;
+    ctx.fillStyle = bible.muted_hex || '#94A3B8';
+    ctx.fillText(leftLabel, padX + w * 0.022, topY + cardH * 0.30);
+    ctx.font = `700 ${Math.round(w * 0.044)}px ${fontSans(bible)}`;
+    ctx.fillStyle = bible.text_hex || '#F8FAFC';
+    ctx.fillText(`${curM.toLocaleString()} ${leftUnit}`, padX + w * 0.022, topY + cardH * 0.74);
+
+    // Top-right Metric Card (pulse glow when approaching limit)
+    const rx = w - padX - cardW;
+    ctx.fillStyle = hexToRgba(bible.bg_hex || '#060A14', 0.72);
+    ctx.strokeStyle = hexToRgba(pColor, danger ? (0.65 + 0.3 * Math.sin(u * 24)) : 0.55);
+    roundRect(ctx, rx, topY, cardW, cardH, 12); ctx.fill(); ctx.stroke();
+
+    ctx.font = `700 ${Math.round(w * 0.024)}px Consolas, monospace`;
+    ctx.fillStyle = bible.muted_hex || '#94A3B8';
+    ctx.fillText(rightLabel, rx + w * 0.022, topY + cardH * 0.30);
+    ctx.font = `700 ${Math.round(w * 0.044)}px ${fontSans(bible)}`;
+    ctx.fillStyle = pColor;
+    ctx.fillText(`${curAtm} ${rightUnit}`, rx + w * 0.022, topY + cardH * 0.74);
+
+    // Subtle right-edge Progress Rail (y: 16% .. 62%)
+    const railX = w * 0.945, railTop = h * 0.16, railBot = h * 0.62;
+    ctx.strokeStyle = hexToRgba('#94A3B8', 0.35);
+    ctx.lineWidth = Math.max(3, w * 0.004);
+    ctx.beginPath(); ctx.moveTo(railX, railTop); ctx.lineTo(railX, railBot); ctx.stroke();
+    const frac = clamp01(curM / maxRef);
+    const markerY = lerp(railTop, railBot, frac);
+    ctx.strokeStyle = pColor;
+    ctx.beginPath(); ctx.moveTo(railX, railTop); ctx.lineTo(railX, markerY); ctx.stroke();
+    ctx.fillStyle = pColor;
+    ctx.beginPath(); ctx.arc(railX, markerY, Math.max(7, w * 0.009), 0, Math.PI * 2); ctx.fill();
+
+    // Contextual technical callout pill in upper-safe band (never blocking center hero or lower subtitles)
+    const callout = String(p.callout_text || p.stat_label || '').trim();
+    if (callout) {
+      const cy = h * 0.142;
+      const pillH = Math.round(w * 0.052);
+      ctx.font = `700 ${Math.round(w * 0.027)}px Consolas, monospace`;
+      const tw = Math.min(w * 0.82, ctx.measureText(callout).width + w * 0.06);
+      ctx.fillStyle = hexToRgba(bible.bg_hex || '#060A14', 0.78);
+      ctx.strokeStyle = hexToRgba(pColor, 0.72);
+      ctx.lineWidth = Math.max(2, w * 0.003);
+      roundRect(ctx, (w - tw) / 2, cy, tw, pillH, pillH / 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = pColor;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(callout, w / 2, cy + pillH / 2);
+    }
+    ctx.restore();
+  }
+
+  const RENDERERS = {
+    orbital_mechanics: renderOrbitalMechanics,
+    physics_diagram: renderPhysicsDiagram,
+    scientific_comparison: renderScientificComparison,
+    timeline_map: renderTimelineMap,
+    anatomy_process: renderAnatomyProcess,
+    scale_zoom: renderScaleZoom,
+    process_chain: renderProcessChain,
+    hud_telemetry: renderHudTelemetry,
+  };
+
+  window.__initMotionStage = (cfg) => {
+    CFG = cfg;
+    canvas.width = cfg.width || 1080;
+    canvas.height = cfg.height || 1920;
+  };
+
+  window.__renderMotionFrame = (u, tSec) => {
+    if (!CFG) return;
+    const w = canvas.width, h = canvas.height;
+    const bible = CFG.styleBible || {};
+    const params = CFG.motionParams || {};
+    const tmpl = RENDERERS[CFG.template] || renderPhysicsDiagram;
+    drawBackdrop(w, h, bible, u, Boolean(CFG.transparent));
+    tmpl(w, h, clamp01(u), bible, params, tSec);
+    if (CFG.template !== 'hud_telemetry') drawTopHUD(w, h, bible, u, params);
+  };
+})();
+</script>
+</body>
+</html>

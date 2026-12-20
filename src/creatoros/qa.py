@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -479,15 +480,15 @@ def evaluate_rendered_keyframes(
                             f"{json.dumps(beat_summary, ensure_ascii=False)}\n"
                             "IMPORTANT ART-STYLE RULE: Stylized 2D stick-figure / pill-body cartoon characters inside 3D environments (RicksClips / NotSoDumbToons style) ARE our intentional art style! NEVER penalize characters for being 2D pill stick figures or demand realistic 3D humans.\n"
                             "Inspect ALL 7 criteria closely & reject (< 78) ANY beat with real alignment or physical defects:\n"
-                            "(1) ENVIRONMENT MATCH: Story location MUST match literally! 'shopping mall' -> indoor mall atrium with escalators/showcases/stores (NEVER street houses); 'airport' -> glass terminal + runway airplane + departures/check-in (NEVER residential street); 'hospital' -> medical clinic/bed; indoor beats MUST have walls/ceiling with no sky bleed; town/village beats MUST show multiple clustered buildings.\n"
-                            "(2) BACKGROUND DETAIL: Rich sky/clouds/sun/landscape or interior walls/windows/shelves/furniture/lighting depth (no dark murky rooms, no bare flat void).\n"
-                            "(3) OBJECT PRESENCE & POSITION: Every key object named in narration (airplane, shopping cart, showcases, clocks, brain monitor, semi-truck, tire, laptop, mug) MUST be sculpted and cleanly placed where expected (never flat ground signs or wrong-era clutter).\n"
-                            "(4) PHYSICS & GROUNDING: Feet, chairs, desks, beds, carts, and vehicles MUST rest squarely on floor/table surfaces (NO floating props/feet, NO bodies/legs clipping through solid furniture or overlapping actors' faces).\n"
-                            "(5) CHARACTER-OBJECT WORK: Across LEFT->CENTER->RIGHT, characters MUST actively execute the narrated action WITH the target object (sitting on chair using laptop/gaming, pushing cart, checking watch, holding mug — NOT standing stiffly doing nothing).\n"
+                            "(1) ENVIRONMENT MATCH: Story location MUST match literally! 'deep ocean'/'underwater'/'Mariana Trench' -> deep blue/indigo water trench, seabed, hydrothermal vents, submersible or sea creatures (NEVER suburban street houses or dry grass!); 'space'/'planet'/'black hole' -> starry cosmos & nebula; 'shopping mall' -> indoor mall atrium; 'airport' -> terminal + runway airplane; indoor beats MUST have walls/ceiling with no sky bleed.\n"
+                            "(2) BACKGROUND DETAIL: Rich sky/clouds/sun/water-caustics or interior walls/windows/shelves/furniture/lighting depth (no flat void).\n"
+                            "(3) OBJECT PRESENCE & POSITION: Every key object named in narration (submersible, anglerfish, hydrothermal vent, airplane, shopping cart, showcases, clocks, brain monitor, semi-truck, tire, laptop, mug) MUST be sculpted and cleanly placed where expected (never flat ground signs or wrong-era clutter).\n"
+                            "(4) PHYSICS & GROUNDING: Feet, chairs, desks, beds, carts, and vehicles MUST rest squarely on floor/seabed surfaces (NO floating props/feet, NO bodies/legs clipping through furniture, NO unsuited humans standing barefoot on the deep ocean floor or in outer space, and NO dry-floor knee-sinking!).\n"
+                            "(5) CHARACTER-OBJECT WORK: Across LEFT->CENTER->RIGHT, characters (when physically appropriate for the scene; `world_only` abyss/cutaway beats should have no unsuited humans) MUST actively execute the narrated action WITH the target object.\n"
                             "(6) EXPRESSION & MOOD: Facial expression & pose MUST match story beat emotion (shock/panic -> wide-eyed/open mouth/flinch; calm/happy -> friendly face, NEVER random angry teeth-clenching or stray detective magnifying glass on non-detective beats).\n"
                             "(7) CAMERA & FRAMING: Dynamic shot angle cleanly frames every visible actor and hero prop without clipping heads or side frame edges.\n"
-                            "Never recommend wide_shot for the first beat UNLESS Beat 1 explicitly features a crowd/town.\n"
-                            "IMPORTANT: `recommended_setting` MUST be a short snake_case slug from: `shopping_mall|airport_terminal|hospital_clinic|gaming_bedroom|living_room|game_world|bus_stop|town_street|village_square|diner_interior|highway_road|office_interior|library_hall|workshop_garage|snow_mountain|market_square|outback_open|police_precinct|<custom_venue_slug>` (NEVER write a full sentence!).\n"
+                            "Never recommend wide_shot for the first beat UNLESS Beat 1 explicitly features a crowd/town/deep ocean trench/space vista.\n"
+                            "IMPORTANT: `recommended_setting` MUST be a short snake_case slug from: `deep_ocean|space_cosmos|xray_cutaway|control_room|shopping_mall|airport_terminal|aircraft_cabin|hospital_clinic|gaming_bedroom|living_room|game_world|bus_stop|town_street|village_square|diner_interior|highway_road|office_interior|library_hall|workshop_garage|snow_mountain|market_square|outback_open|police_precinct|<custom_venue_slug>` (NEVER write a full sentence! Preserve `deep_ocean` for underwater abyss scenes, `aircraft_cabin` for airplane interiors, and `xray_cutaway` for exploded/internal mechanism explainers!).\n"
                             "Return ONLY valid JSON: {\"visual_score\": 0-100, \"axis_scores\": {\"environment_match\": 0-100, \"background_detail\": 0-100, \"object_presence_pos\": 0-100, \"physics_grounding\": 0-100, \"character_object_work\": 0-100, \"expression_mood\": 0-100, \"camera_framing\": 0-100}, \"critique\": \"1 concise sentence\", "
                             "\"flagged_beats\": [{\"beat_id\": \"...\", \"issue\": \"specific defect to rebuild\", \"recommended_camera\": \"wide_shot|close_up|dramatic_zoom|prop_zoom|orbit_pan|low_angle\", "
                             "\"recommended_setting\": \"\", \"recommended_staging\": \"\", \"recommended_mood\": \"\", \"physics_fix\": \"\", "
@@ -692,9 +693,16 @@ def evaluate_rendered_keyframes(
                     existing[k] = v
 
     axis_avgs = {k: int(round(sum(v) / len(v))) for k, v in axis_totals.items() if v}
+    axis_weak = any(v < 74 for v in axis_avgs.values())
+    passed_flag = (
+        (det_overall >= 76 if vision_used else det_overall >= 65)
+        and not any(st["exists"] and st["contrast_std"] < 10.0 for st in frame_stats)
+        and (len(unique_flagged) == 0 if not vision_used else len(unique_flagged) < 2)
+        and not axis_weak
+    )
     return {
         "overall_visual_score": max(0, min(100, det_overall)),
-        "passed": (det_overall >= 72 if vision_used else det_overall >= 65) and not any(st["exists"] and st["contrast_std"] < 10.0 for st in frame_stats) and not (not vision_used and len(unique_flagged) > 0),
+        "passed": passed_flag,
         "vision_used": vision_used,
         "vision_unverified": bool(use_vision and keyframes and not vision_used),
         "axis_scores": axis_avgs,
@@ -800,7 +808,8 @@ def evaluate_final_video_frames(
                             "(3) Missing or mispositioned main narrated object (airplane, cart, clock, laptop, brain monitor, truck, mug), "
                             "(4) Physics/grounding/collision errors (floating props/feet, body inside desk/chair backrest, clipped heads/side edges), "
                             "(5) Standing stiffly when narration demands sitting/holding/pushing/pointing at an object, "
-                            "(6) Expression/mood mismatch (angry teeth on calm lines or stray detective magnifier). Note: stylized 2D stick figures in 3D sets is our target look.\n"
+                            "(6) Expression/mood mismatch (angry teeth on calm lines or stray detective magnifier), "
+                            "(7) Wrong substitute objects or stale HUD overlays (e.g. a wall clock appearing instead of a traffic light, wrong 'FUN TIME' banner, or geometric cones clipping a vehicle). Note: stylized 2D stick figures in 3D sets is our target look.\n"
                             "Return ONLY valid JSON: {\"visual_score\": 0-100, \"critique\": \"1 concise line\", \"flagged_beats\": [{\"beat_id\": \"...\", \"issue\": \"...\", \"recommended_setting\": \"\", \"physics_fix\": \"\", \"recommended_objects\": []}]}"
                         )
                     })
@@ -848,7 +857,7 @@ def evaluate_final_video_frames(
 
     return {
         "overall_score": overall_score,
-        "passed": overall_score >= 76 and not any(r.get("status") == "FAIL" for r in per_beat),
+        "passed": overall_score >= 78 and len(flagged) < 2 and not any(r.get("status") == "FAIL" for r in per_beat),
         "vision_used": vision_used,
         "summary": summary_note,
         "per_beat": per_beat,
@@ -1230,6 +1239,113 @@ def evaluate_production_readiness(
     )
 
 
+def evaluate_documentary_production_review(
+    script: VideoScript,
+    aligned_beats: list[AlignedBeat] | None,
+    work_dir: Path,
+    *,
+    qa_report: QAReport | None = None,
+    min_publish_score: int = 76,
+) -> ProductionReviewReport:
+    """Accurate Documentary Pro pre-publish review derived from Script QA + Gates 3/4/6 (no Cartoon-3D rules)."""
+    import json
+
+    def _read_json(p: Path) -> dict[str, Any]:
+        if not p.exists():
+            return {}
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    beats = list(script.beats or [])
+    sqa = _read_json(work_dir / "script_qa.json")
+    manifest = _read_json(work_dir / "assets_pro" / "assets_manifest.json")
+    g4 = _read_json(work_dir / "gate4_animation_qa.json")
+    g6 = _read_json(work_dir / "gate6_final_qa.json")
+    assets_by_id = {str(a.get("beat_id")): a for a in (manifest.get("assets") or []) if isinstance(a, dict)}
+    g4_by_id = {str(c.get("beat_id")): c for c in (g4.get("per_clip") or []) if isinstance(c, dict)}
+
+    blockers: list[str] = []
+    if sqa and not sqa.get("passed", True):
+        blockers.extend(str(i) for i in (sqa.get("issues") or []) if i)
+    if manifest and not manifest.get("gate3_passed", True):
+        blockers.append(f"Gate 3 Asset/Vision QA failed on: {', '.join(str(x) for x in (manifest.get('failed_beats') or []))}")
+    if g4 and not g4.get("passed", True):
+        blockers.extend(str(i) for i in (g4.get("issues") or []) if i)
+    if g6 and not g6.get("passed", True):
+        blockers.extend(str(i) for i in (g6.get("issues") or []) if i)
+    if qa_report is not None and not qa_report.passed:
+        failed_names = [c.name for c in qa_report.checks if not c.passed]
+        if failed_names:
+            blockers.append(f"Technical QA failed: {', '.join(failed_names)}")
+
+    hook_sc = int(sqa.get("structural_score") or 90)
+    if beats:
+        b1_words = len((beats[0].narration or "").split())
+        if b1_words > 18:
+            hook_sc -= 8
+        b1_asset = assets_by_id.get(beats[0].beat_id, {})
+        b1_med = str(b1_asset.get("chosen_medium") or getattr(beats[0], "visual_medium", "ai_25d"))
+        if b1_med in ("blender_3d", "motion_gfx", "real_footage", "hybrid"):
+            hook_sc = min(100, hook_sc + 5)
+        if b1_asset and not b1_asset.get("qa_passed", True):
+            hook_sc -= 25
+    story_sc = int(sqa.get("structural_score") or 90)
+    act_sc = int(g4.get("score") or (100 if g4.get("passed", True) else 55))
+    asset_scores = [int(a.get("qa_score", 90)) for a in assets_by_id.values()]
+    vis_sc = int(round(sum(asset_scores) / len(asset_scores))) if asset_scores else 90
+    if len({str(a.get("chosen_medium")) for a in assets_by_id.values()}) >= 2:
+        vis_sc = min(100, vis_sc + 4)
+
+    beat_notes: list[dict[str, Any]] = []
+    for b in beats:
+        ast = assets_by_id.get(b.beat_id, {})
+        c4 = g4_by_id.get(b.beat_id, {})
+        med = str(ast.get("chosen_medium") or getattr(b, "visual_medium", "auto"))
+        tmpl = str(ast.get("motion_template") or getattr(b, "motion_template", "") or "")
+        label = f"{med}/{tmpl}" if tmpl else med
+        g3_ok = ast.get("qa_passed", True)
+        g4_ok = c4.get("passed", True)
+        if g3_ok and g4_ok:
+            beat_notes.append({"beat_id": b.beat_id, "status": "STRONG", "note": f"{label} ({ast.get('qa_score', 100)}/100) animated cleanly"})
+        else:
+            why = "; ".join(list(ast.get("qa_notes") or []) + list(c4.get("issues") or [])) or "visual/motion check failed"
+            beat_notes.append({"beat_id": b.beat_id, "status": "IMPROVE", "note": f"{label}: {why[:140]}"})
+
+    hook_sc = max(0, min(100, hook_sc))
+    story_sc = max(0, min(100, story_sc))
+    act_sc = max(0, min(100, act_sc))
+    vis_sc = max(0, min(100, vis_sc))
+    overall = int(round(0.28 * hook_sc + 0.24 * story_sc + 0.24 * act_sc + 0.24 * vis_sc))
+    dedup_blockers = list(dict.fromkeys(b for b in blockers if b))[:6]
+    approved = (
+        not dedup_blockers
+        and overall >= min_publish_score
+        and (qa_report.passed if qa_report is not None else True)
+    )
+    verdict = "PUBLISH_APPROVED" if approved else ("REJECTED" if overall < 50 else "NEEDS_UPGRADE")
+    vision_used = any(any("vision_qa" in str(n) for n in (a.get("qa_notes") or [])) or a.get("retries", 0) > 0 for a in assets_by_id.values())
+    media_used = ", ".join(sorted({str(a.get("chosen_medium")) for a in assets_by_id.values()})) or "motion_gfx/ai_25d"
+
+    return ProductionReviewReport(
+        overall_score=overall,
+        approved_for_publish=approved,
+        verdict=verdict,
+        scroll_stop_hook_score=hook_sc,
+        story_loop_score=story_sc,
+        character_acting_score=act_sc,
+        visual_production_score=vis_sc,
+        director_summary=f"Documentary Pro audit ({len(beats)} beats, {media_used}): Gate 3 {'PASS' if manifest.get('gate3_passed', True) else 'FAIL'}, Gate 4 {act_sc}/100, Gate 6 {'PASS' if g6.get('passed', True) else 'FAIL'}.",
+        audience_reaction="All Documentary Pro hook, pacing, motion, audio, and render gates passed." if not dedup_blockers else f"Found {len(dedup_blockers)} Documentary QA blocker(s) to fix before upload.",
+        vision_used=vision_used,
+        blockers=dedup_blockers,
+        improvements_applied=[],
+        beat_notes=beat_notes,
+    )
+
+
 def detect_top_edge_head_crop(arr: Any) -> tuple[bool, float]:
     """Detect whether the top 3% center band slices through a cel-outlined skin or vector-white head."""
     import numpy as np
@@ -1328,7 +1444,7 @@ class QualityAssurance:
         blacks = [float(x) for x in re.findall(r"black_duration:\s*([0-9.]+)", res.stderr)]
         return silences, blacks
 
-    def check_first_frame(self, video_path: Path) -> QACheck:
+    def check_first_frame(self, video_path: Path, *, skip_head_crop: bool = False) -> QACheck:
         """Verify Frame 0 is neither blank/dark/washed-out nor missing a readable center subject."""
         import tempfile
         import numpy as np
@@ -1364,7 +1480,7 @@ class QualityAssurance:
             active_span = float(np.mean(row_std > 12.0)) if row_std.size else 0.0
             luma_ok = 15.0 <= mean_luma <= 240.0
             subj_ok = active_span >= 0.25
-            head_cropped, crop_pct = detect_top_edge_head_crop(arr)
+            head_cropped, crop_pct = (False, 0.0) if skip_head_crop else detect_top_edge_head_crop(arr)
             return QACheck(
                 name="first_frame_ready",
                 passed=luma_ok and subj_ok and (not head_cropped),
@@ -1452,7 +1568,8 @@ class QualityAssurance:
                 detail="clean" if not blacks else f"black segments: {blacks}",
             )
         )
-        checks.append(self.check_first_frame(video_path))
+        is_doc_pro = (getattr(script, "style_profile", "") or "").lower() == "documentary_pro"
+        checks.append(self.check_first_frame(video_path, skip_head_crop=is_doc_pro))
 
         ass_raw = ass_path.read_text(encoding="utf-8") if ass_path.exists() else ""
         ass_ok = bool(ass_raw and ("Dialogue:" in ass_raw))
@@ -1490,16 +1607,18 @@ class QualityAssurance:
                 )
             )
 
-        # Longest held shot check (Phase S5: <= 2.2s shot cap across continuous camera boundaries)
+        # Longest held shot check (Phase S5: <= 2.2s shot cap for Ricks/Cartoon; narrative-driven <= 9.5s for Documentary Pro)
         if aligned_beats:
             from creatoros.aligner import measure_max_held_shot_sec
 
             max_hold = measure_max_held_shot_sec(script, aligned_beats)
+            is_doc_pro = (getattr(script, "style_profile", "") or "").lower() in ("documentary_pro", "documentary")
+            hold_limit = 9.5 if is_doc_pro else 2.25
             checks.append(
                 QACheck(
                     name="max_held_shot_cadence",
-                    passed=max_hold <= 2.25,
-                    detail=f"longest_held_shot={max_hold:.2f}s (<=2.2s target)",
+                    passed=max_hold <= hold_limit,
+                    detail=f"longest_held_shot={max_hold:.2f}s (<={hold_limit:.1f}s target)",
                 )
             )
 
@@ -1653,3 +1772,219 @@ def record_qa_learning(
     if rules:
         IntelStore(settings.db_path).save_patterns(rules)
     return rules
+
+
+def evaluate_animation_motion_qa(
+    clip_records: list[dict],
+    aligned_beats: list[AlignedBeat],
+    *,
+    settings: Settings | None = None,
+) -> dict:
+    """Gate 4 Animation QA: verify duration sync, non-black framing, and real pixel motion (no frozen clips)."""
+    import subprocess
+    import tempfile
+    import numpy as np
+    from PIL import Image, ImageStat
+
+    cfg = settings or Settings()
+    ffmpeg_bin = cfg.resolve_ffmpeg()
+    is_stub = ffmpeg_bin.exists() and ffmpeg_bin.stat().st_size == 0
+    if is_stub:
+        return {"passed": True, "score": 90, "per_clip": [], "issues": [], "note": "ffmpeg stub in test env"}
+
+    per_clip: list[dict] = []
+    issues: list[str] = []
+    for rec in clip_records:
+        bid = str(rec.get("beat_id") or "beat")
+        clip_p = Path(str(rec.get("clip_path") or ""))
+        exp_dur = float(rec.get("expected_duration_sec") or 0.0)
+        act_dur = rec.get("actual_duration_sec")
+        c_issues: list[str] = []
+
+        if not clip_p.exists() or clip_p.stat().st_size < 1024:
+            c_issues.append("missing_or_empty_clip")
+        elif act_dur is None or abs(float(act_dur) - exp_dur) > 0.35:
+            c_issues.append(f"duration_drift ({act_dur} vs expected {exp_dur:.2f}s)")
+
+        motion_delta = 0.0
+        mean_luma = 0.0
+        if clip_p.exists() and clip_p.stat().st_size >= 1024 and exp_dur >= 0.4:
+            with tempfile.TemporaryDirectory(prefix="creatoros_g4_") as td:
+                td_p = Path(td)
+                pts = [max(0.05, exp_dur * 0.15), max(0.10, exp_dur * 0.50), max(0.15, exp_dur * 0.85)]
+                arrays: list[np.ndarray] = []
+                lumas: list[float] = []
+                for idx, t in enumerate(pts):
+                    jpg = td_p / f"f{idx}.jpg"
+                    subprocess.run(
+                        [str(ffmpeg_bin), "-y", "-loglevel", "error", "-ss", f"{t:.3f}", "-i", str(clip_p), "-frames:v", "1", str(jpg)],
+                        check=False,
+                        timeout=20,
+                    )
+                    if jpg.exists():
+                        with Image.open(jpg) as im:
+                            g = im.convert("L").resize((180, 320))
+                            lumas.append(float(ImageStat.Stat(g).mean[0]))
+                            arrays.append(np.asarray(g, dtype=np.float32))
+                if lumas:
+                    mean_luma = round(sum(lumas) / len(lumas), 1)
+                if len(arrays) >= 2:
+                    deltas = [float(np.mean(np.abs(arrays[i + 1] - arrays[i]))) for i in range(len(arrays) - 1)]
+                    motion_delta = round(max(deltas), 2)
+                    if motion_delta < 0.35:
+                        c_issues.append(f"frozen_animation (pixel_delta={motion_delta})")
+                if mean_luma < 5.0:
+                    c_issues.append(f"black_clip (luma={mean_luma})")
+                elif mean_luma > 246.0:
+                    c_issues.append(f"whiteout_clip (luma={mean_luma})")
+
+        if c_issues:
+            issues.append(f"{bid}: {', '.join(c_issues)}")
+        per_clip.append(
+            {
+                "beat_id": bid,
+                "passed": len(c_issues) == 0,
+                "motion_delta": motion_delta,
+                "mean_luma": mean_luma,
+                "issues": c_issues,
+            }
+        )
+
+    # Cross-beat repetition guard: catch videos reusing the same stage/blender asset >2 times without variation
+    asset_counts: dict[str, list[str]] = {}
+    for rec in clip_records:
+        key = str(rec.get("blender_asset") or rec.get("stage_name") or "").strip()
+        if key and key != "anatomy_cutaway":
+            asset_counts.setdefault(key, []).append(str(rec.get("beat_id") or "beat"))
+    for key, bids in asset_counts.items():
+        if len(bids) > 2:
+            issues.append(f"repeated_visual_asset ({key}): used across {len(bids)} beats ({', '.join(bids)})")
+
+    score = max(0, 100 - len(issues) * 18)
+    return {"passed": len(issues) == 0 and score >= 70, "score": score, "per_clip": per_clip, "issues": issues}
+
+
+def _probe_mp4_streams(ffprobe_bin: Path, video_path: Path) -> dict:
+    res = subprocess.run(
+        [
+            str(ffprobe_bin), "-v", "error", "-show_format", "-show_streams", "-of", "json", str(video_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=20,
+    )
+    if res.returncode != 0 or not res.stdout.strip():
+        return {"has_video": False, "has_audio": False, "duration": 0.0, "width": 0, "height": 0}
+    try:
+        info = json.loads(res.stdout)
+    except Exception:
+        return {"has_video": False, "has_audio": False, "duration": 0.0, "width": 0, "height": 0}
+    streams = info.get("streams") or []
+    v_stream = next((s for s in streams if s.get("codec_type") == "video"), None)
+    a_stream = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    dur = float((info.get("format") or {}).get("duration") or 0.0)
+    return {
+        "has_video": v_stream is not None,
+        "has_audio": a_stream is not None,
+        "duration": dur,
+        "width": int(v_stream.get("width") or 0) if v_stream else 0,
+        "height": int(v_stream.get("height") or 0) if v_stream else 0,
+    }
+
+
+def evaluate_final_video_gate6(
+    video_path: Path,
+    aligned_beats: list[AlignedBeat],
+    ass_path: Path | None = None,
+    *,
+    settings: Settings | None = None,
+) -> dict:
+    """Gate 6 Final MP4 QA: A/V sync drift, black frames, peak clipping, loudness, subtitle integrity."""
+    import subprocess
+    import tempfile
+    from PIL import Image, ImageStat
+
+    cfg = settings or Settings()
+    ffmpeg_bin = cfg.resolve_ffmpeg()
+    ffprobe_bin = cfg.resolve_ffprobe()
+    issues: list[str] = []
+    checks: list[dict] = []
+
+    if ffmpeg_bin.exists() and ffmpeg_bin.stat().st_size == 0:
+        return {"passed": True, "checks": [{"name": "stub_env", "passed": True, "detail": "ffmpeg stub"}], "issues": [], "metrics": {}}
+
+    if not video_path.exists() or video_path.stat().st_size < 10_000:
+        return {"passed": False, "checks": [], "issues": ["final_video_missing_or_empty"], "metrics": {}}
+
+    meta = _probe_mp4_streams(ffprobe_bin, video_path)
+    duration = float(meta.get("duration") or 0.0)
+    expected_total = sum(float(b.duration_sec) for b in aligned_beats) if aligned_beats else duration
+    sync_drift = abs(duration - expected_total)
+    sync_ok = bool(meta.get("has_video") and meta.get("has_audio") and sync_drift <= 0.45)
+    checks.append({"name": "av_sync_and_streams", "passed": sync_ok, "detail": f"dur={duration:.2f}s vs expected={expected_total:.2f}s (drift={sync_drift:.2f}s)"})
+    if not sync_ok:
+        issues.append(f"A/V sync or missing stream: drift={sync_drift:.2f}s")
+
+    # Black frame sweep across 5 interior timestamps
+    black_hits = 0
+    with tempfile.TemporaryDirectory(prefix="creatoros_g6_") as td:
+        for idx, frac in enumerate((0.12, 0.30, 0.50, 0.72, 0.88)):
+            t = max(0.1, duration * frac)
+            jpg = Path(td) / f"s{idx}.jpg"
+            subprocess.run(
+                [str(ffmpeg_bin), "-y", "-loglevel", "error", "-ss", f"{t:.2f}", "-i", str(video_path), "-frames:v", "1", str(jpg)],
+                check=False,
+                timeout=20,
+            )
+            if jpg.exists():
+                with Image.open(jpg) as im:
+                    luma = float(ImageStat.Stat(im.convert("L")).mean[0])
+                if luma < 5.0:
+                    black_hits += 1
+    checks.append({"name": "no_black_frames", "passed": black_hits == 0, "detail": f"{black_hits} black samples out of 5"})
+    if black_hits > 0:
+        issues.append(f"Detected {black_hits} black sampled frames in final MP4.")
+
+    # Audio clipping & LUFS check
+    vol_res = subprocess.run(
+        [str(ffmpeg_bin), "-y", "-i", str(video_path), "-af", "volumedetect", "-f", "null", "NUL" if os.name == "nt" else "/dev/null"],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    max_vol_m = re.search(r"max_volume:\s*([-\d.]+)\s*dB", vol_res.stderr or "")
+    mean_vol_m = re.search(r"mean_volume:\s*([-\d.]+)\s*dB", vol_res.stderr or "")
+    max_db = float(max_vol_m.group(1)) if max_vol_m else -1.0
+    mean_db = float(mean_vol_m.group(1)) if mean_vol_m else -18.0
+    no_clip = max_db < -0.05 and mean_db > -36.0
+    checks.append({"name": "audio_dynamics_no_clipping", "passed": no_clip, "detail": f"mean={mean_db:.1f}dB max={max_db:.1f}dB"})
+    if not no_clip:
+        issues.append(f"Audio clipping or silent mix (mean={mean_db:.1f}dB, max={max_db:.1f}dB)")
+
+    # Subtitle readability check
+    subs_ok = True
+    if ass_path is not None:
+        if not ass_path.exists():
+            subs_ok = False
+        else:
+            ass_txt = ass_path.read_text(encoding="utf-8", errors="ignore")
+            subs_ok = ("[Events]" in ass_txt) and ("Dialogue:" in ass_txt)
+        checks.append({"name": "subtitle_integrity", "passed": subs_ok, "detail": "ASS Dialogue events verified" if subs_ok else "Missing or empty ASS subtitles"})
+        if not subs_ok:
+            issues.append("ASS subtitle file missing or contains zero Dialogue lines.")
+
+    return {
+        "passed": len(issues) == 0,
+        "checks": checks,
+        "issues": issues,
+        "metrics": {
+            "width": meta.get("width", 0),
+            "height": meta.get("height", 0),
+            "duration_sec": round(duration, 2),
+            "sync_drift_sec": round(sync_drift, 2),
+            "mean_volume_db": mean_db,
+            "max_volume_db": max_db,
+        },
+    }

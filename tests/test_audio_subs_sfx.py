@@ -99,3 +99,41 @@ def test_hindi_continuous_alignment_preserves_whisper_pauses_and_falls_back(tmp_
     assert [w.word for w in fb_words] == ["अरे", "भाई!", "फ्रिज", "के", "अंदर", "ये", "क्या", "है"]
     # Proportional fallback does not leave the 1.25s gap at word index 2
     assert fb_words[2].start < 1.85
+
+
+def test_hinglish_kinetic_ass_subtitles_are_1to1_roman(tmp_path: Path) -> None:
+    import re
+
+    ass_out = tmp_path / "hinglish_subtitles.ass"
+    beats = [
+        AlignedBeat(
+            beat_id="beat_1",
+            narration="12,500 फीट नीचे बाहر का प्रेशर कितना कुचलता है",
+            scene_type=SceneType.HOOK_CARD,
+            audio_path="",
+            start_sec=0.0,
+            end_sec=2.4,
+            duration_sec=2.4,
+            words=[
+                WordTimestamp(word=w, start=round(i * 0.25, 2), end=round((i + 1) * 0.25, 2))
+                for i, w in enumerate(["12,500", "फीट", "नीचे", "बाहر", "का", "प्रेशर", "कितना", "कुचलता", "है"])
+            ],
+        )
+    ]
+    write_kinetic_ass_subtitles(
+        beats,
+        ass_out,
+        width=1080,
+        height=1920,
+        aspect_ratio=AspectRatio.SHORTS,
+        words_per_chunk=3,
+        language="hinglish",
+    )
+    ass_txt = ass_out.read_text(encoding="utf-8")
+    dlg_lines = [ln for ln in ass_txt.splitlines() if ln.startswith("Dialogue:")]
+    assert dlg_lines
+    joined_clean = " ".join(re.sub(r"\{[^}]*\}", "", ln.split(",,", 3)[-1]) for ln in dlg_lines).lower()
+    assert not re.search(r"[\u0900-\u097f\u0600-\u06ff]", joined_clean)
+    for tok in ("12,500", "feet", "neeche", "baahar", "pressure", "kitna", "kuchalta", "hai"):
+        assert tok in joined_clean
+

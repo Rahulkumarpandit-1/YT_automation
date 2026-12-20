@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import gc
 import http.server
 import json
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -572,7 +574,14 @@ class YouTubePublisher:
             thumbnail_applied=thumb_applied,
             scheduled_publish_at=scheduled_publish_at,
         )
-        return self.publish_store.save_published_video(rec)
+        saved = self.publish_store.save_published_video(rec)
+        try:
+            del media
+        except Exception:
+            pass
+        gc.collect()
+        cleanup_job_media(job.job_id, work_dir, settings=self.settings, keep_meta=True)
+        return saved
 
     def update_video_metadata(self, job_id: str) -> str:
         """Regenerate and push a rich SEO video description onto an already-uploaded YouTube video."""
@@ -624,3 +633,144 @@ class YouTubePublisher:
             if poll_interval_sec > 0:
                 time.sleep(poll_interval_sec)
         return False
+
+
+def cleanup_job_media(
+    job_id: str,
+    work_dir: Path,
+    *,
+    settings: Settings | None = None,
+    keep_meta: bool = False,
+) -> int:
+    """Reclaim disk space by removing heavy rendered media/clips/cache for a job.
+
+    When `keep_meta=True` (after YouTube upload), heavy MP4s, intermediate clips, audio,
+    and AI plates are deleted while keeping `script.json`, `qa_report.json`, `job_meta.json`,
+    and `thumbnail.png` so analytics & history stay intact in OS Studio.
+    """
+    cfg = settings or Settings()
+    freed_bytes = 0
+
+    def _dir_size(p: Path) -> int:
+        if not p.exists():
+            return 0
+        if p.is_file():
+            try:
+                return p.stat().st_size
+            except OSError:
+                return 0
+        total = 0
+        for f in p.rglob("*"):
+            if f.is_file():
+                try:
+                    total += f.stat().st_size
+                except OSError:
+                    pass
+        return total
+
+    # Always clean matching RicksClips episode folder if present
+    ep_dir = cfg.workspace_dir / "ricksclips-v11-kit" / "episodes" / job_id
+    if ep_dir.exists() and ep_dir.is_dir():
+        freed_bytes += _dir_size(ep_dir)
+        shutil.rmtree(ep_dir, ignore_errors=True)
+
+    wdir = Path(work_dir)
+    if not wdir.exists():
+        return freed_bytes
+
+    if not keep_meta:
+        out_root = cfg.output_dir.resolve()
+        try:
+            resolved_w = wdir.resolve()
+            if out_root in resolved_w.parents or resolved_w.parent == out_root:
+                freed_bytes += _dir_size(resolved_w)
+                shutil.rmtree(resolved_w, ignore_errors=True)
+        except Exception:
+            pass
+        return freed_bytes
+
+    # keep_meta=True: delete heavy MP4s and intermediate asset/clip directories
+    heavy_dirs = ("clips_pro", "assets_pro", "audio", "media", "clips", "frames", "renders", "visuals")
+    for dn in heavy_dirs:
+        dp = wdir / dn
+        if dp.exists() and dp.is_dir():
+            freed_bytes += _dir_size(dp)
+            shutil.rmtree(dp, ignore_errors=True)
+    for mp4 in list(wdir.glob("*.mp4")) + list(wdir.glob("*.wav")) + list(wdir.glob("*.mkv")):
+        try:
+            freed_bytes += mp4.stat().st_size
+            mp4.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    meta_p = wdir / "job_meta.json"
+    try:
+        meta_doc = json.loads(meta_p.read_text(encoding="utf-8")) if meta_p.exists() else {}
+        if isinstance(meta_doc, dict):
+            meta_doc["media_purged_after_upload"] = True
+            meta_doc["freed_bytes"] = int(meta_doc.get("freed_bytes", 0)) + freed_bytes
+            meta_p.write_text(json.dumps(meta_doc, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+    return freed_bytes
+
+
+def purge_all_uploaded_media(settings: Settings) -> dict[str, Any]:
+    """Purge heavy media for all already-published YouTube jobs to reclaim disk space."""
+    js = JobStore(settings.db_path)
+    ps = PublishStore(settings.db_path)
+    pub_ids = {p.job_id for p in ps.list_published_videos(limit=500)}
+    freed = 0
+    purged_jobs: list[str] = []
+    for j in js.list_jobs(limit=500):
+        if j.job_id in pub_ids:
+            got = cleanup_job_media(j.job_id, Path(j.work_dir), settings=settings, keep_meta=True)
+            if got > 0:
+                freed += got
+                purged_jobs.append(j.job_id)
+    return {"purged_count": len(purged_jobs), "freed_mb": round(freed / (1024 * 1024), 2), "job_ids": purged_jobs}
+
+
+def get_storage_summary(settings: Settings) -> dict[str, Any]:
+    """Return live free disk space (C: & D:), output size, and Disk-D 3D Vault stats."""
+    out_bytes = 0
+    if settings.output_dir.exists():
+        for f in settings.output_dir.rglob("*"):
+            if f.is_file():
+                try:
+                    out_bytes += f.stat().st_size
+                except OSError:
+                    pass
+    ep_bytes = 0
+    ep_root = settings.workspace_dir / "ricksclips-v11-kit" / "episodes"
+    if ep_root.exists():
+        for f in ep_root.rglob("*"):
+            if f.is_file():
+                try:
+                    ep_bytes += f.stat().st_size
+                except OSError:
+                    pass
+
+    drives: dict[str, float] = {}
+    for drv in (Path("C:/"), Path("D:/")):
+        if drv.exists():
+            try:
+                usage = shutil.disk_usage(drv)
+                drives[drv.drive.rstrip(":")] = round(usage.free / (1024 ** 3), 2)
+            except OSError:
+                pass
+
+    vault_assets = 0
+    vault_manifest = Path(r"D:\AIStudio\3d_vault\vault_manifest.json")
+    if vault_manifest.exists():
+        try:
+            vault_assets = int((json.loads(vault_manifest.read_text(encoding="utf-8")).get("summary") or {}).get("total_indexed", 0))
+        except Exception:
+            pass
+
+    return {
+        "output_mb": round(out_bytes / (1024 * 1024), 1),
+        "episodes_mb": round(ep_bytes / (1024 * 1024), 1),
+        "drives_free_gb": drives,
+        "vault_assets": vault_assets,
+    }

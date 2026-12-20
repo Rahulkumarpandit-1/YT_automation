@@ -19,6 +19,8 @@ class VisualStyle(StrEnum):
     DOCUMENTARY = "documentary"
     REMOTION_KIT = "remotion_kit"
     RICKS_V11 = "ricks_v11"
+    HYBRID_CINEMA = "hybrid_cinema"
+    DOCUMENTARY_PRO = "documentary_pro"
 
 
 class StoryMode(StrEnum):
@@ -261,6 +263,18 @@ class StoryboardBeat(BaseModel):
     active_speaker: int = 0
     cast: list[CharacterSpec] = Field(default_factory=list)
     cues: list[ActionCue] = Field(default_factory=list)
+    # Documentary & Storyboard Architect fields (backward-compatible defaults)
+    narrative_stage: str = ""
+    visual_objective: str = ""
+    visual_medium: str = "auto"
+    foreground_elements: list[str] = Field(default_factory=list)
+    background_elements: list[str] = Field(default_factory=list)
+    object_motion: str = ""
+    lighting: str = ""
+    subtitle_hint: str = ""
+    motion_template: str = ""
+    motion_params: dict[str, Any] = Field(default_factory=dict)
+    image_prompt: str = ""
 
 
 class HookCandidate(BaseModel):

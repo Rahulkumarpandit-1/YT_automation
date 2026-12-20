@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 from pathlib import Path
@@ -28,6 +29,9 @@ BUILTIN_STORY_OBJECTS = {
     "frozen_pedestrians", "frozen_friend", "hero_figure", "boss_figure", "hero_hand",
     "airplane", "jet", "plane", "mall_showcase", "escalator", "check_in_counter",
     "luggage_cart", "hospital_bed", "shopping_cart", "shelf_aisle", "brain_holo",
+    "submersible", "submarine", "submarine_model", "sea_creature", "anglerfish",
+    "hydrothermal_vent", "ocean_trench", "pressure_hull", "pressure_cutaway",
+    "sonar_screen", "sonar", "depth_gauge", "research_vessel",
 }
 
 _SKIP_SYNTH_SUBSTRINGS = ("_figure", "_crowd", "_pedestrian", "_hand", "pedestrian", "pavement", "sidewalk")
@@ -382,17 +386,210 @@ def find_cached_glb(name: str, models_dir: Path | None = None) -> Path | None:
     return None
 
 
+def register_glb_in_manifest(
+    key: str,
+    glb_path: Path,
+    *,
+    aliases: list[str] | None = None,
+    license_name: str = "CC0-1.0",
+) -> None:
+    """Thread-safely register a cached/generated `.glb` in `assets/models/manifest.json`."""
+    k = _canon_key(key)
+    if not k or not glb_path.exists():
+        return
+    try:
+        if glb_path.resolve().parent != ASSETS_MODELS_DIR.resolve():
+            return
+    except Exception:
+        return
+    manifest_path = ASSETS_MODELS_DIR / "manifest.json"
+    with _LIB_LOCK:
+        data: dict[str, Any] = {"version": 1, "license": "CC0-1.0", "models": {}}
+        if manifest_path.exists():
+            try:
+                loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    data = loaded
+            except Exception:
+                pass
+        models = data.setdefault("models", {})
+        if k not in models:
+            models[k] = {
+                "file": glb_path.name,
+                "license": license_name,
+                "aliases": sorted({k.replace("_", " "), *(aliases or [])}),
+                "tags": ["dynamic", "universal"],
+            }
+            manifest_path.parent.mkdir(parents=True, exist_ok=True)
+            manifest_path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def fetch_polyhaven_glb(
+    name: str,
+    *,
+    models_dir: Path | None = None,
+    cache_dir: Path | None = None,
+    max_bytes: int = 8_000_000,
+) -> Path | None:
+    """Fetch a free CC0 3D model (zero API key needed) from Poly Haven & pack to normalized `.glb` via Blender."""
+    k = _canon_key(name)
+    if not k:
+        return None
+    root = models_dir or ASSETS_MODELS_DIR
+    root.mkdir(parents=True, exist_ok=True)
+    target = root / f"{k}.glb"
+    if target.exists() and target.stat().st_size > 256:
+        return target
+
+    q_tokens = {t for t in re.split(r"[^a-z0-9]+", k) if len(t) >= 3}
+    if not q_tokens:
+        return None
+    try:
+        import httpx
+        import tempfile
+        import time as _time
+    except Exception:
+        return None
+
+    idx_cache = (cache_dir or (Path.cwd() / ".cache")) / "polyhaven_models.json"
+    catalog: dict[str, Any] = {}
+    try:
+        if idx_cache.exists() and (_time.time() - idx_cache.stat().st_mtime) < 86_400:
+            catalog = json.loads(idx_cache.read_text(encoding="utf-8"))
+        else:
+            with httpx.Client(timeout=12.0) as client:
+                r = client.get("https://api.polyhaven.com/assets?t=models")
+                if r.status_code == 200 and isinstance(r.json(), dict):
+                    catalog = r.json()
+                    idx_cache.parent.mkdir(parents=True, exist_ok=True)
+                    idx_cache.write_text(json.dumps(catalog), encoding="utf-8")
+    except Exception:
+        return None
+
+    best_id: str | None = None
+    best_score = 0
+    for asset_id, meta in catalog.items():
+        if not isinstance(meta, dict):
+            continue
+        blob_tokens = set(re.split(r"[^a-z0-9]+", asset_id.lower()))
+        for t in (meta.get("tags") or []) + (meta.get("categories") or []) + [meta.get("name") or ""]:
+            blob_tokens.update(re.split(r"[^a-z0-9]+", str(t).lower()))
+        overlap = len(q_tokens & blob_tokens)
+        if overlap > best_score:
+            best_score = overlap
+            best_id = asset_id
+    if not best_id or best_score < 1:
+        return None
+
+    try:
+        from creatoros.blender_bridge import import_gltf_to_glb
+
+        with httpx.Client(timeout=25.0, follow_redirects=True) as client:
+            f_resp = client.get(f"https://api.polyhaven.com/files/{best_id}")
+            if f_resp.status_code != 200:
+                return None
+            gltf_map = (f_resp.json() or {}).get("gltf") or {}
+            res_entry = (gltf_map.get("1k") or gltf_map.get("2k") or {}).get("gltf") or {}
+            main_url = str(res_entry.get("url") or "").strip()
+            if not main_url:
+                return None
+            with tempfile.TemporaryDirectory(prefix="polyhaven_") as td:
+                tdir = Path(td)
+                main_path = tdir / Path(main_url.split("?")[0]).name
+                blob = client.get(main_url)
+                if blob.status_code != 200 or len(blob.content) > max_bytes:
+                    return None
+                main_path.write_bytes(blob.content)
+                for rel_p, inc in (res_entry.get("include") or {}).items():
+                    inc_url = str((inc or {}).get("url") or "").strip()
+                    if not inc_url:
+                        continue
+                    sub = client.get(inc_url)
+                    if sub.status_code == 200 and len(sub.content) <= max_bytes:
+                        dst = tdir / rel_p
+                        dst.parent.mkdir(parents=True, exist_ok=True)
+                        dst.write_bytes(sub.content)
+                exported = import_gltf_to_glb(main_path, target)
+                if exported is not None:
+                    register_glb_in_manifest(k, exported, aliases=[best_id.replace("_", " ")], license_name="CC0-1.0")
+                    return exported
+    except Exception:
+        pass
+    return None
+
+
+def fetch_meshy_glb(
+    name: str,
+    *,
+    api_key: str = "",
+    models_dir: Path | None = None,
+    max_wait_sec: int = 90,
+) -> Path | None:
+    """Optionally generate any custom universe 3D `.glb` prop via Meshy v2 Text-to-3D API."""
+    if not api_key.strip():
+        return None
+    k = _canon_key(name)
+    if not k:
+        return None
+    root = models_dir or ASSETS_MODELS_DIR
+    root.mkdir(parents=True, exist_ok=True)
+    target = root / f"{k}.glb"
+    if target.exists() and target.stat().st_size > 256:
+        return target
+    try:
+        import httpx
+        import time as _time
+
+        headers = {"Authorization": f"Bearer {api_key.strip()}"}
+        prompt_txt = f"Stylized clean toon-friendly 3D model of a {k.replace('_', ' ')}, crisp silhouette, bright readable colors, single grounded object"
+        with httpx.Client(timeout=20.0, follow_redirects=True) as client:
+            create_r = client.post(
+                "https://api.meshy.ai/openapi/v2/text-to-3d",
+                headers=headers,
+                json={"mode": "preview", "prompt": prompt_txt, "art_style": "sculpture", "should_remesh": True},
+            )
+            if create_r.status_code not in (200, 202):
+                return None
+            task_id = str((create_r.json() or {}).get("result") or "").strip()
+            if not task_id:
+                return None
+            deadline = _time.monotonic() + max_wait_sec
+            while _time.monotonic() < deadline:
+                _time.sleep(3.0)
+                st = client.get(f"https://api.meshy.ai/openapi/v2/text-to-3d/{task_id}", headers=headers)
+                if st.status_code != 200:
+                    continue
+                payload = st.json() or {}
+                if payload.get("status") == "SUCCEEDED":
+                    glb_url = str(((payload.get("model_urls") or {}).get("glb")) or "").strip()
+                    if glb_url:
+                        blob = client.get(glb_url)
+                        if blob.status_code == 200 and blob.content[:4] == b"glTF":
+                            target.write_bytes(blob.content)
+                            register_glb_in_manifest(k, target, license_name="Meshy-AI")
+                            return target
+                    break
+                if payload.get("status") in ("FAILED", "CANCELED"):
+                    break
+    except Exception:
+        pass
+    return None
+
+
 def fetch_free_glb_asset(
     name: str,
     *,
     poly_pizza_key: str = "",
     sketchfab_token: str = "",
+    meshy_key: str = "",
     models_dir: Path | None = None,
-    max_bytes: int = 4_500_000,
+    cache_dir: Path | None = None,
+    max_bytes: int = 8_000_000,
 ) -> Path | None:
-    """Fetch a free CC0/CC-BY `.glb` model from Poly Pizza or Sketchfab and cache locally."""
+    """Resolve `.glb` via Local Cache -> BlenderKit `.blend` -> Free Poly Haven CC0 -> Poly Pizza -> Sketchfab -> Meshy."""
     existing = find_cached_glb(name, models_dir=models_dir)
     if existing is not None:
+        register_glb_in_manifest(name, existing)
         return existing
     k = _canon_key(name)
     if not k:
@@ -401,6 +598,24 @@ def fetch_free_glb_asset(
     root = models_dir or ASSETS_MODELS_DIR
     root.mkdir(parents=True, exist_ok=True)
     target = root / f"{k}.glb"
+
+    # 0a) Local BlenderKit downloaded `.blend` -> normalized `.glb` via Blender 5.3
+    try:
+        from creatoros.blender_bridge import convert_blend_to_glb, find_matching_local_blend
+
+        bk_blend = find_matching_local_blend(query)
+        if bk_blend is not None:
+            exported = convert_blend_to_glb(bk_blend, target)
+            if exported is not None:
+                register_glb_in_manifest(k, exported, license_name="BlenderKit-Local")
+                return exported
+    except Exception:
+        pass
+
+    # 0b) Free Poly Haven CC0 3D library (no API key needed)
+    ph_path = fetch_polyhaven_glb(k, models_dir=root, cache_dir=cache_dir, max_bytes=max_bytes)
+    if ph_path is not None:
+        return ph_path
 
     try:
         import httpx
@@ -429,6 +644,7 @@ def fetch_free_glb_asset(
                         blob = client.get(dl)
                         if blob.status_code == 200 and 128 <= len(blob.content) <= max_bytes and blob.content[:4] == b"glTF":
                             target.write_bytes(blob.content)
+                            register_glb_in_manifest(k, target, license_name="PolyPizza-CC")
                             return target
         except Exception:
             pass
@@ -461,9 +677,16 @@ def fetch_free_glb_asset(
                         blob = client.get(dl_url)
                         if blob.status_code == 200 and 128 <= len(blob.content) <= max_bytes and blob.content[:4] == b"glTF":
                             target.write_bytes(blob.content)
+                            register_glb_in_manifest(k, target, license_name="Sketchfab-CC")
                             return target
         except Exception:
             pass
+
+    # 3) Meshy AI custom Text-to-3D generation (optional when MESHY_API_KEY configured)
+    if meshy_key:
+        meshy_path = fetch_meshy_glb(k, api_key=meshy_key, models_dir=root)
+        if meshy_path is not None:
+            return meshy_path
 
     return None
 
@@ -473,6 +696,7 @@ def resolve_and_cache_missing_assets(
     settings: Any,
     *,
     router: Any = None,
+    allow_remote: bool = True,
 ) -> dict[str, int]:
     """Ensure any unknown `story_objects` in payload are synthesized once, saved to library, and injected as `custom_props`."""
     store = AssetLibraryStore(settings.cache_dir)
@@ -484,6 +708,8 @@ def resolve_and_cache_missing_assets(
     resolved_glb: set[str] = set()
     poly_key = str(getattr(settings, "poly_pizza_api_key", "") or "").strip()
     sf_token = str(getattr(settings, "sketchfab_api_token", "") or "").strip()
+    meshy_key = str(getattr(settings, "meshy_api_key", "") or "").strip()
+    skip_external = os.environ.get("CREATOROS_OFFLINE_ASSETS", "").strip() == "1"
 
     beats = payload.get("beats") or []
     for b in beats:
@@ -493,11 +719,15 @@ def resolve_and_cache_missing_assets(
             k = _canon_key(str(obj))
             if not k or k in BUILTIN_STORY_OBJECTS or any(sub in k for sub in _SKIP_SYNTH_SUBSTRINGS) or k in resolved_cache or k in resolved_glb:
                 continue
-            glb_path = find_cached_glb(k) or (
-                fetch_free_glb_asset(k, poly_pizza_key=poly_key, sketchfab_token=sf_token)
-                if (poly_key or sf_token)
-                else None
-            )
+            glb_path = find_cached_glb(k)
+            if glb_path is None and allow_remote and not skip_external and (router is not None or poly_key or sf_token or meshy_key):
+                glb_path = fetch_free_glb_asset(
+                    k,
+                    poly_pizza_key=poly_key,
+                    sketchfab_token=sf_token,
+                    meshy_key=meshy_key,
+                    cache_dir=getattr(settings, "cache_dir", None),
+                )
             if glb_path is not None:
                 resolved_glb.add(k)
                 continue
