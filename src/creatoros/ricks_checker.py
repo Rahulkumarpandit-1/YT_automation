@@ -33,6 +33,16 @@ RICKS_BENCHMARK_BANDS: dict[str, tuple[float, float, str]] = {
     "tail_after_last_word_s": (0.0, 0.85, "s"),
 }
 
+# Channel-specific fast Shorts benchmark grounded in creatoros.db winners (Chewing Gum 23.2K / 84.8% APV)
+SHORTS_FAST_BENCHMARK_BANDS: dict[str, tuple[float, float, str]] = {
+    **RICKS_BENCHMARK_BANDS,
+    "duration_s": (18.0, 29.5, "s"),
+    "luma_mean": (85.0, 210.0, "Y' 0-255"),
+    "edge_detail_pct": (1.0, 24.0, "%"),
+    "max_pause_s": (0.0, 0.24, "s"),
+    "first_word_s": (0.0, 0.18, "s"),
+}
+
 _SAMPLE_W, _SAMPLE_H, _SAMPLE_FPS = 270, 480, 12
 
 
@@ -133,6 +143,7 @@ def evaluate_ricks_style(
     settings: Settings | None = None,
     out_json_path: Path | None = None,
     language: str | None = None,
+    profile: str = "long_arc",
 ) -> dict[str, Any]:
     """Run Rick's Clips quantitative checks (`Beerwerd/ricks-clips-checker` port) and return report dict."""
     cfg = settings or Settings()
@@ -234,10 +245,11 @@ def evaluate_ricks_style(
         ]
         metrics["max_pause_s"] = round(max(gaps) if gaps else 0.0, 3)
 
+    active_bands = SHORTS_FAST_BENCHMARK_BANDS if profile == "shorts_fast" else RICKS_BENCHMARK_BANDS
     non_english = (language or "").strip().lower() in ("hi", "hinglish")
     in_range_cnt = 0
     measured_cnt = 0
-    for key, (lo, hi, unit) in RICKS_BENCHMARK_BANDS.items():
+    for key, (lo, hi, unit) in active_bands.items():
         if key not in metrics:
             continue
         val = metrics[key]

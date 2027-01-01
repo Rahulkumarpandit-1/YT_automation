@@ -76,8 +76,9 @@ def render_motion_graphics_shot(
             "-i",
             str(frames_dir / "f_%05d.jpg"),
             "-vf",
-            f"scale={int(width)}:{int(height)}:flags=lanczos",
-            *h264_encoder_args(ffmpeg_bin, cq=12),
+            f"scale={int(width)}:{int(height)}:in_range=full:out_range=tv:out_color_matrix=bt709:flags=lanczos,"
+            "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv,format=yuv420p",
+            *h264_encoder_args(ffmpeg_bin, cq=12, bt709=True),
             "-r",
             str(fps),
             str(out_mp4),
@@ -154,10 +155,12 @@ def composite_hybrid_shot(
             "-filter_complex",
             f"[0:v]scale={int(width)}:{int(height)}:flags=lanczos[bg];"
             f"[1:v]scale={int(width)}:{int(height)}:flags=lanczos[ov];"
-            f"[bg][ov]overlay=0:0:shortest=1[v]",
+            "[bg][ov]overlay=0:0:shortest=1,"
+            "scale=out_range=tv:out_color_matrix=bt709,"
+            "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv,format=yuv420p[v]",
             "-map",
             "[v]",
-            *h264_encoder_args(ffmpeg_bin, cq=12),
+            *h264_encoder_args(ffmpeg_bin, cq=12, bt709=True),
             "-r",
             str(fps),
             str(out_mp4),

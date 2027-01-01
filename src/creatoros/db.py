@@ -224,15 +224,24 @@ class JobStore:
                     chosen_opener TEXT NOT NULL DEFAULT '',
                     hook_candidates_json TEXT NOT NULL DEFAULT '[]',
                     viewed_vs_swiped_away_rate REAL,
+                    viewed_vs_swiped_away_proxy REAL,
+                    viewed_vs_swiped_away_source TEXT NOT NULL DEFAULT 'unavailable',
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 )
                 """
             )
-            try:
-                conn.execute("ALTER TABLE video_performance ADD COLUMN viewed_vs_swiped_away_rate REAL")
-            except sqlite3.OperationalError:
-                pass
+            for alter_sql in (
+                "ALTER TABLE video_performance ADD COLUMN viewed_vs_swiped_away_rate REAL",
+                "ALTER TABLE video_performance ADD COLUMN viewed_vs_swiped_away_proxy REAL",
+                "ALTER TABLE video_performance ADD COLUMN viewed_vs_swiped_away_source TEXT NOT NULL DEFAULT 'unavailable'",
+                "ALTER TABLE hook_telemetry ADD COLUMN viewed_vs_swiped_away_proxy REAL",
+                "ALTER TABLE hook_telemetry ADD COLUMN viewed_vs_swiped_away_source TEXT NOT NULL DEFAULT 'unavailable'",
+            ):
+                try:
+                    conn.execute(alter_sql)
+                except sqlite3.OperationalError:
+                    pass
 
     def get_preference(self, key: str, default: str = "") -> str:
         with self._connect() as conn:
@@ -355,8 +364,10 @@ class JobStore:
                 """
                 INSERT INTO hook_telemetry (
                     job_id, topic, genre, length_sec, chosen_opener,
-                    hook_candidates_json, viewed_vs_swiped_away_rate, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    hook_candidates_json, viewed_vs_swiped_away_rate,
+                    viewed_vs_swiped_away_proxy, viewed_vs_swiped_away_source,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(job_id) DO UPDATE SET
                     topic = excluded.topic,
                     genre = excluded.genre,
@@ -367,6 +378,19 @@ class JobStore:
                         excluded.viewed_vs_swiped_away_rate,
                         hook_telemetry.viewed_vs_swiped_away_rate
                     ),
+                    viewed_vs_swiped_away_proxy = COALESCE(
+                        excluded.viewed_vs_swiped_away_proxy,
+                        hook_telemetry.viewed_vs_swiped_away_proxy
+                    ),
+                    viewed_vs_swiped_away_source = CASE
+                        WHEN excluded.viewed_vs_swiped_away_rate IS NOT NULL THEN excluded.viewed_vs_swiped_away_source
+                        WHEN hook_telemetry.viewed_vs_swiped_away_rate IS NOT NULL
+                             OR hook_telemetry.viewed_vs_swiped_away_source = 'actual_studio'
+                            THEN hook_telemetry.viewed_vs_swiped_away_source
+                        WHEN excluded.viewed_vs_swiped_away_source != 'unavailable'
+                            THEN excluded.viewed_vs_swiped_away_source
+                        ELSE hook_telemetry.viewed_vs_swiped_away_source
+                    END,
                     updated_at = excluded.updated_at
                 """,
                 (
@@ -377,21 +401,67 @@ class JobStore:
                     rec.chosen_opener,
                     cands_json,
                     rec.viewed_vs_swiped_away_rate,
+                    rec.viewed_vs_swiped_away_proxy,
+                    rec.viewed_vs_swiped_away_source,
                     rec.created_at.isoformat(),
                     now,
                 ),
             )
         return rec
 
-    def update_hook_swipe_rate(self, job_id: str, viewed_vs_swiped_away_rate: float | None) -> None:
-        if viewed_vs_swiped_away_rate is None:
+    def update_hook_swipe_rate(
+        self,
+        job_id: str,
+        viewed_vs_swiped_away_rate: float | None,
+        *,
+        proxy_rate: float | None = None,
+        source: str | None = None,
+    ) -> None:
+        if viewed_vs_swiped_away_rate is None and proxy_rate is None and source is None:
             return
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as conn:
-            conn.execute(
-                "UPDATE hook_telemetry SET viewed_vs_swiped_away_rate = ?, updated_at = ? WHERE job_id = ?",
-                (float(viewed_vs_swiped_away_rate), now, job_id),
-            )
+            if viewed_vs_swiped_away_rate is not None:
+                eff_source = source or "actual_studio"
+                conn.execute(
+                    """
+                    UPDATE hook_telemetry
+                    SET viewed_vs_swiped_away_rate = ?,
+                        viewed_vs_swiped_away_proxy = COALESCE(?, viewed_vs_swiped_away_proxy),
+                        viewed_vs_swiped_away_source = ?,
+                        updated_at = ?
+                    WHERE job_id = ?
+                    """,
+                    (
+                        float(viewed_vs_swiped_away_rate),
+                        float(proxy_rate) if proxy_rate is not None else None,
+                        eff_source,
+                        now,
+                        job_id,
+                    ),
+                )
+            else:
+                eff_source = source or "unavailable"
+                conn.execute(
+                    """
+                    UPDATE hook_telemetry
+                    SET viewed_vs_swiped_away_proxy = COALESCE(?, viewed_vs_swiped_away_proxy),
+                        viewed_vs_swiped_away_source = CASE
+                            WHEN viewed_vs_swiped_away_rate IS NOT NULL
+                                 OR viewed_vs_swiped_away_source = 'actual_studio'
+                                THEN viewed_vs_swiped_away_source
+                            ELSE ?
+                        END,
+                        updated_at = ?
+                    WHERE job_id = ?
+                    """,
+                    (
+                        float(proxy_rate) if proxy_rate is not None else None,
+                        eff_source,
+                        now,
+                        job_id,
+                    ),
+                )
 
     def list_hook_telemetry(self, limit: int = 50) -> list[HookTelemetryRecord]:
         with self._connect() as conn:
@@ -400,6 +470,7 @@ class JobStore:
             ).fetchall()
         out: list[HookTelemetryRecord] = []
         for r in rows:
+            keys = r.keys()
             cands = [
                 HookCandidate.model_validate(item)
                 for item in json.loads(r["hook_candidates_json"] or "[]")
@@ -414,6 +485,8 @@ class JobStore:
                     chosen_opener=r["chosen_opener"],
                     hook_candidates=cands,
                     viewed_vs_swiped_away_rate=r["viewed_vs_swiped_away_rate"],
+                    viewed_vs_swiped_away_proxy=r["viewed_vs_swiped_away_proxy"] if "viewed_vs_swiped_away_proxy" in keys else None,
+                    viewed_vs_swiped_away_source=r["viewed_vs_swiped_away_source"] if "viewed_vs_swiped_away_source" in keys and r["viewed_vs_swiped_away_source"] else "unavailable",
                     created_at=datetime.fromisoformat(r["created_at"]),
                     updated_at=datetime.fromisoformat(r["updated_at"]),
                 )
@@ -813,8 +886,9 @@ class PublishStore:
                     youtube_video_id, job_id, views, watch_time_minutes,
                     average_view_duration_sec, average_view_percentage,
                     subscribers_gained, impressions, impressions_ctr,
-                    viewed_vs_swiped_away_rate, weakest_beat_id, retention_curve_json, synced_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    viewed_vs_swiped_away_rate, viewed_vs_swiped_away_proxy,
+                    viewed_vs_swiped_away_source, weakest_beat_id, retention_curve_json, synced_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(youtube_video_id) DO UPDATE SET
                     views = excluded.views,
                     watch_time_minutes = excluded.watch_time_minutes,
@@ -824,6 +898,16 @@ class PublishStore:
                     impressions = COALESCE(excluded.impressions, video_performance.impressions),
                     impressions_ctr = COALESCE(excluded.impressions_ctr, video_performance.impressions_ctr),
                     viewed_vs_swiped_away_rate = COALESCE(excluded.viewed_vs_swiped_away_rate, video_performance.viewed_vs_swiped_away_rate),
+                    viewed_vs_swiped_away_proxy = COALESCE(excluded.viewed_vs_swiped_away_proxy, video_performance.viewed_vs_swiped_away_proxy),
+                    viewed_vs_swiped_away_source = CASE
+                        WHEN excluded.viewed_vs_swiped_away_rate IS NOT NULL THEN excluded.viewed_vs_swiped_away_source
+                        WHEN video_performance.viewed_vs_swiped_away_rate IS NOT NULL
+                             OR video_performance.viewed_vs_swiped_away_source = 'actual_studio'
+                            THEN video_performance.viewed_vs_swiped_away_source
+                        WHEN excluded.viewed_vs_swiped_away_source != 'unavailable'
+                            THEN excluded.viewed_vs_swiped_away_source
+                        ELSE video_performance.viewed_vs_swiped_away_source
+                    END,
                     weakest_beat_id = COALESCE(excluded.weakest_beat_id, video_performance.weakest_beat_id),
                     retention_curve_json = excluded.retention_curve_json,
                     synced_at = excluded.synced_at
@@ -839,6 +923,8 @@ class PublishStore:
                     perf.impressions,
                     perf.impressions_ctr,
                     perf.viewed_vs_swiped_away_rate,
+                    perf.viewed_vs_swiped_away_proxy,
+                    perf.viewed_vs_swiped_away_source,
                     perf.weakest_beat_id,
                     curve_json,
                     perf.synced_at.isoformat(),
@@ -853,6 +939,7 @@ class PublishStore:
             ).fetchall()
         out: list[VideoPerformanceRecord] = []
         for r in rows:
+            keys = r.keys()
             pts = [RetentionPoint.model_validate(item) for item in json.loads(r["retention_curve_json"] or "[]")]
             out.append(
                 VideoPerformanceRecord(
@@ -865,7 +952,9 @@ class PublishStore:
                     subscribers_gained=r["subscribers_gained"],
                     impressions=r["impressions"],
                     impressions_ctr=r["impressions_ctr"],
-                    viewed_vs_swiped_away_rate=r["viewed_vs_swiped_away_rate"] if "viewed_vs_swiped_away_rate" in r.keys() else None,
+                    viewed_vs_swiped_away_rate=r["viewed_vs_swiped_away_rate"] if "viewed_vs_swiped_away_rate" in keys else None,
+                    viewed_vs_swiped_away_proxy=r["viewed_vs_swiped_away_proxy"] if "viewed_vs_swiped_away_proxy" in keys else None,
+                    viewed_vs_swiped_away_source=r["viewed_vs_swiped_away_source"] if "viewed_vs_swiped_away_source" in keys and r["viewed_vs_swiped_away_source"] else "unavailable",
                     weakest_beat_id=r["weakest_beat_id"],
                     retention_curve=pts,
                     synced_at=datetime.fromisoformat(r["synced_at"]),

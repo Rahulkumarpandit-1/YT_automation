@@ -13,8 +13,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 def _configure_temp_root() -> Path | None:
-    """Keep heavy temp render dirs (Blender/FFmpeg/GPU) on D:\\AIStudio\\tmp when available."""
+    """Keep heavy temp render & model cache dirs (Blender/FFmpeg/GPU/Whisper/HF) on D:\\ when available."""
     d_root = Path(r"D:\AIStudio")
+    d_cache = Path(r"D:\CreatorOS_Cache")
     if d_root.exists():
         d_tmp = d_root / "tmp"
         try:
@@ -23,6 +24,12 @@ def _configure_temp_root() -> Path | None:
             os.environ["TMP"] = d_tmp_s
             os.environ["TEMP"] = d_tmp_s
             tempfile.tempdir = d_tmp_s
+            if d_cache.exists() or Path("D:/").exists():
+                (d_cache / "hf").mkdir(parents=True, exist_ok=True)
+                (d_cache / "whisper").mkdir(parents=True, exist_ok=True)
+                (d_cache / "hdri").mkdir(parents=True, exist_ok=True)
+                os.environ.setdefault("HF_HOME", str(d_cache / "hf"))
+                os.environ.setdefault("TORCH_HOME", str(d_cache / "torch"))
             return d_tmp
         except Exception:
             return None
@@ -148,6 +155,16 @@ class Settings(BaseSettings):
     @property
     def sfx_dir(self) -> Path:
         return self.cache_dir / "sfx"
+
+    @property
+    def hdri_dir(self) -> Path:
+        d = Path(r"D:\CreatorOS_Cache\hdri")
+        return d if d.exists() or Path("D:/").exists() else (self.cache_dir / "hdri")
+
+    @property
+    def whisper_cache_dir(self) -> Path:
+        d = Path(r"D:\CreatorOS_Cache\whisper")
+        return d if d.exists() or Path("D:/").exists() else (self.cache_dir / "whisper")
 
     @property
     def youtube_token_file(self) -> Path:

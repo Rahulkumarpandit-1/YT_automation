@@ -509,16 +509,34 @@ class VideoFactoryPipeline:
         try:
             words_json = work_dir / "audio" / "words.json"
             w_list = json.loads(words_json.read_text(encoding="utf-8")) if words_json.exists() else None
+            rc_profile = "shorts_fast" if sum(b.duration_sec for b in aligned_beats) <= 32.0 else "long_arc"
             rc_rep = evaluate_ricks_style(
                 final_mp4,
                 words_list=w_list,
                 settings=self.settings,
                 out_json_path=work_dir / "ricks_check.json",
                 language=effective_lang,
+                profile=rc_profile,
             )
-            emit("qa", 93, f"Style Benchmark: {rc_rep['score']}/100")
-        except Exception:
-            pass
+            emit("qa", 93, f"Style Benchmark ({rc_profile}): {rc_rep['score']}/100")
+        except Exception as _rc_exc:
+            from creatoros.fallbacks import MINOR as _MINOR, record_fallback as _record_fallback
+
+            _record_fallback("style_check", "hybrid_ricks_checker_error", severity=_MINOR, detail=f"{type(_rc_exc).__name__}: {_rc_exc}")
+        try:
+            from creatoros.multi_agent_qa import MultiAgentVideoAuditor
+
+            auditor = MultiAgentVideoAuditor(settings=self.settings)
+            ma_rep = auditor.audit(
+                final_mp4,
+                timings_path=work_dir / "audio" / "words.json" if (work_dir / "audio" / "words.json").exists() else None,
+                out_json_path=work_dir / "multi_agent_audit.json",
+            )
+            emit("qa", 95, f"Multi-Agent QA: {ma_rep['overall_score']}/100 ({'PASS' if ma_rep['all_passed'] else 'NEEDS_REPAIR'})")
+        except Exception as _ma_exc:
+            from creatoros.fallbacks import MINOR as _MINOR, record_fallback as _record_fallback
+
+            _record_fallback("multi_agent_qa", "hybrid_multi_agent_audit_error", severity=_MINOR, detail=f"{type(_ma_exc).__name__}: {_ma_exc}")
         return script, aligned_beats, None
 
     def _render_remotion_kit(

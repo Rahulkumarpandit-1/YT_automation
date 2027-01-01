@@ -17,12 +17,12 @@ from creatoros.models import AlignedBeat, AspectRatio, StoryboardBeat, VideoScri
 from creatoros.motion_graphics import composite_hybrid_shot, render_motion_graphics_shot
 
 _XFADE_MAP: dict[str, str] = {
-    "match_cut": "fade",
+    "match_cut": "cut",
     "whip_pan": "wipeleft",
     "zoom_through": "smoothleft",
     "cross_dissolve": "dissolve",
     "wipe_reveal": "wiperight",
-    "hard_cut": "fade",
+    "hard_cut": "cut",
 }
 
 _CAMERA_ROTATION = ("dolly_push", "truck_right", "crane_dive", "dolly_pull", "dolly_zoom_tension")
@@ -364,8 +364,15 @@ def _render_single_clip(
         record_fallback(
             "editing_engine",
             f"clip_rendered_via_motion_gfx ({entry['beat_id']})",
-            severity=MINOR,
+            severity=MAJOR if med == "blender_3d" else MINOR,
             detail=f"Primary assets for medium '{med}' unavailable; rendered via MotionGraphicsEngine '{tmpl}'.",
+        )
+    elif med == "blender_3d":
+        record_fallback(
+            "editing_engine",
+            f"blender_3d_downgraded_to_2d ({entry['beat_id']})",
+            severity=MAJOR,
+            detail=f"Requested 3D shot '{entry.get('asset', {}).get('blender_asset')}' fell back to 2D motion_gfx '{tmpl}'.",
         )
 
     return render_motion_graphics_shot(
@@ -413,7 +420,8 @@ def render_and_assemble_scenes(
     clip_records: list[dict[str, Any]] = []
 
     for idx, entry in enumerate(plan):
-        handle = xfade_sec if (n > 1 and idx < n - 1) else 0.0
+        step_handle = 0.03 if entry["xfade"] == "cut" else xfade_sec
+        handle = step_handle if (n > 1 and idx < n - 1) else 0.0
         target_dur = round(entry["duration_sec"] + handle, 3)
         clip_p = clips_dir / f"{entry['beat_id']}.mp4"
         if reuse_existing and clip_p.exists() and clip_p.stat().st_size > 4096:
@@ -449,17 +457,23 @@ def render_and_assemble_scenes(
     for cp in rendered_clips:
         inputs.extend(["-threads", "1", "-i", str(cp)])
 
-    filter_parts: list[str] = []
-    prev_tag = "[0:v]"
+    filter_parts: list[str] = [
+        f"[{i}:v]format=yuv420p,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv,settb=AVTB,fps={fps}[n{i}]"
+        for i in range(len(rendered_clips))
+    ]
+    prev_tag = "[n0]"
     running_dur = float(clip_records[0].get("actual_duration_sec") or plan[0]["duration_sec"] or 1.0)
     for idx in range(len(rendered_clips) - 1):
         next_dur = float(clip_records[idx + 1].get("actual_duration_sec") or plan[idx + 1]["duration_sec"] or 1.0)
         eff_xfade = min(xfade_sec, max(0.05, min(running_dur, next_dur) * 0.4))
+        trans = plan[idx]["xfade"]
+        if trans == "cut":
+            eff_xfade = 0.03
+            trans = "fade"
         offset = max(0.05, running_dur - eff_xfade)
         out_tag = "[v]" if idx == len(rendered_clips) - 2 else f"[x{idx}]"
-        trans = plan[idx]["xfade"]
         filter_parts.append(
-            f"{prev_tag}[{idx + 1}:v]xfade=transition={trans}:duration={eff_xfade:.3f}:offset={offset:.3f}{out_tag}"
+            f"{prev_tag}[n{idx + 1}]xfade=transition={trans}:duration={eff_xfade:.3f}:offset={offset:.3f}{out_tag}"
         )
         running_dur = offset + next_dur
         prev_tag = out_tag
@@ -496,6 +510,10 @@ def render_and_assemble_scenes(
                 eff_xfade = min(xfade_sec, max(0.05, min(cur_dur, nxt_dur) * 0.4))
                 offset = max(0.05, cur_dur - eff_xfade)
                 trans = plan[idx]["xfade"]
+                if trans == "cut":
+                    eff_xfade = 0.03
+                    offset = max(0.05, cur_dur - eff_xfade)
+                    trans = "fade"
                 is_last = idx == len(rendered_clips) - 2
                 out_step = stitched_out if is_last else (td_path / f"step_{idx}.mp4")
                 step_cmd = [

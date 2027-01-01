@@ -6,11 +6,24 @@ import gc
 import http.server
 import json
 import shutil
+import socket
 import threading
 import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
+
+# Prefer IPv4 on Windows networks where IPv6 routes time out with WinError 10060
+_ORIG_GETADDRINFO = socket.getaddrinfo
+
+
+def _ipv4_first_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+    res = _ORIG_GETADDRINFO(host, port, family, type, proto, flags)
+    v4 = [r for r in res if r[0] == socket.AF_INET]
+    return v4 if v4 else res
+
+
+socket.getaddrinfo = _ipv4_first_getaddrinfo
 
 from creatoros.config import Settings
 from creatoros.db import JobStore, PublishStore
@@ -49,7 +62,22 @@ def load_youtube_credentials(settings: Settings, *, interactive: bool = False):
     token_path = settings.youtube_token_file
     creds = None
     if token_path.exists():
-        creds = Credentials.from_authorized_user_file(str(token_path), YOUTUBE_SCOPES)
+        try:
+            raw_tok = token_path.read_text(encoding="utf-8").strip()
+            if not raw_tok:
+                raise ValueError("empty token file")
+            creds = Credentials.from_authorized_user_info(json.loads(raw_tok), YOUTUBE_SCOPES)
+        except (ValueError, json.JSONDecodeError):
+            try:
+                token_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+            creds = None
+            if not interactive:
+                raise RuntimeError(
+                    "YouTube OAuth token file was empty or corrupted and has been cleared. "
+                    "Open 'Publish & Automation' and click 'Connect YouTube Channel' to sign in again."
+                )
 
     if creds and creds.valid:
         return creds
@@ -58,7 +86,9 @@ def load_youtube_credentials(settings: Settings, *, interactive: bool = False):
         try:
             creds.refresh(Request())
             token_path.parent.mkdir(parents=True, exist_ok=True)
-            token_path.write_text(creds.to_json(), encoding="utf-8")
+            tmp_tok = token_path.with_suffix(token_path.suffix + ".tmp")
+            tmp_tok.write_text(creds.to_json(), encoding="utf-8")
+            tmp_tok.replace(token_path)
             return creds
         except Exception as exc:
             err_l = str(exc).lower()
@@ -295,6 +325,15 @@ def get_connected_channel_info(settings: Settings, youtube_service: Any | None =
         return None
 
 
+def sanitize_youtube_text(text: str, max_len: int = 5000) -> str:
+    """Strip characters rejected by YouTube Data API v3 ('<' / '>' / control chars)."""
+    s = str(text or "")
+    s = s.replace("->", "→").replace("<-", "←")
+    s = s.replace("<", "").replace(">", "")
+    s = "".join(ch for ch in s if ch in "\n\r\t" or ord(ch) >= 32)
+    return s.strip()[:max_len]
+
+
 def build_rich_youtube_description(
     script: VideoScript,
     job: Any,
@@ -373,7 +412,7 @@ def build_rich_youtube_description(
             clean_tags.append(tag)
     sections.append(" ".join(clean_tags[:14]))
 
-    return "\n\n".join(s for s in sections if s.strip())[:5000]
+    return sanitize_youtube_text("\n\n".join(s for s in sections if s.strip()), 5000)
 
 
 YOUTUBE_CATEGORIES: list[dict[str, str]] = [
@@ -438,8 +477,8 @@ def build_youtube_metadata_payload(
 
     made_for_kids = bool(saved.get("made_for_kids", False))
     return {
-        "title": title[:100],
-        "description": desc[:5000],
+        "title": sanitize_youtube_text(title, 100),
+        "description": sanitize_youtube_text(desc, 5000),
         "tags": tags[:15],
         "category_id": cat_id,
         "made_for_kids": made_for_kids,
@@ -507,8 +546,8 @@ class YouTubePublisher:
 
         script = VideoScript.model_validate_json(script_path.read_text(encoding="utf-8")) if script_path.exists() else None
         yt_payload = build_youtube_metadata_payload(script, job, self.settings, meta=meta)
-        title = (title_override.strip()[:100] if title_override and title_override.strip() else yt_payload["title"])
-        desc = (description_override.strip()[:5000] if description_override and description_override.strip() else yt_payload["description"])
+        title = sanitize_youtube_text(title_override if title_override and title_override.strip() else yt_payload["title"], 100)
+        desc = sanitize_youtube_text(description_override if description_override and description_override.strip() else yt_payload["description"], 5000)
         tags = [str(t).strip().lstrip("#") for t in tags_override if str(t).strip()][:15] if tags_override is not None else yt_payload["tags"]
         is_shorts = job.aspect_ratio == AspectRatio.SHORTS
         if is_shorts:

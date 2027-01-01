@@ -2011,6 +2011,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         YouTubeAnalyticsSync(cfg).clear_cached_snapshot()
         return {"disconnected": disconnected, "oauth": oauth_status(cfg)}
 
+    @app.post("/api/jobs/{job_id}/reset-publish")
+    def reset_job_publish(job_id: str) -> dict:
+        import sqlite3
+        conn = sqlite3.connect(str(cfg.db_path))
+        try:
+            old_ids = [
+                r[0] for r in conn.execute(
+                    "SELECT youtube_video_id FROM published_videos WHERE job_id = ?", (job_id,)
+                ).fetchall()
+            ]
+            cur = conn.execute("DELETE FROM published_videos WHERE job_id = ?", (job_id,))
+            conn.execute("DELETE FROM publish_queue WHERE job_id = ?", (job_id,))
+            conn.execute(
+                "UPDATE jobs SET updated_at = ? WHERE job_id = ?",
+                (datetime.now(timezone.utc).isoformat(), job_id),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        return {"cleared": cur.rowcount, "old_youtube_video_ids": old_ids, "job_id": job_id}
+
     @app.post("/api/jobs/{job_id}/upload")
     def upload_job(job_id: str, req: UploadJobRequest) -> dict:
         try:
@@ -2164,6 +2185,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "performance": [r.model_dump(mode="json") for r in rows],
                 "analytics": snap,
             }
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/analytics/stayed-rate")
+    def record_stayed_rate(payload: dict) -> dict:
+        from creatoros.analytics import record_actual_studio_stayed_rate
+
+        try:
+            return record_actual_studio_stayed_rate(
+                cfg,
+                str(payload.get("identifier") or payload.get("job_id") or payload.get("youtube_video_id") or ""),
+                float(payload["stayed_to_watch_pct"]),
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/analytics/import-studio-csv")
+    def import_studio_csv(payload: dict) -> dict:
+        from creatoros.analytics import import_studio_swiped_csv
+
+        try:
+            return import_studio_swiped_csv(cfg, str(payload.get("csv_text") or ""))
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -4015,6 +4058,7 @@ async function loadJobDetail(id) {
         ? `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
              <a class="btn primary" href="https://youtu.be/${esc(pub.youtube_video_id)}" target="_blank" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px;">${pub.scheduled_publish_at ? '&#128197; Scheduled: ' + esc(new Date(pub.scheduled_publish_at).toLocaleString()) : '&#127916; YouTube (' + esc(pub.privacy_status) + ')'}</a>
              <button type="button" class="btn secondary" onclick="upgradeLiveYtDescription('${esc(j.job_id)}')" title="Push rich expanded story description &amp; hashtags to YouTube">&#10024; Upgrade YT Desc</button>
+             <button type="button" class="btn secondary" onclick="unlockJobReupload('${esc(j.job_id)}', '${esc(pub.youtube_video_id)}')" title="Unlock Publish / Schedule controls to upload an updated render">&#8634; Re-Upload Updated</button>
            </div>`
         : `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
              <select id="job-upload-mode" onchange="onJobUploadModeChange()" style="width:auto;margin:0;padding:8px 10px;font-size:12px;">
@@ -4647,6 +4691,24 @@ async function onJobUploadModeChange() {
   } else {
     dtEl.classList.add('hidden');
   }
+}
+
+async function unlockJobReupload(jobId, oldYtId) {
+  const ok = confirm(`Unlock Publish / Schedule to upload the updated video?\n\nRemember to delete or unlist the old YouTube video (${oldYtId}) inside YouTube Studio to avoid duplicates.`);
+  if (!ok) return;
+  const msg = document.getElementById('detail-msg');
+  const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/reset-publish`, { method: 'POST' });
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showToast(d.detail || 'Could not unlock re-upload.');
+    return;
+  }
+  const note = `Re-upload unlocked! Delete old draft ${oldYtId} in YouTube Studio after uploading the new version.`;
+  if (msg) msg.textContent = note;
+  showToast('Re-upload unlocked — Publish / Schedule is ready!');
+  lastJobSignature = null;
+  await loadJobDetail(jobId);
+  loadPublishAndAutomation();
 }
 
 async function uploadJobWithMode(jobId, explicitMode=null, explicitIso=null) {
@@ -5857,9 +5919,10 @@ async function loadFilmstrip(jobId) {
       return;
     }
     meta.textContent = `${Number(d.duration_sec || 0).toFixed(1)}s · ${frames.length} keyframes`;
+    const ts = Date.now();
     track.innerHTML = frames.map((f, i) => `
       <button type="button" class="kf-tile${i === 0 ? ' active' : ''}" data-kf-idx="${i}" onclick="seekFilmstrip(${Number(f.t)}, ${i})" title="Jump to ${Number(f.t).toFixed(2)}s">
-        <img src="${esc(f.url)}" alt="KF ${i + 1}" loading="lazy" />
+        <img src="${esc(f.url)}?t=${ts}" alt="KF ${i + 1}" loading="lazy" />
         <span class="kf-time">${Number(f.t).toFixed(1)}s</span>
       </button>
     `).join('');

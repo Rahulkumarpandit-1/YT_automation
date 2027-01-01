@@ -554,7 +554,10 @@ class AudioAligner:
                 import ctranslate2
 
                 if ctranslate2.get_cuda_device_count() > 0:
-                    candidate = WhisperModel(self.model_size, device="cuda", compute_type="float16")
+                    _w_root = str(Path(r"D:\CreatorOS_Cache\whisper")) if Path("D:/").exists() else None
+                    if _w_root:
+                        Path(_w_root).mkdir(parents=True, exist_ok=True)
+                    candidate = WhisperModel(self.model_size, device="cuda", compute_type="float16", download_root=_w_root)
                     segs, _ = candidate.transcribe(np.zeros(1600, dtype=np.float32), language="en")
                     list(segs)
                     self._model = candidate
@@ -564,7 +567,10 @@ class AudioAligner:
             except Exception as exc:
                 logger.info("CUDA faster-whisper unavailable (%s); using CPU int8.", exc)
 
-            self._model = WhisperModel(self.model_size, device="cpu", compute_type="int8")
+            _w_root = str(Path(r"D:\CreatorOS_Cache\whisper")) if Path("D:/").exists() else None
+            if _w_root:
+                Path(_w_root).mkdir(parents=True, exist_ok=True)
+            self._model = WhisperModel(self.model_size, device="cpu", compute_type="int8", download_root=_w_root)
             self._using_cuda = False
             _WHISPER_CACHE[self.model_size] = (self._model, False)
             return self._model
@@ -619,7 +625,10 @@ class AudioAligner:
                 logger.warning("CUDA Whisper transcribe failed (%s); switching to CPU int8.", cuda_exc)
                 from faster_whisper import WhisperModel
 
-                self._model = WhisperModel(self.model_size, device="cpu", compute_type="int8")
+                _w_root = str(Path(r"D:\CreatorOS_Cache\whisper")) if Path("D:/").exists() else None
+                if _w_root:
+                    Path(_w_root).mkdir(parents=True, exist_ok=True)
+                self._model = WhisperModel(self.model_size, device="cpu", compute_type="int8", download_root=_w_root)
                 self._using_cuda = False
                 raw_segs, _ = self._model.transcribe(audio_16k, **kwargs)
                 return list(raw_segs)

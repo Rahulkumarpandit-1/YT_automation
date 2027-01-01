@@ -51,7 +51,14 @@ def h264_encoder_args(
 ) -> list[str]:
     """Return NVENC arguments when usable at runtime, otherwise safe libx264 args."""
     color_flags = (
-        ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
+        [
+            "-profile:v", "high",
+            "-level:v", "4.1",
+            "-colorspace", "bt709",
+            "-color_primaries", "bt709",
+            "-color_trc", "bt709",
+            "-color_range", "tv",
+        ]
         if bt709
         else []
     )

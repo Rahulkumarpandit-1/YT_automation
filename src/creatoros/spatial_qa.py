@@ -42,7 +42,7 @@ try:
         'ok': bool(len(_vis_meshes) > 0 and _in_front > 0 and _cov >= 0.06),
     }
 except Exception as _sp_exc:
-    _RESULT['spatial'] = {'ok': True, 'note': str(_sp_exc)[:120]}
+    _RESULT['spatial'] = {'ok': False, 'error': str(_sp_exc)[:160]}
 """
 
 

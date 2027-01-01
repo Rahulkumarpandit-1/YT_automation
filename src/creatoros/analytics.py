@@ -424,14 +424,20 @@ class YouTubeAnalyticsSync:
                     weakest_beat = find_weakest_beat(curve, beats)
 
             imp, ctr = reach_map.get(vid, (None, None))
-            # Viewed-vs-swiped-away proxy (% staying past first retention checkpoint or engagedViews/views if present)
+            # Genuine YouTube Studio 'Stayed to watch' is not returned by this Analytics API query.
+            # Keep viewed_vs_swiped_away_rate strictly NULL unless actual Studio data is supplied;
+            # store early-retention/AVP approximations separately with explicit provenance.
             viewed_rate: float | None = None
+            proxy_rate: float | None = None
+            rate_source: str = "unavailable"
             if curve:
                 early_pts = [pt.audience_watch_ratio for pt in curve if pt.elapsed_ratio >= 0.05]
                 if early_pts:
-                    viewed_rate = round(max(0.0, min(100.0, early_pts[0] * 100.0)), 1)
+                    proxy_rate = round(max(0.0, min(100.0, early_pts[0] * 100.0)), 1)
+                    rate_source = "proxy_retention_5pct"
             elif avp > 0:
-                viewed_rate = round(max(0.0, min(100.0, avp)), 1)
+                proxy_rate = round(max(0.0, min(100.0, avp)), 1)
+                rate_source = "proxy_avp"
 
             per_vid_analytics[vid] = {
                 "views": views,
@@ -445,6 +451,8 @@ class YouTubeAnalyticsSync:
                 "impressions": imp,
                 "impressions_ctr": ctr,
                 "viewed_vs_swiped_away_rate": viewed_rate,
+                "viewed_vs_swiped_away_proxy": proxy_rate,
+                "viewed_vs_swiped_away_source": rate_source,
                 "weakest_beat_id": weakest_beat,
                 "retention_curve": [pt.model_dump() for pt in curve],
             }
@@ -464,11 +472,18 @@ class YouTubeAnalyticsSync:
                     impressions=imp,
                     impressions_ctr=ctr,
                     viewed_vs_swiped_away_rate=viewed_rate,
+                    viewed_vs_swiped_away_proxy=proxy_rate,
+                    viewed_vs_swiped_away_source=rate_source,
                     weakest_beat_id=weakest_beat,
                     retention_curve=curve,
                 )
                 results.append(self.publish_store.upsert_performance(perf))
-                self.job_store.update_hook_swipe_rate(pub.job_id, viewed_rate)
+                self.job_store.update_hook_swipe_rate(
+                    pub.job_id,
+                    viewed_rate,
+                    proxy_rate=proxy_rate,
+                    source=rate_source,
+                )
 
         # Merge enriched stats back into channel_videos list
         merged_videos: list[dict[str, Any]] = []
@@ -662,3 +677,96 @@ class YouTubeAnalyticsSync:
             )
         self.intel_store.save_patterns(rules)
         return rules
+
+
+def record_actual_studio_stayed_rate(
+    settings: Settings,
+    identifier: str,
+    stayed_to_watch_pct: float,
+) -> dict[str, Any]:
+    """Store genuine YouTube Studio 'Stayed to watch %' (0..100) tagged strictly as `actual_studio`.
+
+    Never overwrites views, AVD, APV, or retention curves.
+    """
+    import sqlite3
+
+    pct = float(stayed_to_watch_pct)
+    if not (0.0 <= pct <= 100.0):
+        raise ValueError(f"stayed_to_watch_pct must be within [0, 100], got {pct}")
+    ident = str(identifier or "").strip()
+    if not ident:
+        raise ValueError("identifier (job_id or youtube_video_id) is required")
+
+    rate = round(pct / 100.0, 4)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    conn = sqlite3.connect(str(settings.db_path))
+    try:
+        conn.row_factory = sqlite3.Row
+        cur = conn.execute(
+            """UPDATE video_performance
+               SET viewed_vs_swiped_away_rate = ?, viewed_vs_swiped_away_source = 'actual_studio', synced_at = ?
+               WHERE job_id = ? OR youtube_video_id = ?""",
+            (rate, now_iso, ident, ident),
+        )
+        vp_rows = cur.rowcount
+        # Resolve job_id if caller passed youtube_video_id
+        resolved_job_id = ident
+        row = conn.execute(
+            "SELECT job_id FROM video_performance WHERE job_id = ? OR youtube_video_id = ? LIMIT 1",
+            (ident, ident),
+        ).fetchone()
+        if row and row["job_id"]:
+            resolved_job_id = str(row["job_id"])
+        cur2 = conn.execute(
+            """UPDATE hook_telemetry
+               SET viewed_vs_swiped_away_rate = ?, viewed_vs_swiped_away_source = 'actual_studio', updated_at = ?
+               WHERE job_id = ?""",
+            (rate, now_iso, resolved_job_id),
+        )
+        conn.commit()
+        return {
+            "identifier": ident,
+            "job_id": resolved_job_id,
+            "stayed_to_watch_rate": rate,
+            "source": "actual_studio",
+            "video_performance_updated": vp_rows,
+            "hook_telemetry_updated": cur2.rowcount,
+        }
+    finally:
+        conn.close()
+
+
+def import_studio_swiped_csv(settings: Settings, csv_text: str) -> dict[str, Any]:
+    """Import genuine YouTube Studio export CSV containing 'Stayed to watch (%)' / 'Viewed (vs. swiped away) %'."""
+    reader = csv.DictReader(io.StringIO(csv_text or ""))
+    updated: list[dict[str, Any]] = []
+    skipped: list[str] = []
+    for row in reader:
+        norm = {str(k or "").strip().lower(): str(v or "").strip() for k, v in row.items()}
+        ident = (
+            norm.get("content")
+            or norm.get("video id")
+            or norm.get("youtube_video_id")
+            or norm.get("job_id")
+            or ""
+        )
+        raw_pct = (
+            norm.get("stayed to watch (%)")
+            or norm.get("viewed (vs. swiped away) (%)")
+            or norm.get("stayed_to_watch_pct")
+            or ""
+        )
+        if not ident or not raw_pct or ident.lower() == "total":
+            continue
+        try:
+            pct = float(raw_pct.replace("%", "").replace(",", "").strip())
+            if 0.0 <= pct <= 1.0 and "%" not in raw_pct:
+                pct *= 100.0
+            res = record_actual_studio_stayed_rate(settings, ident, pct)
+            if res["video_performance_updated"] or res["hook_telemetry_updated"]:
+                updated.append(res)
+            else:
+                skipped.append(ident)
+        except Exception:
+            skipped.append(ident)
+    return {"updated_count": len(updated), "updated": updated, "skipped": skipped}

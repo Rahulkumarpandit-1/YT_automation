@@ -308,6 +308,10 @@ class HookTelemetryRecord(BaseModel):
     chosen_opener: str = ""
     hook_candidates: list[HookCandidate] = Field(default_factory=list)
     viewed_vs_swiped_away_rate: float | None = None
+    viewed_vs_swiped_away_proxy: float | None = None
+    viewed_vs_swiped_away_source: Literal[
+        "actual_studio", "proxy_retention_5pct", "proxy_avp", "unavailable"
+    ] = "unavailable"
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
@@ -494,6 +498,10 @@ class VideoPerformanceRecord(BaseModel):
     impressions: int | None = None
     impressions_ctr: float | None = None
     viewed_vs_swiped_away_rate: float | None = None
+    viewed_vs_swiped_away_proxy: float | None = None
+    viewed_vs_swiped_away_source: Literal[
+        "actual_studio", "proxy_retention_5pct", "proxy_avp", "unavailable"
+    ] = "unavailable"
     weakest_beat_id: str | None = None
     retention_curve: list[RetentionPoint] = Field(default_factory=list)
     synced_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

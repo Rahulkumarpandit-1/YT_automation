@@ -139,7 +139,8 @@ class VideoComposer:
         amix_inputs = "".join(mix_labels)
         filter_parts.append(
             f"{amix_inputs}amix=inputs={len(mix_labels)}:duration=first:dropout_transition=0:normalize=0,"
-            f"loudnorm=I={self.settings.target_lufs}:TP=-1.0:LRA=9,aresample=48000[aout]"
+            f"acompressor=threshold=-20dB:ratio=3.5:attack=5:release=60:makeup=1.5dB,"
+            f"loudnorm=I={self.settings.target_lufs}:TP=-1.0:LRA=5,aresample=48000[aout]"
         )
 
         pts_filter = ""
@@ -191,7 +192,9 @@ class VideoComposer:
             "-c:a",
             "aac",
             "-b:a",
-            "192k",
+            "256k",
+            "-ar",
+            "48000",
             "-shortest",
             "-movflags",
             "+faststart",

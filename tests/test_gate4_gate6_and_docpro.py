@@ -87,7 +87,7 @@ def test_gate6_final_video_checks_av_sync_subs_and_audio(tmp_path: Path) -> None
             "-i", str(vid_only),
             "-f", "lavfi", "-i", "sine=frequency=220:sample_rate=44100:duration=1.5",
             "-af", "volume=0.25",
-            "-c:v", "copy", "-c:a", "aac", "-shortest", str(final_mp4),
+            "-c:v", "copy", "-c:a", "aac", "-movflags", "+faststart", "-shortest", str(final_mp4),
         ],
         check=True,
     )

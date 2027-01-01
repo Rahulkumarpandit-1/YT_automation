@@ -1811,7 +1811,11 @@ def evaluate_animation_motion_qa(
         if clip_p.exists() and clip_p.stat().st_size >= 1024 and exp_dur >= 0.4:
             with tempfile.TemporaryDirectory(prefix="creatoros_g4_") as td:
                 td_p = Path(td)
-                pts = [max(0.05, exp_dur * 0.15), max(0.10, exp_dur * 0.50), max(0.15, exp_dur * 0.85)]
+                pts = (
+                    [0.04, min(1.5, max(0.25, exp_dur * 0.50)), max(0.30, exp_dur * 0.88)]
+                    if bid in ("beat_1", "s01_latch_hook")
+                    else [max(0.05, exp_dur * 0.15), max(0.10, exp_dur * 0.50), max(0.15, exp_dur * 0.85)]
+                )
                 arrays: list[np.ndarray] = []
                 lumas: list[float] = []
                 for idx, t in enumerate(pts):
@@ -1831,8 +1835,8 @@ def evaluate_animation_motion_qa(
                 if len(arrays) >= 2:
                     deltas = [float(np.mean(np.abs(arrays[i + 1] - arrays[i]))) for i in range(len(arrays) - 1)]
                     motion_delta = round(max(deltas), 2)
-                    if motion_delta < 0.35:
-                        c_issues.append(f"frozen_animation (pixel_delta={motion_delta})")
+                    if motion_delta < 0.85:
+                        c_issues.append(f"frozen_animation (pixel_delta={motion_delta} < 0.85)")
                 if mean_luma < 5.0:
                     c_issues.append(f"black_clip (luma={mean_luma})")
                 elif mean_luma > 246.0:
@@ -1890,6 +1894,8 @@ def _probe_mp4_streams(ffprobe_bin: Path, video_path: Path) -> dict:
         "duration": dur,
         "width": int(v_stream.get("width") or 0) if v_stream else 0,
         "height": int(v_stream.get("height") or 0) if v_stream else 0,
+        "video_stream": v_stream or {},
+        "audio_stream": a_stream or {},
     }
 
 
@@ -1962,6 +1968,27 @@ def evaluate_final_video_gate6(
     checks.append({"name": "audio_dynamics_no_clipping", "passed": no_clip, "detail": f"mean={mean_db:.1f}dB max={max_db:.1f}dB"})
     if not no_clip:
         issues.append(f"Audio clipping or silent mix (mean={mean_db:.1f}dB, max={max_db:.1f}dB)")
+
+    # BT.709 color tagging & +faststart atom check (prevents washed-out mobile colors & slow start!)
+    v_stream = meta.get("video_stream") or {}
+    if v_stream:
+        cs = str(v_stream.get("color_space") or "")
+        ct = str(v_stream.get("color_transfer") or "")
+        cp = str(v_stream.get("color_primaries") or "")
+        bt709_ok = cs == "bt709" and ct == "bt709" and cp == "bt709"
+        checks.append({"name": "color_bt709_tags", "passed": bt709_ok, "detail": f"{cs}/{ct}/{cp}"})
+        if not bt709_ok:
+            issues.append(f"Missing BT.709 color tags ({cs}/{ct}/{cp})")
+    try:
+        with video_path.open("rb") as _fh:
+            _head = _fh.read(65536)
+        _moov, _mdat = _head.find(b"moov"), _head.find(b"mdat")
+        fast_ok = _moov > 0 and (_mdat < 0 or _moov < _mdat)
+        checks.append({"name": "mp4_faststart", "passed": fast_ok, "detail": f"moov={_moov}, mdat={_mdat}"})
+        if not fast_ok:
+            issues.append("MP4 missing +faststart (moov atom not before mdat)")
+    except OSError:
+        issues.append("Could not inspect MP4 faststart header")
 
     # Subtitle readability check
     subs_ok = True
