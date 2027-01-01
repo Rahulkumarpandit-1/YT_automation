@@ -577,15 +577,43 @@ class YouTubePublisher:
             "status": status_body,
         }
 
+        from googleapiclient.errors import HttpError
         from googleapiclient.http import MediaFileUpload
 
         youtube = self._get_service()
-        media = MediaFileUpload(str(video_path), mimetype="video/mp4", chunksize=8 * 1024 * 1024, resumable=True)
+        # Use 2 MB chunks + explicit retries for resilience against transient WinError 10060 / Wi-Fi stalls.
+        media = MediaFileUpload(str(video_path), mimetype="video/mp4", chunksize=2 * 1024 * 1024, resumable=True)
         req = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
 
         response = None
+        retries = 0
+        max_retries = 6
         while response is None:
-            _, response = req.next_chunk()
+            try:
+                _, response = req.next_chunk(num_retries=3)
+                retries = 0
+            except HttpError as exc:
+                status = getattr(getattr(exc, "resp", None), "status", None)
+                if status in (429, 500, 502, 503, 504) and retries < max_retries:
+                    retries += 1
+                    time.sleep(min(20.0, 2.0 * retries))
+                    continue
+                raise
+            except (OSError, TimeoutError, ConnectionError) as exc:
+                if retries < max_retries:
+                    retries += 1
+                    # Reset underlying socket/httplib connection on transient TCP drop (e.g., WinError 10060).
+                    try:
+                        if hasattr(req, "http") and hasattr(req.http, "connections"):
+                            req.http.connections.clear()
+                    except Exception:
+                        pass
+                    time.sleep(min(20.0, 2.0 * retries))
+                    continue
+                raise RuntimeError(
+                    f"YouTube upload timed out after {max_retries} retries ({exc}). "
+                    "Check internet stability and click Publish / Schedule again."
+                ) from exc
 
         yt_id = response["id"]
         actual_privacy = response.get("status", {}).get("privacyStatus", privacy_status.value)

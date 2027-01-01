@@ -18,6 +18,7 @@ No fake passes, no silent `except: pass`, and explicit `verified_mode` labels:
 from __future__ import annotations
 
 import base64
+import io
 import json
 import math
 import re
@@ -31,7 +32,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 import soundfile as sf
 
 from creatoros.config import Settings
@@ -455,6 +456,232 @@ def _call_gemini_rest(
         return None, f"network_error:{exc.reason}"
     except Exception as exc:
         return None, f"api_error:{type(exc).__name__}:{exc}"
+
+
+def _safe_parse_json_obj(raw: str) -> dict[str, Any]:
+    """Parse JSON object from LLM response, repairing minor trailing commas or fences."""
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.IGNORECASE)
+    m = re.search(r"\{.*\}", cleaned, re.DOTALL)
+    candidate = m.group(0) if m else cleaned
+    try:
+        return json.loads(candidate)
+    except json.JSONDecodeError:
+        repaired = re.sub(r",\s*([}\]])", r"\1", candidate)
+        return json.loads(repaired)
+
+
+def _call_gemini_vision_rest(
+    prompt: str,
+    settings: Settings,
+    images_jpeg: list[bytes],
+    *,
+    timeout_sec: int = 25,
+    json_mode: bool = True,
+) -> tuple[str | None, str | None, str | None]:
+    """Call Gemini REST API with 1+ JPEG images and model fallback chain.
+
+    Returns `(text, model_used, error_reason)`. Never silently swallows errors.
+    """
+    api_key = (settings.gemini_api_key or "").strip()
+    if not api_key:
+        return None, None, "missing_gemini_api_key"
+    if not images_jpeg:
+        return None, None, "no_images_provided"
+
+    candidates_models: list[str] = []
+    for m in (
+        (settings.gemini_model or "").strip(),
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash",
+        "gemini-3.5-flash",
+        "gemini-3-flash-preview",
+    ):
+        if m and m not in candidates_models:
+            candidates_models.append(m)
+
+    parts: list[dict[str, Any]] = [{"text": prompt}]
+    for img_bytes in images_jpeg:
+        parts.append({
+            "inlineData": {
+                "mimeType": "image/jpeg",
+                "data": base64.b64encode(img_bytes).decode("ascii"),
+            }
+        })
+    body_obj: dict[str, Any] = {"contents": [{"parts": parts}]}
+    if json_mode:
+        body_obj["generationConfig"] = {
+            "temperature": 0.1,
+            "responseMimeType": "application/json",
+            "maxOutputTokens": 2048,
+        }
+    payload = json.dumps(body_obj).encode("utf-8")
+
+    last_err = "unknown_error"
+    for model in candidates_models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+        req = urllib.request.Request(
+            url,
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                body = json.loads(resp.read().decode("utf-8", errors="replace"))
+            cands = body.get("candidates") or []
+            if not cands:
+                last_err = f"{model}:empty_candidates"
+                continue
+            content_parts = (cands[0].get("content") or {}).get("parts") or []
+            text = "".join(str(p.get("text") or "") for p in content_parts).strip()
+            if not text:
+                last_err = f"{model}:empty_response_text"
+                continue
+            return text, model, None
+        except urllib.error.HTTPError as exc:
+            last_err = f"{model}:http_{exc.code}"
+            continue
+        except urllib.error.URLError as exc:
+            last_err = f"{model}:network_error:{exc.reason}"
+            continue
+        except Exception as exc:
+            last_err = f"{model}:api_error:{type(exc).__name__}:{exc}"
+            continue
+    return None, None, last_err
+
+
+def _render_labeled_grid(
+    ffmpeg: Path,
+    mp4_path: Path,
+    times: list[float],
+    duration_sec: float,
+    *,
+    cols: int,
+    tile_w: int,
+    label_rgb: tuple[int, int, int] = (255, 255, 0),
+) -> bytes:
+    """Decode `times` from MP4 and stitch into a timestamped JPEG grid via Pillow."""
+    tiles: list[Image.Image] = []
+    for t in times:
+        clamped = max(0.0, min(float(t), max(0.0, duration_sec - 0.06)))
+        raw = _extract_frame_jpeg_bytes(ffmpeg, mp4_path, clamped, duration_sec)
+        if not raw:
+            continue
+        im = Image.open(io.BytesIO(raw)).convert("RGB")
+        tw = int(tile_w)
+        th = max(1, int(round(im.height * (tw / max(1, im.width)))))
+        im = im.resize((tw, th), Image.Resampling.LANCZOS)
+        draw = ImageDraw.Draw(im)
+        badge = f"{clamped:.1f}s"
+        draw.rectangle([4, 4, 8 + len(badge) * 7, 22], fill=(0, 0, 0))
+        draw.text((7, 6), badge, fill=label_rgb)
+        tiles.append(im)
+    if not tiles:
+        return b""
+    tw, th = tiles[0].size
+    rows = (len(tiles) + cols - 1) // cols
+    canvas = Image.new("RGB", (tw * cols, th * rows), (16, 16, 16))
+    for i, tile in enumerate(tiles):
+        r, c = divmod(i, cols)
+        canvas.paste(tile, (c * tw, r * th))
+    buf = io.BytesIO()
+    canvas.save(buf, format="JPEG", quality=86)
+    return buf.getvalue()
+
+
+def _build_audit_vision_sheets(
+    ffmpeg: Path,
+    mp4_path: Path,
+    duration_sec: float,
+    *,
+    save_dir: Path | None = None,
+) -> tuple[bytes, bytes, list[float], list[float]]:
+    """Build chronological 5x3 contact sheet + 6-frame 0.0-2.2s hook strip from rendered MP4."""
+    end_t = max(0.1, duration_sec - 0.12)
+    contact_times = [round(end_t * i / 14.0, 2) for i in range(15)]
+    raw_hook = [0.0, 0.3, 0.6, 1.0, 1.5, min(2.2, end_t)]
+    hook_times: list[float] = []
+    for ht in raw_hook:
+        hv = round(max(0.0, min(ht, end_t)), 2)
+        if not hook_times or hv > hook_times[-1] + 0.02:
+            hook_times.append(hv)
+
+    contact_jpeg = _render_labeled_grid(
+        ffmpeg, mp4_path, contact_times, duration_sec,
+        cols=5, tile_w=300, label_rgb=(255, 230, 0),
+    )
+    hook_jpeg = _render_labeled_grid(
+        ffmpeg, mp4_path, hook_times, duration_sec,
+        cols=min(6, max(1, len(hook_times))), tile_w=260, label_rgb=(120, 255, 120),
+    )
+    if save_dir is not None:
+        try:
+            save_dir.mkdir(parents=True, exist_ok=True)
+            if contact_jpeg:
+                (save_dir / "_qa_contact_sheet.jpg").write_bytes(contact_jpeg)
+            if hook_jpeg:
+                (save_dir / "_qa_hook_strip.jpg").write_bytes(hook_jpeg)
+        except OSError:
+            pass
+    return contact_jpeg, hook_jpeg, contact_times, hook_times
+
+
+def _analyze_background_quality(
+    ffmpeg: Path,
+    mp4_path: Path,
+    duration_sec: float,
+    video_stream: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Measure outer-border background repetition & dark empty-void frames across the video."""
+    n_samples = 8
+    end_t = max(0.1, duration_sec - 0.12)
+    times = [end_t * i / float(n_samples - 1) for i in range(n_samples)]
+    size = _scaled_frame_dims(video_stream, max_dim=192)
+    hists: list[np.ndarray] = []
+    void_hits = 0
+    void_times: list[float] = []
+
+    for t in times:
+        rgb = _decode_frame_rgb(ffmpeg, mp4_path, t, duration_sec, size)
+        h, w, _ = rgb.shape
+        top_b = max(4, int(h * 0.20))
+        side_b = max(4, int(w * 0.15))
+        mask = np.zeros((h, w), dtype=bool)
+        mask[:top_b, :] = True
+        mask[:, :side_b] = True
+        mask[:, w - side_b:] = True
+        border_px = rgb[mask]
+
+        # Dark empty-void frame (e.g., flat black/navy sky with no detail)
+        luma = 0.299 * border_px[:, 0] + 0.587 * border_px[:, 1] + 0.114 * border_px[:, 2]
+        if float(np.mean(luma)) < 26.0 and float(np.std(luma)) < 16.0:
+            void_hits += 1
+            void_times.append(round(t, 2))
+
+        # Coarse 4x4x4 RGB histogram for background similarity
+        q = np.clip((border_px // 64).astype(np.int32), 0, 3)
+        bins = q[:, 0] * 16 + q[:, 1] * 4 + q[:, 2]
+        hist = np.bincount(bins, minlength=64).astype(np.float32)
+        norm = float(np.linalg.norm(hist))
+        if norm > 0:
+            hist /= norm
+        hists.append(hist)
+
+    max_rep_count = 0
+    for i in range(len(hists)):
+        matches = sum(1 for j in range(len(hists)) if float(np.dot(hists[i], hists[j])) >= 0.94)
+        if matches > max_rep_count:
+            max_rep_count = matches
+
+    repeated_bg_ratio = round(max_rep_count / float(max(1, len(hists))), 3)
+    empty_void_ratio = round(void_hits / float(max(1, len(hists))), 3)
+    return {
+        "samples": len(hists),
+        "repeated_bg_ratio": repeated_bg_ratio,
+        "max_similar_bg_frames": max_rep_count,
+        "empty_void_ratio": empty_void_ratio,
+        "empty_void_times": void_times,
+    }
 
 
 def _laplacian_foreground_sharpness(rgb: np.ndarray) -> dict[str, float]:
@@ -893,7 +1120,11 @@ class BackgroundSoundAndVoiceAgent:
         if lufs < -20.0 or lufs > -10.0:
             score -= 14.0
             issues.append(f"integrated_loudness_off_target:{lufs:.1f}LUFS")
-            repairs.append(_make_repair("audio", "normalize_lufs", f"Normalize integrated loudness from {lufs:.1f} LUFS to around -14.0 LUFS.", start_sec=0.0, end_sec=duration_sec, severity="medium"))
+            repairs.append(_make_repair("audio", "normalize_lufs", f"Normalize integrated loudness from {lufs:.1f} LUFS to around -12.5 LUFS (-1.5 dB TP).", start_sec=0.0, end_sec=duration_sec, severity="medium"))
+        elif lufs < -14.5:
+            score -= 6.0
+            issues.append(f"shorts_loudness_quiet:{lufs:.1f}LUFS_target_-12.5")
+            repairs.append(_make_repair("audio", "boost_shorts_loudness", f"Integrated loudness ({lufs:.1f} LUFS) is ~2-3 dB quieter than top Shorts (-12.0 to -12.5 LUFS). Master hotter with true peak <= -1.3 dBTP.", start_sec=0.0, end_sec=duration_sec, severity="medium"))
 
         if wpm is not None and (wpm < 110.0 or wpm > 250.0):
             score -= 8.0
@@ -1153,6 +1384,7 @@ class VisualAnd3DCompositionAgent:
         ndc_bounds_report: dict[str, Any] | list[Any] | None = None,
         use_llm: bool = False,
         settings: Settings | None = None,
+        save_debug_sheets: bool = True,
     ) -> AgentVerdict:
         if not mp4_path.exists():
             raise FileNotFoundError(f"Video file not found: {mp4_path}")
@@ -1406,32 +1638,168 @@ class VisualAnd3DCompositionAgent:
                 score -= min(35.0, 20.0 + 8.0 * len(failed_contacts))
                 issues.append(f"3d_contact_air_gap:{len(failed_contacts)}")
 
-        # 7. Optional Gemini Vision check (HONESTLY sets `unverified_api` if offline/429)
+        # 6c. Outer-border background repetition & dark empty-void measurement (works offline too)
+        bg_quality = _analyze_background_quality(ffmpeg, mp4_path, duration_sec, vs)
+        repeated_bg_ratio = float(bg_quality["repeated_bg_ratio"])
+        empty_void_ratio = float(bg_quality["empty_void_ratio"])
+        if repeated_bg_ratio >= 0.75:
+            score -= 10.0
+            issues.append(f"repetitive_background_detected:{bg_quality['max_similar_bg_frames']}/{bg_quality['samples']}_frames")
+            repairs.append(_make_repair(
+                "visual",
+                "vary_environment_background",
+                f"Outer background stayed visually identical across {bg_quality['max_similar_bg_frames']}/{bg_quality['samples']} frames (ratio={repeated_bg_ratio:.2f}). Vary setting, angle, lighting, or depth between beats.",
+                start_sec=0.0,
+                end_sec=duration_sec,
+                severity="medium",
+            ))
+        if empty_void_ratio >= 0.25:
+            score -= 12.0
+            issues.append(f"empty_dark_void_detected:{bg_quality['empty_void_times']}")
+            for vt in bg_quality["empty_void_times"][:3]:
+                repairs.append(_make_repair(
+                    "visual",
+                    "replace_empty_void_backdrop",
+                    f"Dark flat empty-void background detected around {vt:.1f}s. Add lit sky gradient, ground plane, horizon, or architectural environment.",
+                    start_sec=max(0.0, vt - 0.5),
+                    end_sec=min(duration_sec, vt + 1.0),
+                    severity="high",
+                ))
+
+        # 7. Full Multi-Frame Harsh-Viewer Gemini Vision Critic
+        #    Inspects BOTH 5x3 chronological contact sheet AND 0.0-2.2s hook strip.
+        #    Fails closed on any `critical`/`high` defect or unclear 0.0s hook.
         verified_mode: VerifiedMode = "measured"
         vision_status = "disabled"
+        vision_model_used: str | None = None
         vision_note = ""
         vision_passed: bool | None = None
+        vision_craft_score: float | None = None
+        vision_hook_0s_clear: bool | None = None
+        vision_defects: list[dict[str, Any]] = []
+        vision_hard_fail = False
         if use_llm:
-            jpeg_bytes = _extract_frame_jpeg_bytes(ffmpeg, mp4_path, duration_sec * 0.5, duration_sec)
-            prompt = (
-                "Inspect this video frame for rendering defects (black/blank frame, broken 3D geometry, "
-                "clipped hero object, unreadable text). Reply JSON only: "
-                '{"ok": true/false, "defects": ["..."], "summary": "..."}'
+            sheet_dir = (mp4_path.parent / "visuals") if save_debug_sheets else None
+            contact_jpeg, hook_jpeg, _c_times, _h_times = _build_audit_vision_sheets(
+                ffmpeg, mp4_path, duration_sec, save_dir=sheet_dir,
             )
-            txt, err = _call_gemini_rest(prompt, cfg, image_jpeg=jpeg_bytes)
+            images_payload = [b for b in (contact_jpeg, hook_jpeg) if b]
+            prompt = (
+                "You are a ruthless senior YouTube Shorts visual QA director reviewing a rendered 3D vertical video.\n"
+                "Image 1 is a 5x3 chronological CONTACT SHEET (15 frames with yellow timestamps across the whole video).\n"
+                "Image 2 is the 0.0s-2.2s HOOK STRIP (6 frames with green timestamps).\n\n"
+                "Hunt aggressively for EVERY real defect a human viewer would notice and swipe away from:\n"
+                "1. anatomy_glitch: floating/disembodied hands or limbs, broken joints, weird eyes, distorted faces, props hovering unnaturally (e.g. ribbon floating on jeans).\n"
+                "2. text_overlap: any title/label/pill colliding with clocks, characters, brain/objects, subtitles, or screen edges; unreadable tiny text.\n"
+                "3. weak_hook: Image 2 (0.0s-1.0s) looks blank, empty, confusing on mute (like a plain tube/cylinder/grey slab), or static mannequin with no visual surprise.\n"
+                "4. empty_void: characters/buildings/objects floating inside a flat black, navy, or bare void with no real world/ground/sky/depth.\n"
+                "5. repetitive_bg: same plain or striped wallpaper/backdrop repeated across >60% of Image 1 tiles.\n"
+                "6. static_hold: nearly identical camera angle/composition repeated across 3+ consecutive tiles.\n"
+                "7. stiff_acting: rigid mannequin arms/dead stare during sleeping/action/emotional beats.\n\n"
+                "Be brutally honest — do NOT flatter. Carefully inspect the LAST 2-3 tiles for floating/disembodied hands and inspect ANY clocks/labels for overlapping text. If ANY critical or high defect exists, set \"ok\": false.\n"
+                "Reply JSON ONLY with this exact schema (overall_craft_score MUST be an integer 0 to 100, e.g. 68, NOT 0-10):\n"
+                "{\n"
+                '  "ok": true,\n'
+                '  "overall_craft_score": 75,\n'
+                '  "hook_0s_clear": true,\n'
+                '  "defects": [\n'
+                '    {"category": "anatomy_glitch|text_overlap|weak_hook|empty_void|repetitive_bg|static_hold|stiff_acting|other", "severity": "critical|high|medium|low", "timestamp_sec": 0.0, "description": "..."}\n'
+                "  ],\n"
+                '  "summary": "..."\n'
+                "}"
+            )
+            txt, model_used, err = _call_gemini_vision_rest(prompt, cfg, images_payload, timeout_sec=25, json_mode=True)
+            vision_model_used = model_used
             if txt and err is None:
                 verified_mode = "llm"
-                vision_status = "ok"
-                vision_note = txt[:500]
-                m_json = re.search(r"\{.*\}", txt, re.DOTALL)
-                if m_json:
-                    parsed = json.loads(m_json.group(0))
-                    vision_passed = bool(parsed.get("ok", False))
-                    if not vision_passed:
-                        score -= 18.0
-                        defects = parsed.get("defects") or ["vision_flagged_issue"]
-                        issues.append(f"gemini_vision_defect:{defects}")
-                        repairs.append(_make_repair("visual", "fix_vision_defect", f"Gemini Vision flagged: {defects}", start_sec=0.0, end_sec=duration_sec, severity="high"))
+                vision_status = f"ok:{model_used}"
+                vision_note = txt[:900]
+                parsed: dict[str, Any] | None = None
+                parse_exc_last: Exception | None = None
+                try:
+                    parsed = _safe_parse_json_obj(txt)
+                except (ValueError, TypeError, json.JSONDecodeError) as exc1:
+                    parse_exc_last = exc1
+                    # One targeted retry with strict JSON instruction on parse hiccup
+                    txt2, model2, err2 = _call_gemini_vision_rest(
+                        prompt + "\nReturn strictly valid RFC 8259 JSON with double quotes on every key and string value.",
+                        cfg,
+                        images_payload,
+                        timeout_sec=25,
+                        json_mode=True,
+                    )
+                    if txt2 and err2 is None:
+                        vision_model_used = model2
+                        vision_status = f"ok:{model2}:retry"
+                        vision_note = txt2[:900]
+                        try:
+                            parsed = _safe_parse_json_obj(txt2)
+                            parse_exc_last = None
+                        except (ValueError, TypeError, json.JSONDecodeError) as exc2:
+                            parse_exc_last = exc2
+                if parsed is not None:
+                    try:
+                        vision_passed = bool(parsed.get("ok", False))
+                        if parsed.get("overall_craft_score") is not None:
+                            raw_cs = float(parsed["overall_craft_score"])
+                            if 0.0 < raw_cs <= 10.0:
+                                raw_cs *= 10.0
+                            vision_craft_score = max(0.0, min(100.0, round(raw_cs, 1)))
+                            score = min(score, vision_craft_score)
+                        if parsed.get("hook_0s_clear") is not None:
+                            vision_hook_0s_clear = bool(parsed["hook_0s_clear"])
+                        raw_defects = parsed.get("defects") or []
+                        for d in raw_defects:
+                            if isinstance(d, dict):
+                                sev = str(d.get("severity") or "medium").lower()
+                                if sev not in ("critical", "high", "medium", "low"):
+                                    sev = "medium"
+                                cat = str(d.get("category") or "other")
+                                desc = str(d.get("description") or "").strip()
+                                ts_raw = d.get("timestamp_sec")
+                                try:
+                                    ts_val = float(ts_raw) if ts_raw is not None else None
+                                except (TypeError, ValueError):
+                                    ts_val = None
+                                vision_defects.append({
+                                    "category": cat,
+                                    "severity": sev,
+                                    "timestamp_sec": ts_val,
+                                    "description": desc,
+                                })
+                                if sev in ("critical", "high"):
+                                    vision_hard_fail = True
+                                repairs.append(_make_repair(
+                                    f"vision:{cat}",
+                                    f"fix_{cat}",
+                                    desc or f"Vision critic flagged {cat}",
+                                    start_sec=ts_val,
+                                    end_sec=(min(duration_sec, ts_val + 1.5) if ts_val is not None else None),
+                                    severity=sev,  # type: ignore[arg-type]
+                                ))
+                            elif isinstance(d, str) and d.strip():
+                                vision_defects.append({"category": "other", "severity": "high", "timestamp_sec": None, "description": d.strip()})
+                                vision_hard_fail = True
+                                repairs.append(_make_repair("visual", "fix_vision_defect", d.strip(), start_sec=0.0, end_sec=duration_sec, severity="high"))
+
+                        if vision_hook_0s_clear is False:
+                            vision_hard_fail = True
+                            issues.append("vision_hook_0s_unclear")
+                        if not vision_passed or vision_defects:
+                            if not vision_passed and not vision_defects:
+                                score -= 18.0
+                            cats = [f"{x['category']}@{x['timestamp_sec']}s" if x['timestamp_sec'] is not None else x['category'] for x in vision_defects[:6]]
+                            issues.append(f"gemini_vision_defect:{cats or ['flagged']}")
+                    except (ValueError, TypeError, json.JSONDecodeError) as parse_exc:
+                        vision_status = f"parse_error:{parse_exc}"
+                        vision_passed = None
+                        verified_mode = "unverified_api"
+                        issues.append(f"gemini_vision_unparsed:{parse_exc}")
+                elif parse_exc_last is not None:
+                    vision_status = f"parse_error:{parse_exc_last}"
+                    vision_passed = None
+                    verified_mode = "unverified_api"
+                    issues.append(f"gemini_vision_unparsed:{parse_exc_last}")
             else:
                 verified_mode = "unverified_api"
                 vision_status = f"unverified_api:{err}"
@@ -1449,6 +1817,7 @@ class VisualAnd3DCompositionAgent:
             or bool(clipped_hero_shots)
             or bool(failed_contacts)
             or (vision_passed is False)
+            or vision_hard_fail
             or (verified_mode == "unverified_api")
         )
         return AgentVerdict(
@@ -1479,8 +1848,13 @@ class VisualAnd3DCompositionAgent:
                 "edge_sharp_l1": edge_sharp_l1,
                 "ndc_bounds_checked": ndc_data is not None,
                 "clipped_hero_shots": clipped_hero_shots,
+                "bg_quality": bg_quality,
                 "gemini_vision_status": vision_status,
+                "gemini_vision_model": vision_model_used,
                 "gemini_vision_passed": vision_passed,
+                "gemini_vision_craft_score": vision_craft_score,
+                "gemini_vision_hook_0s_clear": vision_hook_0s_clear,
+                "gemini_vision_defects": vision_defects,
                 "gemini_vision_note": vision_note,
             },
             verified_mode=verified_mode,
@@ -1891,6 +2265,7 @@ class MultiAgentVideoAuditor:
         output_json: Path | str | None = None,
         save_report: bool = True,
         use_llm: bool = False,
+        save_debug_sheets: bool = True,
         shorts_duration_range: tuple[float, float] = (18.0, 29.5),
     ) -> dict[str, Any]:
         mp4 = Path(mp4_path)
@@ -1956,6 +2331,7 @@ class MultiAgentVideoAuditor:
             ndc_bounds_report=ndc_bounds_report,
             use_llm=use_llm,
             settings=self.settings,
+            save_debug_sheets=save_debug_sheets,
         )
         verdicts["subtitle_and_hud"] = self.subtitle_agent.audit(
             timings_data=timings_data,

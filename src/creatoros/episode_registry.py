@@ -82,7 +82,7 @@ def register_episode(
     mp4_name: str = "final_video.mp4",
     voice: str = "Puck",
     voice_engine: str = "gemini-3.1-flash-tts-preview · 1.00x",
-    use_llm: bool = False,
+    use_llm: bool | None = None,
     shorts_duration_range: tuple[float, float] | None = None,
 ) -> dict[str, Any]:
     """Validate, audit, write `qa_report.json`/`job_meta.json`, and upsert `creatoros.db`."""
@@ -115,6 +115,7 @@ def register_episode(
     hud_path = ep / "hud_cards.json"
     hud_cards = json.loads(hud_path.read_text(encoding="utf-8")) if hud_path.is_file() else []
 
+    effective_use_llm = bool(cfg.gemini_api_key) if use_llm is None else bool(use_llm)
     auditor = MultiAgentVideoAuditor(settings=cfg)
     rep = auditor.audit(
         mp4,
@@ -125,7 +126,8 @@ def register_episode(
         ndc_bounds_report=ndc_data,
         output_json=ep / "multi_agent_audit.json",
         save_report=True,
-        use_llm=use_llm,
+        use_llm=effective_use_llm,
+        save_debug_sheets=True,
         shorts_duration_range=dur_range,
     )
 

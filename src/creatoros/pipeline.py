@@ -527,12 +527,17 @@ class VideoFactoryPipeline:
             from creatoros.multi_agent_qa import MultiAgentVideoAuditor
 
             auditor = MultiAgentVideoAuditor(settings=self.settings)
+            _words_p = work_dir / "audio" / "words.json"
+            _words_data = json.loads(_words_p.read_text(encoding="utf-8")) if _words_p.exists() else None
             ma_rep = auditor.audit(
                 final_mp4,
-                timings_path=work_dir / "audio" / "words.json" if (work_dir / "audio" / "words.json").exists() else None,
-                out_json_path=work_dir / "multi_agent_audit.json",
+                run_dir=work_dir,
+                words_data=_words_data,
+                output_json=work_dir / "multi_agent_audit.json",
+                use_llm=bool(self.settings.gemini_api_key),
+                save_debug_sheets=True,
             )
-            emit("qa", 95, f"Multi-Agent QA: {ma_rep['overall_score']}/100 ({'PASS' if ma_rep['all_passed'] else 'NEEDS_REPAIR'})")
+            emit("qa", 95, f"Multi-Agent Vision QA: {ma_rep['overall_score']}/100 ({'PASS' if ma_rep['all_passed'] else 'NEEDS_REPAIR'})")
         except Exception as _ma_exc:
             from creatoros.fallbacks import MINOR as _MINOR, record_fallback as _record_fallback
 
