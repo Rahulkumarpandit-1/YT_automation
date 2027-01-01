@@ -1691,7 +1691,7 @@ class VisualAnd3DCompositionAgent:
                 "Hunt aggressively for EVERY real defect a human viewer would notice and swipe away from:\n"
                 "1. anatomy_glitch: floating/disembodied hands or limbs, broken joints, weird eyes, distorted faces, props hovering unnaturally (e.g. ribbon floating on jeans).\n"
                 "2. text_overlap: any title/label/pill colliding with clocks, characters, brain/objects, subtitles, or screen edges; unreadable tiny text.\n"
-                "3. weak_hook: Image 2 (0.0s-1.0s) looks blank, empty, confusing on mute (like a plain tube/cylinder/grey slab), or static mannequin with no visual surprise.\n"
+                "3. weak_hook: Image 2 (0.0s-1.0s) looks like a flat 2D graphic/UI/phone screen/app ad/waveform/text card/blank cylinder with NO human face/emotion or live 3D action, OR a static mannequin with no surprise. ALWAYS mark weak_hook as severity 'high' and hook_0s_clear: false if Frame 0.0s is a flat phone/UI/waveform graphic instead of a human face/action!\n"
                 "4. empty_void: characters/buildings/objects floating inside a flat black, navy, or bare void with no real world/ground/sky/depth.\n"
                 "5. repetitive_bg: same plain or striped wallpaper/backdrop repeated across >60% of Image 1 tiles.\n"
                 "6. static_hold: nearly identical camera angle/composition repeated across 3+ consecutive tiles.\n"

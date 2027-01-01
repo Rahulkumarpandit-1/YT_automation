@@ -70,6 +70,34 @@ _OUTRO_FILLER_RE = re.compile(
     re.IGNORECASE,
 )
 
+_BAD_FRAME0_RE = re.compile(
+    r"\b(phone_screen|app_screen|ui_card|waveform|text_card|blank_tube|title_card|podcast_player|graph_only|chart_only|logo_intro|black_screen|dark_void)\b",
+    re.IGNORECASE,
+)
+
+_PLAIN_FAQ_RE = re.compile(
+    r"\b(kyun\s+hota\s+hai|kyun\s+lagta\s+hai|kyun\s+aati\s+hai|kyun\s+jaati\s+hai|kaise\s+kaam\s+karta|why\s+do\s+we|what\s+is\s+the\s+reason)\b",
+    re.IGNORECASE,
+)
+
+_TWIST_MARKERS: tuple[str, ...] = (
+    "nahi", "never", "not", "galat", "wrong", "myth", "jhooth", "actually",
+    "secret", "raaz", "asli", "chhee", "stop", "ruko", "wait", "danger", "khatra",
+    "feet", "meter", "ms", "second", "crore", "saal", "guna", "kill", "die", "trap",
+    "नहीं", "गलत", "झूठ", "राज़", "खतरा",
+)
+
+_HIGH_STAKES_WORDS: tuple[str, ...] = (
+    "rescue", "army", "bachaya", "nikala", "phansa", "trapped", "feet upar", "meter upar",
+    "helicopter", "mine", "mazdoor", "plane", "crash", "died", "death", "survive",
+    "alive", "zinda", "robbery", "hijack", "navy", "murder", "escape", "million", "crore",
+)
+
+_RELATABLE_TEST_WORDS: tuple[str, ...] = (
+    "try", "abhi", "comment", "haan", "na", "feel", "check", "band karke", "hata ke",
+    "phoonko", "sun", "dekho", "cringe", "awaaz", "roongte", "jhatka", "chutki",
+)
+
 WEIGHTS: dict[str, float] = {
     "opening_hook_strength": 0.20,
     "hook_visual_match": 0.14,
@@ -89,8 +117,9 @@ def evaluate_script(
     script: VideoScript | dict[str, Any],
     *,
     format_mode: str = "shorts",
+    timings_data: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Run the 7-dimension Curiosity Journey evaluation on a `VideoScript`."""
+    """Run the 7-dimension Curiosity Journey + 5 Pre-Render Audience Gates on a `VideoScript`."""
     sc = script if isinstance(script, VideoScript) else VideoScript.model_validate(script)
     beats = sc.beats or []
     failed_reasons: list[str] = []
@@ -137,7 +166,7 @@ def evaluate_script(
         suggestions.append({"beat_id": beats[0].beat_id, "suggestion": "Add a clear contradiction, surprise, or question word (e.g., 'nahi', 'kyun', 'kaise', 'actually', '?')."})
     s_hook = max(0.0, s_hook)
 
-    # 2. Hook <-> Visual Match
+    # 2. Hook <-> Visual Match + Hard Frame-0 Anti-Ad Gate
     b0 = beats[0]
     visual_blob = " ".join([
         str(getattr(b0, "setting", "") or ""),
@@ -156,7 +185,73 @@ def evaluate_script(
     if not visual_blob.strip() or (len(_content_tokens(visual_blob)) < 2):
         s_vis -= 25.0
         suggestions.append({"beat_id": b0.beat_id, "suggestion": "Name the exact hero object/action shown on Frame 0 so renderer matches the spoken hook."})
+
+    # Pre-Render Audience Gate A: No flat UI/phone/waveform/app-ad openers at 0.0s!
+    bad_f0_hits = _BAD_FRAME0_RE.findall(visual_blob)
+    if (not bad_f0_hits) and re.search(r"\b(phone|waveform|app|ui|chart|graph)\b", visual_blob):
+        # Allow a phone ONLY if a human reaction face is explicitly the primary action
+        if not re.search(r"\b(face|cringe|shock|eye|hand|human|person|scream|cry|laugh)\b", str(getattr(b0, "camera", "") or "") + " " + str(getattr(b0, "action", "") or "")):
+            bad_f0_hits = ["flat_phone_or_graphic_opener"]
+    frame0_ad_risk = bool(bad_f0_hits)
+    if frame0_ad_risk and format_mode == "shorts":
+        s_vis = max(0.0, s_vis - 45.0)
+        failed_reasons.append(f"frame0_ad_risk_swipe_trap: beat 0 opens on flat UI/phone/graphic ({', '.join(bad_f0_hits)}) instead of human face/emotion or live 3D action")
+        suggestions.append({"beat_id": b0.beat_id, "suggestion": "Open Frame 0 directly on the human face/reaction or high-contrast 3D action; move the phone/waveform/chart to Beat 2 (1.4s+)."})
     s_vis = max(0.0, s_vis)
+
+    # Pre-Render Audience Gate B: Primary Hindi/Hinglish voice MUST start at <= 0.15s!
+    hook_voice_delay_sec = 0.0
+    if isinstance(timings_data, dict):
+        t_beats = timings_data.get("beats") or []
+        if t_beats and isinstance(t_beats[0], dict):
+            if t_beats[0].get("intro_audio_end") is not None:
+                hook_voice_delay_sec = float(t_beats[0]["intro_audio_end"])
+            elif timings_data.get("intro_end") is not None:
+                hook_voice_delay_sec = float(timings_data["intro_end"])
+            elif t_beats[0].get("start") is not None:
+                hook_voice_delay_sec = max(0.0, float(t_beats[0]["start"]))
+        t_words = timings_data.get("words") or []
+        if t_words and isinstance(t_words[0], dict) and t_words[0].get("start") is not None:
+            hook_voice_delay_sec = max(hook_voice_delay_sec, float(t_words[0]["start"]))
+    if hook_voice_delay_sec > 0.15 and format_mode == "shorts":
+        s_hook = max(0.0, s_hook - 45.0)
+        failed_reasons.append(f"delayed_hook_voice: primary narration starts at {hook_voice_delay_sec:.2f}s (must be <= 0.15s — viewers swipe before hearing the hook!)")
+        suggestions.append({"beat_id": b0.beat_id, "suggestion": f"Move Beat 0 narration to 0.00s and push any intro sound gag/effect ({hook_voice_delay_sec:.2f}s) AFTER the hook line."})
+
+    # Pre-Render Audience Gate C: Plain FAQ hook warning (encourage twist/myth-bust/stakes!)
+    has_twist = any(m in hook_lower for m in _TWIST_MARKERS) or bool(re.search(r"\d", hook_text))
+    plain_faq_hook = bool(_PLAIN_FAQ_RE.search(hook_lower)) and not has_twist
+    if plain_faq_hook and format_mode == "shorts":
+        s_hook = max(0.0, s_hook - 10.0)
+        suggestions.append({"beat_id": b0.beat_id, "suggestion": "Plain FAQ hook ('X kyun hota hai?') has weaker scroll-stop than a twist/contradiction (e.g., 'Tum gir nahi rahe!' or 'Ungli se nahi aati!')."})
+
+    # Pre-Render Audience Gate D: Mid-section dead-zone check (> 3.2s single beat or > 16 words)
+    long_dead_beats: list[str] = []
+    if format_mode == "shorts":
+        if isinstance(timings_data, dict):
+            for tb in (timings_data.get("beats") or []):
+                if not isinstance(tb, dict):
+                    continue
+                dur_b = float(tb.get("end", 0.0)) - float(tb.get("start", 0.0))
+                if dur_b > 3.4:
+                    long_dead_beats.append(f"{tb.get('id')}={dur_b:.1f}s")
+        for b in beats:
+            bw = len(_TOKEN_RE.findall(b.narration or ""))
+            if bw > 17:
+                long_dead_beats.append(f"{b.beat_id}={bw}w")
+        if long_dead_beats:
+            suggestions.append({"beat_id": "pacing", "suggestion": f"Mid-section dead-zone risk (>3.4s or >17w in one beat): {', '.join(long_dead_beats[:4])}. Add a visual cut/location shift every 2-3s."})
+
+    # Pre-Render Audience Gate E: Honest Viral Potential Tier (separate from Craft QA!)
+    if any(w in full_lower for w in _HIGH_STAKES_WORDS) and (bool(re.search(r"\d", full_text)) or len(beats) >= 5):
+        viral_tier = "high_stakes_story"
+        expected_ceiling = "100K-10M+ (strong emotional/share stakes)"
+    elif any(w in full_lower for w in _RELATABLE_TEST_WORDS):
+        viral_tier = "relatable_test_shock"
+        expected_ceiling = "10K-150K (relatable body test/comment trigger; higher if 70%+ stayed)"
+    else:
+        viral_tier = "utility_fact"
+        expected_ceiling = "1K-30K (pure curiosity/fact; typically low shares/likes)"
 
     # 3. Curiosity Gap (not spoiling the whole answer in Beat 0!)
     s_gap = 100.0
@@ -256,7 +351,7 @@ def evaluate_script(
     }
     overall = round(sum(dims[k] * WEIGHTS[k] for k in WEIGHTS), 1)
     critical_fail = any(
-        r.startswith(("empty_", "opening_cliche_found", "scientific_overclaim", "repetitive_beat"))
+        r.startswith(("empty_", "opening_cliche_found", "scientific_overclaim", "repetitive_beat", "delayed_hook_voice", "frame0_ad_risk_swipe_trap"))
         for r in failed_reasons
     )
     passed = (not critical_fail) and overall >= 72.0 and s_hook >= 60.0
@@ -268,6 +363,15 @@ def evaluate_script(
         "total_words": total_words,
         "beat_count": len(beats),
         "estimated_duration_sec": round(total_words / 2.85, 1),
+        "viral_potential_tier": viral_tier,
+        "expected_ceiling_note": expected_ceiling,
+        "audience_gates": {
+            "hook_voice_delay_sec": round(hook_voice_delay_sec, 3),
+            "hook_voice_instant_ok": hook_voice_delay_sec <= 0.15,
+            "frame0_ad_risk": frame0_ad_risk,
+            "plain_faq_hook": plain_faq_hook,
+            "long_dead_beats": long_dead_beats,
+        },
         "dimension_scores": dims,
         "failed_reasons": failed_reasons,
         "suggested_improvements": suggestions,
@@ -275,9 +379,14 @@ def evaluate_script(
     }
 
 
-def gate_script_or_raise(script: VideoScript | dict[str, Any], *, format_mode: str = "shorts") -> dict[str, Any]:
+def gate_script_or_raise(
+    script: VideoScript | dict[str, Any],
+    *,
+    format_mode: str = "shorts",
+    timings_data: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Hard pre-render quality gate raising ValueError with exact fix reasons on fail."""
-    res = evaluate_script(script, format_mode=format_mode)
+    res = evaluate_script(script, format_mode=format_mode, timings_data=timings_data)
     if not res["passed"]:
         reasons = "; ".join(res["failed_reasons"]) or f"score {res['overall_score']} < 72"
         raise ValueError(f"Script Intelligence Gate FAILED ({res['overall_score']}/100): {reasons}")
